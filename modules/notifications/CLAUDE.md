@@ -34,7 +34,7 @@ See `contracts/notifications.yaml` for the API.
 ## Dependencies
 - PostgreSQL (notification log, preferences)
 - `student-profile` (reads student contact info, device tokens)
-- External: Expo Push API, SendGrid/SES
+- External: Expo Push API, SendGrid
 
 ## Quiet Hours
 - Default: 10pm–7am local time (student timezone)

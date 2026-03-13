@@ -45,11 +45,13 @@ Each module under `modules/` is an independent, context-window-sized unit:
 ## Tech Stack
 - **Language:** Python 3.12 (backend), TypeScript (frontend)
 - **Backend Framework:** FastAPI
-- **Database:** PostgreSQL 16 + Redis 7
+- **Database:** Cloud SQL (PostgreSQL 16) + Memorystore (Redis 7)
 - **Frontend:** React Native (Expo)
 - **AI/ML:** scikit-learn (study recommendations), Claude API (conversational features, future)
-- **Infra:** AWS (free tier start), Terraform
-- **CI/CD:** GitHub Actions
+- **Infra:** GCP (Cloud Run + Docker), Terraform
+- **CI/CD:** Cloud Build + GitHub Actions
+- **Container:** Docker (all modules containerized)
+- **Registry:** GCP Artifact Registry
 
 ## Development Conventions
 - **Python:** Use `ruff` for linting, `pytest` for tests, type hints everywhere
