@@ -1,4 +1,4 @@
-"""Detect email provider for a university domain via MX record lookup."""
+"""Detect email provider for a domain via MX record lookup."""
 
 import dns.resolver
 
@@ -16,9 +16,26 @@ GOOGLE_MX_PATTERNS = [
     "aspmx.l.google.com",
 ]
 
+# Known domains that skip MX lookup
+KNOWN_PROVIDERS = {
+    "gmail.com": "google",
+    "googlemail.com": "google",
+    "outlook.com": "microsoft",
+    "hotmail.com": "microsoft",
+    "live.com": "microsoft",
+    "yahoo.com": None,  # not supported yet
+}
+
 
 def detect_provider(domain: str) -> str | None:
-    """Look up MX records for a domain and return 'microsoft', 'google', or None."""
+    """Detect email provider. Returns 'microsoft', 'google', or None."""
+    domain = domain.lower().strip()
+
+    # Check known domains first (Gmail, Outlook, etc.)
+    if domain in KNOWN_PROVIDERS:
+        return KNOWN_PROVIDERS[domain]
+
+    # MX record lookup for university/custom domains
     try:
         answers = dns.resolver.resolve(domain, "MX")
         for rdata in answers:

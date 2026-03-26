@@ -5,24 +5,11 @@ services:
       - "8000:8000"
     volumes:
       - ./app:/app/app
-      - ./migrations:/app/migrations
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://dio:dio_dev@postgres:5432/dio
-      - NEO4J_URI=bolt://neo4j:7687
-      - NEO4J_USER=neo4j
-      - NEO4J_PASSWORD=dio_dev_2026
-      - REDIS_URL=redis://redis:6379/0
-      - OPENCLAW_URL=ws://openclaw:18789
-      - SECRET_KEY=dev-secret-change-in-prod
-      - ENV=development
+    env_file: .env
     depends_on:
-      postgres:
-        condition: service_healthy
       neo4j:
         condition: service_healthy
       redis:
-        condition: service_started
-      openclaw:
         condition: service_started
     restart: unless-stopped
 
@@ -31,73 +18,13 @@ services:
     command: python -m app.sync.worker
     volumes:
       - ./app:/app/app
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://dio:dio_dev@postgres:5432/dio
-      - NEO4J_URI=bolt://neo4j:7687
-      - NEO4J_USER=neo4j
-      - NEO4J_PASSWORD=dio_dev_2026
-      - REDIS_URL=redis://redis:6379/0
-      - OPENCLAW_URL=ws://openclaw:18789
-      - SECRET_KEY=dev-secret-change-in-prod
-      - ENV=development
+    env_file: .env
     depends_on:
-      postgres:
-        condition: service_healthy
       neo4j:
         condition: service_healthy
       redis:
         condition: service_started
-      openclaw:
-        condition: service_started
     restart: unless-stopped
-
-  openclaw:
-    image: ghcr.io/openclaw/openclaw:latest
-    ports:
-      - "18789:18789"
-    environment:
-      - OLLAMA_HOST=http://ollama:11434
-      - MEMORY_BACKEND=postgres
-      - DB_CONNECTION=postgres://dio:dio_dev@postgres:5432/openclaw
-      - NEO4J_URI=bolt://neo4j:7687
-      - NEO4J_USER=neo4j
-      - NEO4J_PASSWORD=dio_dev_2026
-    volumes:
-      - openclaw_config:/home/node/.openclaw
-      - ./openclaw/skills:/home/node/.openclaw/skills
-    depends_on:
-      postgres:
-        condition: service_healthy
-      neo4j:
-        condition: service_healthy
-      ollama:
-        condition: service_started
-    restart: unless-stopped
-
-  ollama:
-    image: ollama/ollama:latest
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    restart: unless-stopped
-
-  postgres:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: dio
-      POSTGRES_PASSWORD: dio_dev
-      POSTGRES_DB: dio
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dio"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
 
   neo4j:
     image: neo4j:5-community
@@ -121,7 +48,4 @@ services:
       - "6379:6379"
 
 volumes:
-  pgdata:
   neo4jdata:
-  openclaw_config:
-  ollama_data:

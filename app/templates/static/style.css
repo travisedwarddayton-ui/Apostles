@@ -64,6 +64,29 @@ body {
 
 .hint { color: #888; font-size: 0.85rem; margin-top: 0.5rem; }
 
+/* Quick login buttons */
+.quick-login { margin-bottom: 2rem; }
+.divider {
+    display: flex; align-items: center; gap: 1rem;
+    color: #aaa; font-size: 0.85rem; margin-bottom: 1rem;
+}
+.divider::before, .divider::after {
+    content: ''; flex: 1; height: 1px; background: #ddd;
+}
+.quick-buttons { display: flex; gap: 0.75rem; justify-content: center; }
+.btn-google, .btn-microsoft {
+    padding: 0.6rem 1.2rem;
+    border: 2px solid #ddd;
+    border-radius: 8px;
+    background: white;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+}
+.btn-google:hover { border-color: #4285F4; background: #f0f6ff; }
+.btn-microsoft:hover { border-color: #00a4ef; background: #f0f9ff; }
+
 .btn-primary {
     padding: 0.75rem 1.5rem;
     background: #4A90D9;

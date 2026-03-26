@@ -3,10 +3,7 @@
 import asyncio
 import logging
 
-from sqlalchemy import select
-
-from app.database import async_session
-from app.models.student import Student
+from app.neo4j_driver import get_neo4j
 from app.sync.run import run_sync_for_student
 
 logging.basicConfig(level=logging.INFO)
@@ -18,20 +15,22 @@ SYNC_INTERVAL_SECONDS = 900  # 15 minutes
 async def sync_loop():
     """Continuously sync all students with valid tokens."""
     while True:
-        logger.info("Starting sync cycle for all active students")
+        logger.info("Starting sync cycle")
         try:
-            async with async_session() as db:
-                result = await db.execute(
-                    select(Student).where(Student.refresh_token.isnot(None))
+            driver = get_neo4j()
+            with driver.session() as session:
+                result = session.run(
+                    "MATCH (s:Student) WHERE s.refresh_token IS NOT NULL "
+                    "RETURN s.email AS email"
                 )
-                students = result.scalars().all()
+                emails = [record["email"] for record in result]
 
-                for student in students:
-                    try:
-                        logger.info(f"Syncing {student.email}")
-                        await run_sync_for_student(student.id, db)
-                    except Exception:
-                        logger.exception(f"Failed to sync {student.email}")
+            for email in emails:
+                try:
+                    logger.info(f"Syncing {email}")
+                    await run_sync_for_student(email)
+                except Exception:
+                    logger.exception(f"Failed to sync {email}")
 
         except Exception:
             logger.exception("Sync cycle failed")

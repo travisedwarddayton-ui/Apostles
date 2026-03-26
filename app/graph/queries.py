@@ -1,145 +1,174 @@
-"""Cypher queries for traversing the student academic DAG."""
+"""Cypher queries for the semantic knowledge graph.
+
+Uses Neo4j vector indexes for semantic similarity search.
+"""
 
 from app.neo4j_driver import get_neo4j
+from app.graph.embedder import embed_text
 
 
-def get_student_dag(student_id: str) -> dict:
-    """Get the full DAG for a student: all nodes and edges."""
+def semantic_search(email: str, query: str, limit: int = 10) -> list[dict]:
+    """Search emails by meaning using vector similarity."""
+    query_embedding = embed_text(query)
     driver = get_neo4j()
     with driver.session() as session:
-        # Get all nodes connected to this student
         result = session.run(
             """
-            MATCH (s:Student {id: $sid})-[r1]->(n)
-            OPTIONAL MATCH (n)-[r2]->(m)
-            WHERE m.student_id = $sid OR m IS NULL
-            RETURN
-                collect(DISTINCT {
+            CALL db.index.vector.queryNodes('email_embeddings', $limit, $embedding)
+            YIELD node, score
+            WHERE node.student_email = $email
+            RETURN node.subject AS subject, node.from_addr AS from_addr,
+                   node.snippet AS snippet, node.date AS date, score
+            ORDER BY score DESC
+            """,
+            email=email,
+            embedding=query_embedding,
+            limit=limit,
+        )
+        return [record.data() for record in result]
+
+
+def find_similar_emails(email: str, subject: str, limit: int = 5) -> list[dict]:
+    """Find emails semantically similar to a given email."""
+    driver = get_neo4j()
+    with driver.session() as session:
+        result = session.run(
+            """
+            MATCH (et:EmailThread {subject: $subject, student_email: $email})
+            WHERE et.embedding IS NOT NULL
+            CALL db.index.vector.queryNodes('email_embeddings', $limit + 1, et.embedding)
+            YIELD node, score
+            WHERE node <> et AND node.student_email = $email
+            RETURN node.subject AS subject, node.from_addr AS from_addr,
+                   node.snippet AS snippet, score
+            ORDER BY score DESC
+            LIMIT $limit
+            """,
+            email=email,
+            subject=subject,
+            limit=limit,
+        )
+        return [record.data() for record in result]
+
+
+def get_student_dag(email: str) -> dict:
+    """Get the full knowledge graph for a student."""
+    driver = get_neo4j()
+    with driver.session() as session:
+        result = session.run(
+            """
+            MATCH (s:Student {email: $email})-[r1]->(n)
+            OPTIONAL MATCH (n)<-[r2]-(m)
+            WHERE m <> s
+            WITH collect(DISTINCT {
                     id: elementId(n),
                     labels: labels(n),
-                    props: properties(n)
-                }) AS nodes,
+                    props: {
+                        subject: n.subject, title: n.title, name: n.name,
+                        email: n.email, domain: n.domain, from_addr: n.from_addr,
+                        snippet: n.snippet, start: n.start, location: n.location
+                    }
+                }) AS nodes1,
                 collect(DISTINCT {
-                    id: elementId(r1),
+                    id: elementId(m),
+                    labels: labels(m),
+                    props: {name: m.name, email: m.email, domain: m.domain}
+                }) AS nodes2,
+                collect(DISTINCT {
                     type: type(r1),
                     source: elementId(startNode(r1)),
                     target: elementId(endNode(r1))
-                }) + collect(DISTINCT {
-                    id: elementId(r2),
+                }) AS edges1,
+                collect(DISTINCT {
                     type: type(r2),
                     source: elementId(startNode(r2)),
                     target: elementId(endNode(r2))
-                }) AS edges
+                }) AS edges2
+            RETURN nodes1 + nodes2 AS nodes, edges1 + edges2 AS edges
             """,
-            sid=student_id,
+            email=email,
         )
         record = result.single()
         if not record:
             return {"nodes": [], "edges": []}
         return {
-            "nodes": record["nodes"],
-            "edges": [e for e in record["edges"] if e["id"] is not None],
+            "nodes": [n for n in record["nodes"] if n["id"] is not None],
+            "edges": [e for e in record["edges"] if e.get("source") is not None],
         }
 
 
-def get_critical_path(student_id: str) -> list[dict]:
-    """Find the longest dependency chain with the soonest deadline.
-
-    Returns ordered list of nodes on the critical path.
-    """
+def get_graph_stats(email: str) -> dict:
+    """Get summary stats of the knowledge graph."""
     driver = get_neo4j()
     with driver.session() as session:
         result = session.run(
             """
-            MATCH path = (a:Assignment {student_id: $sid})-[:DUE_BEFORE|DEPENDS_ON*]->(end_node)
-            WHERE NOT (end_node)-[:DUE_BEFORE|DEPENDS_ON]->()
-            WITH path, length(path) AS pathLen,
-                 CASE
-                   WHEN end_node:Exam THEN end_node.date
-                   WHEN end_node:Assignment THEN end_node.due_date
-                 END AS deadline
-            ORDER BY pathLen DESC, deadline ASC
-            LIMIT 1
-            UNWIND nodes(path) AS n
-            RETURN {
-                labels: labels(n),
-                title: n.title,
-                date: COALESCE(n.due_date, n.date),
-                code: n.code
-            } AS node
+            MATCH (s:Student {email: $email})
+            OPTIONAL MATCH (s)-[:HAS_EMAIL]->(et:EmailThread)
+            OPTIONAL MATCH (s)-[:HAS_EVENT]->(ev:CalendarEvent)
+            OPTIONAL MATCH (c:Contact)-[:SENT]->(et)
+            WITH count(DISTINCT et) AS emails,
+                 count(DISTINCT ev) AS events,
+                 count(DISTINCT c) AS contacts
+            RETURN emails, events, contacts
             """,
-            sid=student_id,
+            email=email,
         )
-        return [record["node"] for record in result]
+        record = result.single()
+        return record.data() if record else {}
 
 
-def get_conflicts(student_id: str) -> list[dict]:
-    """Find overlapping time blocks (class sessions, events, exams)."""
+def get_top_contacts(email: str, limit: int = 10) -> list[dict]:
+    """Get most frequent contacts."""
     driver = get_neo4j()
     with driver.session() as session:
         result = session.run(
             """
-            MATCH (n1 {student_id: $sid}), (n2 {student_id: $sid})
-            WHERE (n1:ClassSession OR n1:CalendarEvent OR n1:Exam)
-              AND (n2:ClassSession OR n2:CalendarEvent OR n2:Exam)
-              AND elementId(n1) < elementId(n2)
-              AND n1.start IS NOT NULL AND n2.start IS NOT NULL
-              AND n1.end IS NOT NULL AND n2.end IS NOT NULL
-              AND n1.start < n2.end AND n2.start < n1.end
-            RETURN {
-                item1: {labels: labels(n1), title: n1.title, start: n1.start, end: n1.end},
-                item2: {labels: labels(n2), title: n2.title, start: n2.start, end: n2.end}
-            } AS conflict
+            MATCH (c:Contact)-[:SENT]->(et:EmailThread)<-[:HAS_EMAIL]-(s:Student {email: $email})
+            WITH c, count(et) AS emails_sent
+            RETURN c.email AS contact, c.domain AS domain, emails_sent
+            ORDER BY emails_sent DESC
+            LIMIT $limit
             """,
-            sid=student_id,
+            email=email,
+            limit=limit,
         )
-        return [record["conflict"] for record in result]
+        return [record.data() for record in result]
 
 
-def get_upcoming_deadlines(student_id: str, days: int = 7) -> list[dict]:
-    """Get assignments and exams due within N days, ordered by urgency."""
+def get_courses(email: str) -> list[dict]:
+    """Get courses (if any academic entities detected)."""
     driver = get_neo4j()
     with driver.session() as session:
         result = session.run(
             """
-            MATCH (c:Course {student_id: $sid})-[:HAS_ASSIGNMENT|HAS_EXAM]->(item)
-            WHERE item.student_id = $sid
-              AND (item.due_date IS NOT NULL OR item.date IS NOT NULL)
-              AND date(COALESCE(item.due_date, item.date)) <= date() + duration({days: $days})
-              AND date(COALESCE(item.due_date, item.date)) >= date()
-            RETURN {
-                type: CASE WHEN item:Assignment THEN 'assignment' ELSE 'exam' END,
-                title: item.title,
-                date: COALESCE(item.due_date, item.date),
-                course: c.code
-            } AS item
-            ORDER BY COALESCE(item.due_date, item.date) ASC
-            """,
-            sid=student_id,
-            days=days,
-        )
-        return [record["item"] for record in result]
-
-
-def get_courses(student_id: str) -> list[dict]:
-    """Get all courses for a student with counts of assignments and exams."""
-    driver = get_neo4j()
-    with driver.session() as session:
-        result = session.run(
-            """
-            MATCH (s:Student {id: $sid})-[:ENROLLED_IN]->(c:Course)
+            MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(c:Course)
             OPTIONAL MATCH (c)-[:HAS_ASSIGNMENT]->(a:Assignment)
             OPTIONAL MATCH (c)-[:HAS_EXAM]->(e:Exam)
-            OPTIONAL MATCH (c)-[:HAS_SESSION]->(cs:ClassSession)
+            WITH c, count(DISTINCT a) AS assignments, count(DISTINCT e) AS exams
             RETURN {
-                code: c.code,
-                name: c.name,
-                assignments: count(DISTINCT a),
-                exams: count(DISTINCT e),
-                sessions: count(DISTINCT cs)
+                code: c.code, name: c.name,
+                assignments: assignments, exams: exams
             } AS course
             ORDER BY c.code
             """,
-            sid=student_id,
+            email=email,
         )
         return [record["course"] for record in result]
+
+
+def get_upcoming_deadlines(email: str, days: int = 7) -> list[dict]:
+    """Get upcoming calendar events."""
+    driver = get_neo4j()
+    with driver.session() as session:
+        result = session.run(
+            """
+            MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
+            WHERE ev.start IS NOT NULL
+            RETURN {title: ev.title, start: ev.start, end: ev.end, location: ev.location} AS event
+            ORDER BY ev.start ASC
+            LIMIT 20
+            """,
+            email=email,
+        )
+        return [record["event"] for record in result]

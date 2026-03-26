@@ -27,17 +27,22 @@ def get_auth_url(state: str) -> str:
 
 async def exchange_code(code: str) -> dict:
     """Exchange authorization code for tokens."""
+    import logging
+    logger = logging.getLogger(__name__)
+
+    payload = {
+        "client_id": settings.google_client_id,
+        "client_secret": settings.google_client_secret,
+        "code": code,
+        "redirect_uri": settings.google_redirect_uri,
+        "grant_type": "authorization_code",
+    }
+    logger.info(f"Token exchange: client_id={settings.google_client_id[:20]}..., redirect_uri={settings.google_redirect_uri}")
+
     async with httpx.AsyncClient() as client:
-        response = await client.post(
-            TOKEN_URL,
-            data={
-                "client_id": settings.google_client_id,
-                "client_secret": settings.google_client_secret,
-                "code": code,
-                "redirect_uri": settings.google_redirect_uri,
-                "grant_type": "authorization_code",
-            },
-        )
+        response = await client.post(TOKEN_URL, data=payload)
+        if response.status_code != 200:
+            logger.error(f"Token exchange failed: {response.status_code} {response.text}")
         response.raise_for_status()
         return response.json()
 
