@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Dio — Dashboard{% endblock %}
+
+{% block head %}
+<script src="https://unpkg.com/vis-network@9.1.6/standalone/umd/vis-network.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="dashboard">
+    <div class="dashboard-header">
+        <h1>Hey, {{ student.name.split()[0] }}</h1>
+        <div class="sync-status">
+            <span id="sync-badge" class="badge badge-{{ sync_status }}">
+                {{ sync_status }}
+            </span>
+            <button
+                class="btn-small"
+                hx-post="/sync/trigger"
+                hx-swap="none"
+                hx-on::after-request="location.reload()"
+            >Sync Now</button>
+        </div>
+    </div>
+
+    <div class="dashboard-grid">
+        <!-- Nudges -->
+        <section class="card nudges-card">
+            <h2>Study Nudges</h2>
+            {% if nudges %}
+            <ul class="nudge-list">
+                {% for nudge in nudges %}
+                <li class="nudge nudge-{{ nudge.priority }}">
+                    <span class="nudge-type">{{ nudge.type }}</span>
+                    <strong>{{ nudge.title }}</strong>
+                    <p>{{ nudge.body }}</p>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="empty-state">No nudges yet. Sync your data to get started.</p>
+            {% endif %}
+        </section>
+
+        <!-- Courses -->
+        <section class="card courses-card">
+            <h2>Courses</h2>
+            {% if courses %}
+            <ul class="course-list">
+                {% for course in courses %}
+                <li>
+                    <strong>{{ course.code }}</strong>
+                    <span class="course-stats">
+                        {{ course.assignments }} assignments,
+                        {{ course.exams }} exams
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="empty-state">No courses detected yet.</p>
+            {% endif %}
+        </section>
+
+        <!-- Upcoming -->
+        <section class="card upcoming-card">
+            <h2>Next 7 Days</h2>
+            {% if upcoming %}
+            <ul class="deadline-list">
+                {% for item in upcoming %}
+                <li class="deadline deadline-{{ item.type }}">
+                    <span class="deadline-date">{{ item.date }}</span>
+                    <span class="deadline-course">{{ item.course }}</span>
+                    <span class="deadline-title">{{ item.title }}</span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="empty-state">Nothing due this week.</p>
+            {% endif %}
+        </section>
+
+        <!-- DAG Visualization -->
+        <section class="card dag-card">
+            <h2>Your Academic Graph</h2>
+            <div id="dag-container" style="height: 500px; border: 1px solid #ddd; border-radius: 8px;"></div>
+        </section>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// Fetch DAG data and render with vis.js
+fetch('/graph/dag')
+    .then(r => r.json())
+    .then(data => {
+        if (!data.nodes || data.nodes.length === 0) {
+            document.getElementById('dag-container').innerHTML =
+                '<p class="empty-state" style="padding:2rem;">Sync your data to see your academic graph.</p>';
+            return;
+        }
+
+        const colorMap = {
+            'Course': '#4A90D9',
+            'Assignment': '#E8A838',
+            'Exam': '#E85D75',
+            'ClassSession': '#50C878',
+            'CalendarEvent': '#9B59B6',
+            'EmailThread': '#95A5A6',
+            'Student': '#2C3E50',
+            'University': '#1ABC9C',
+        };
+
+        const nodes = data.nodes.map(n => ({
+            id: n.id,
+            label: n.props.title || n.props.code || n.props.name || n.props.subject || '?',
+            color: colorMap[n.labels[0]] || '#ccc',
+            shape: n.labels.includes('Course') ? 'box' :
+                   n.labels.includes('Exam') ? 'diamond' :
+                   n.labels.includes('Assignment') ? 'triangle' : 'dot',
+            title: `${n.labels[0]}: ${JSON.stringify(n.props, null, 2)}`,
+        }));
+
+        const edges = data.edges.map(e => ({
+            from: e.source,
+            to: e.target,
+            label: e.type,
+            arrows: 'to',
+            font: { size: 10, color: '#888' },
+        }));
+
+        const container = document.getElementById('dag-container');
+        new vis.Network(container, { nodes, edges }, {
+            layout: { hierarchical: { direction: 'LR', sortMethod: 'directed' } },
+            physics: false,
+            interaction: { hover: true },
+        });
+    })
+    .catch(err => console.error('DAG load error:', err));
+</script>
+{% endblock %}

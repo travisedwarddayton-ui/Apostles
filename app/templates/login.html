@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Dio — Sign In{% endblock %}
+
+{% block content %}
+<div class="login-container">
+    <h1>Welcome to Dio</h1>
+    <p class="subtitle">Your academic life, in one place.</p>
+
+    <form id="login-form" class="login-form" onsubmit="handleLogin(event)">
+        <label for="domain">University email domain</label>
+        <div class="input-group">
+            <input
+                type="text"
+                id="domain"
+                name="domain"
+                placeholder="heritage.edu"
+                required
+                autocomplete="off"
+            >
+            <button type="submit" class="btn-primary">Sign In</button>
+        </div>
+        <p class="hint">Enter your university's email domain (e.g., heritage.edu)</p>
+    </form>
+
+    <div id="error-msg" class="error-msg" style="display:none;"></div>
+
+    <div class="how-it-works">
+        <h3>How it works</h3>
+        <ol>
+            <li>Enter your university's email domain</li>
+            <li>Sign in with your university credentials</li>
+            <li>Dio syncs your email &amp; calendar</li>
+            <li>See your academic life as a connected graph</li>
+        </ol>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function handleLogin(e) {
+    e.preventDefault();
+    const domain = document.getElementById('domain').value.trim().toLowerCase();
+    if (!domain || !domain.includes('.')) {
+        document.getElementById('error-msg').textContent = 'Please enter a valid domain (e.g., heritage.edu)';
+        document.getElementById('error-msg').style.display = 'block';
+        return;
+    }
+    // Strip @ if they typed full email
+    const cleanDomain = domain.includes('@') ? domain.split('@')[1] : domain;
+    window.location.href = `/auth/login/${cleanDomain}`;
+}
+</script>
+{% endblock %}

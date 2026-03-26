@@ -1,0 +1,195 @@
+/* Dio Platform — POC Styles */
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: #f5f6f8;
+    color: #1a1a2e;
+    line-height: 1.6;
+}
+
+/* Navbar */
+.navbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1rem 2rem;
+    background: #1a1a2e;
+    color: white;
+}
+.logo {
+    font-size: 1.5rem;
+    font-weight: 700;
+    color: white;
+    text-decoration: none;
+    letter-spacing: -0.5px;
+}
+.nav-right { display: flex; align-items: center; gap: 1rem; }
+.student-name { font-size: 0.9rem; opacity: 0.8; }
+.btn-logout {
+    color: #ff6b6b;
+    text-decoration: none;
+    font-size: 0.85rem;
+}
+
+/* Container */
+.container { max-width: 1200px; margin: 0 auto; padding: 2rem; }
+
+/* Login */
+.login-container {
+    max-width: 480px;
+    margin: 4rem auto;
+    text-align: center;
+}
+.login-container h1 { font-size: 2.5rem; margin-bottom: 0.5rem; }
+.subtitle { color: #666; margin-bottom: 2rem; font-size: 1.1rem; }
+
+.login-form { margin-bottom: 2rem; text-align: left; }
+.login-form label { font-weight: 600; display: block; margin-bottom: 0.5rem; }
+
+.input-group { display: flex; gap: 0.5rem; }
+.input-group input {
+    flex: 1;
+    padding: 0.75rem 1rem;
+    border: 2px solid #ddd;
+    border-radius: 8px;
+    font-size: 1rem;
+    transition: border-color 0.2s;
+}
+.input-group input:focus {
+    outline: none;
+    border-color: #4A90D9;
+}
+
+.hint { color: #888; font-size: 0.85rem; margin-top: 0.5rem; }
+
+.btn-primary {
+    padding: 0.75rem 1.5rem;
+    background: #4A90D9;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+.btn-primary:hover { background: #357ABD; }
+
+.error-msg { color: #E85D75; margin-top: 1rem; }
+
+.how-it-works {
+    text-align: left;
+    background: white;
+    border-radius: 12px;
+    padding: 1.5rem;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+.how-it-works h3 { margin-bottom: 0.75rem; }
+.how-it-works ol { padding-left: 1.25rem; }
+.how-it-works li { margin-bottom: 0.5rem; color: #555; }
+
+/* Dashboard */
+.dashboard-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 2rem;
+}
+.sync-status { display: flex; align-items: center; gap: 0.75rem; }
+
+.badge {
+    padding: 0.25rem 0.75rem;
+    border-radius: 12px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+.badge-complete { background: #d4edda; color: #155724; }
+.badge-syncing { background: #fff3cd; color: #856404; }
+.badge-error { background: #f8d7da; color: #721c24; }
+.badge-never_synced { background: #e2e3e5; color: #383d41; }
+.badge-pending { background: #e2e3e5; color: #383d41; }
+
+.btn-small {
+    padding: 0.4rem 0.8rem;
+    background: #4A90D9;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.dashboard-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+}
+
+.card {
+    background: white;
+    border-radius: 12px;
+    padding: 1.5rem;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}
+.card h2 { margin-bottom: 1rem; font-size: 1.2rem; }
+
+.dag-card { grid-column: 1 / -1; }
+
+/* Nudges */
+.nudge-list { list-style: none; }
+.nudge {
+    padding: 0.75rem;
+    border-left: 4px solid #ddd;
+    margin-bottom: 0.75rem;
+    border-radius: 0 8px 8px 0;
+    background: #fafafa;
+}
+.nudge-high { border-left-color: #E85D75; }
+.nudge-normal { border-left-color: #4A90D9; }
+.nudge-type {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    color: #888;
+    font-weight: 600;
+}
+.nudge p { font-size: 0.9rem; color: #555; margin-top: 0.25rem; }
+
+/* Courses */
+.course-list { list-style: none; }
+.course-list li {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #f0f0f0;
+    display: flex;
+    justify-content: space-between;
+}
+.course-stats { color: #888; font-size: 0.85rem; }
+
+/* Deadlines */
+.deadline-list { list-style: none; }
+.deadline {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #f0f0f0;
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+}
+.deadline-date { font-weight: 600; font-size: 0.85rem; color: #4A90D9; min-width: 90px; }
+.deadline-course {
+    background: #e8f0fe;
+    padding: 0.15rem 0.5rem;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+.deadline-exam .deadline-date { color: #E85D75; }
+
+.empty-state { color: #999; font-style: italic; }
+
+/* Responsive */
+@media (max-width: 768px) {
+    .dashboard-grid { grid-template-columns: 1fr; }
+    .container { padding: 1rem; }
+}

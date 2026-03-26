@@ -1,66 +1,127 @@
-version: "3.9"
-
 services:
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile.api
+  web:
+    build: .
     ports:
-      - "8000:8080"
+      - "8000:8000"
+    volumes:
+      - ./app:/app/app
+      - ./migrations:/app/migrations
     environment:
-      - DATABASE_URL=postgresql://dio:dio_dev@postgres:5432/dio
+      - DATABASE_URL=postgresql+asyncpg://dio:dio_dev@postgres:5432/dio
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=dio_dev_2026
       - REDIS_URL=redis://redis:6379/0
+      - OPENCLAW_URL=ws://openclaw:18789
+      - SECRET_KEY=dev-secret-change-in-prod
       - ENV=development
     depends_on:
       postgres:
         condition: service_healthy
+      neo4j:
+        condition: service_healthy
       redis:
         condition: service_started
-    volumes:
-      - ./modules:/app/modules
-      - ./contracts:/app/contracts
-    command: uvicorn modules.api_gateway.src.main:app --host 0.0.0.0 --port 8080 --reload
+      openclaw:
+        condition: service_started
+    restart: unless-stopped
 
   worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
+    build: .
+    command: python -m app.sync.worker
+    volumes:
+      - ./app:/app/app
     environment:
-      - DATABASE_URL=postgresql://dio:dio_dev@postgres:5432/dio
+      - DATABASE_URL=postgresql+asyncpg://dio:dio_dev@postgres:5432/dio
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=dio_dev_2026
       - REDIS_URL=redis://redis:6379/0
+      - OPENCLAW_URL=ws://openclaw:18789
+      - SECRET_KEY=dev-secret-change-in-prod
       - ENV=development
     depends_on:
       postgres:
         condition: service_healthy
+      neo4j:
+        condition: service_healthy
       redis:
         condition: service_started
+      openclaw:
+        condition: service_started
+    restart: unless-stopped
+
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:latest
+    ports:
+      - "18789:18789"
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+      - MEMORY_BACKEND=postgres
+      - DB_CONNECTION=postgres://dio:dio_dev@postgres:5432/openclaw
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=dio_dev_2026
     volumes:
-      - ./modules:/app/modules
-      - ./contracts:/app/contracts
+      - openclaw_config:/home/node/.openclaw
+      - ./openclaw/skills:/home/node/.openclaw/skills
+    depends_on:
+      postgres:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
 
   postgres:
     image: postgres:16-alpine
     environment:
-      - POSTGRES_USER=dio
-      - POSTGRES_PASSWORD=dio_dev
-      - POSTGRES_DB=dio
+      POSTGRES_USER: dio
+      POSTGRES_PASSWORD: dio_dev
+      POSTGRES_DB: dio
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dio"]
       interval: 5s
-      timeout: 5s
+      timeout: 3s
       retries: 5
+
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      NEO4J_AUTH: neo4j/dio_dev_2026
+      NEO4J_PLUGINS: '["apoc"]'
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD", "neo4j", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
     ports:
       - "6379:6379"
-    volumes:
-      - redis_data:/data
 
 volumes:
-  postgres_data:
-  redis_data:
+  pgdata:
+  neo4jdata:
+  openclaw_config:
+  ollama_data:
