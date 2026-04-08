@@ -1,0 +1,132 @@
+"""Chart API — agent sends Cypher + chart config, Python renders Plotly HTML."""
+
+import hashlib
+import json
+import logging
+from pathlib import Path
+
+import plotly.graph_objects as go
+import plotly.express as px
+import pandas as pd
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+
+from app.neo4j_driver import get_neo4j
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+CHART_DIR = Path("/tmp/dio-charts")
+CHART_DIR.mkdir(exist_ok=True)
+
+
+class ChartRequest(BaseModel):
+    cypher: str
+    params: dict | None = None
+    chart_type: str  # bar, pie, line, hbar, treemap, scatter, table
+    title: str = ""
+    x_field: str = ""
+    y_field: str = ""
+    color_field: str | None = None
+    layout: dict | None = None
+
+
+def _run_cypher(cypher: str, params: dict | None) -> list[dict]:
+    upper = cypher.upper()
+    if any(kw in upper for kw in ["DELETE", "DETACH", "CREATE", "MERGE", "SET ", "REMOVE "]):
+        raise HTTPException(400, "Only read-only queries allowed")
+    driver = get_neo4j()
+    with driver.session() as session:
+        result = session.run(cypher, params or {})
+        return [dict(r) for r in result]
+
+
+def _to_native(val):
+    """Convert neo4j types to Python native."""
+    if hasattr(val, "iso_format"):
+        return val.iso_format()
+    if isinstance(val, (int, float, str, bool, type(None))):
+        return val
+    return str(val)
+
+
+@router.post("/charts/create")
+async def create_chart(body: ChartRequest):
+    """Run Cypher, build Plotly chart, return chart ID + HTML URL."""
+    rows = _run_cypher(body.cypher, body.params)
+    if not rows:
+        return {"chart_id": None, "error": "Query returned no data."}
+
+    # Convert to plain dicts with native types
+    clean_rows = [{k: _to_native(v) for k, v in row.items()} for row in rows]
+    df = pd.DataFrame(clean_rows)
+
+    x = body.x_field or df.columns[0]
+    y = body.y_field or (df.columns[1] if len(df.columns) > 1 else df.columns[0])
+
+    colors = px.colors.qualitative.Set2
+    template = "plotly_dark"
+
+    try:
+        if body.chart_type == "bar":
+            fig = px.bar(df, x=x, y=y, color=body.color_field, title=body.title,
+                         color_discrete_sequence=colors, template=template)
+        elif body.chart_type == "hbar":
+            fig = px.bar(df, x=y, y=x, color=body.color_field, title=body.title,
+                         orientation="h", color_discrete_sequence=colors, template=template)
+        elif body.chart_type == "pie":
+            fig = px.pie(df, names=x, values=y, title=body.title,
+                         color_discrete_sequence=colors, template=template)
+        elif body.chart_type == "line":
+            fig = px.line(df, x=x, y=y, color=body.color_field, title=body.title,
+                          color_discrete_sequence=colors, template=template)
+        elif body.chart_type == "treemap":
+            fig = px.treemap(df, path=[x], values=y, title=body.title,
+                             color_discrete_sequence=colors, template=template)
+        elif body.chart_type == "scatter":
+            fig = px.scatter(df, x=x, y=y, color=body.color_field, title=body.title,
+                             color_discrete_sequence=colors, template=template)
+        elif body.chart_type == "table":
+            fig = go.Figure(data=[go.Table(
+                header=dict(values=list(df.columns), fill_color="#2a2a3d",
+                            font=dict(color="white", size=13), align="left"),
+                cells=dict(values=[df[c] for c in df.columns], fill_color="#1e1e2e",
+                           font=dict(color="#e0e0e0", size=12), align="left"),
+            )])
+            fig.update_layout(title=body.title, template=template)
+        else:
+            return {"chart_id": None, "error": f"Unknown chart_type: {body.chart_type}"}
+    except Exception as e:
+        logger.exception("Chart creation failed")
+        return {"chart_id": None, "error": str(e)}
+
+    # Style
+    fig.update_layout(
+        paper_bgcolor="#1e1e2e",
+        plot_bgcolor="#2a2a3d",
+        font=dict(family="Inter, sans-serif", color="#e0e0e0"),
+        margin=dict(l=40, r=40, t=60, b=40),
+        **(body.layout or {}),
+    )
+
+    # Save as self-contained HTML
+    chart_id = hashlib.md5(json.dumps(body.model_dump(), sort_keys=True, default=str).encode()).hexdigest()[:12]
+    html = fig.to_html(include_plotlyjs="cdn", full_html=True, config={"displayModeBar": False})
+    path = CHART_DIR / f"{chart_id}.html"
+    path.write_text(html)
+
+    return {
+        "chart_id": chart_id,
+        "url": f"/api/charts/{chart_id}",
+        "rows": len(df),
+    }
+
+
+@router.get("/charts/{chart_id}")
+async def get_chart(chart_id: str):
+    """Serve a rendered chart as full-page HTML."""
+    path = CHART_DIR / f"{chart_id}.html"
+    if not path.exists():
+        raise HTTPException(404, "Chart not found")
+    return HTMLResponse(path.read_text())

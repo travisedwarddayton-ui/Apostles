@@ -17,6 +17,8 @@ GOOGLE_MX_PATTERNS = [
 ]
 
 # Known domains that skip MX lookup
+# Many universities use third-party email gateways (Mimecast, Proofpoint, etc.)
+# that hide the actual provider from MX records — list them explicitly here.
 KNOWN_PROVIDERS = {
     "gmail.com": "google",
     "googlemail.com": "google",
@@ -24,6 +26,8 @@ KNOWN_PROVIDERS = {
     "hotmail.com": "microsoft",
     "live.com": "microsoft",
     "yahoo.com": None,  # not supported yet
+    "wgu.edu": "google",  # Google Workspace behind Mimecast gateway
+    "nyu.edu": "google",  # Google Workspace behind Proofpoint gateway
 }
 
 

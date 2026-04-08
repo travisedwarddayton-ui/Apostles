@@ -50,3 +50,7 @@ htmlcov/
 *credentials*
 *secrets*
 *.pem
+
+# Agents build artifacts
+agents/*.tgz
+agents/dist/

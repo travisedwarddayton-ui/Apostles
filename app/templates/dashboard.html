@@ -1,141 +1,1442 @@
 {% extends "base.html" %}
-{% block title %}Dio — Dashboard{% endblock %}
+{% block title %}Dio — Chat{% endblock %}
+{% block body_class %}teams-body{% endblock %}
+{% block main_class %}teams-main{% endblock %}
 
-{% block head %}
-<script src="https://unpkg.com/vis-network@9.1.6/standalone/umd/vis-network.min.js"></script>
+{% block chrome %}
+<!-- Minimal top bar — no default navbar -->
+<div class="teams-topbar">
+    <span class="teams-logo">dio</span>
+    <span class="teams-user">{{ student.name }}</span>
+    <a href="/logout" class="teams-signout">Sign out</a>
+</div>
 {% endblock %}
 
 {% block content %}
-<div class="dashboard">
-    <div class="dashboard-header">
-        <h1>Hey, {{ student.name.split()[0] }}</h1>
-        <div class="sync-status">
-            <span id="sync-badge" class="badge badge-{{ sync_status }}">
-                {{ sync_status }}
-            </span>
-            <button
-                class="btn-small"
-                hx-post="/sync/trigger"
-                hx-swap="none"
-                hx-on::after-request="location.reload()"
-            >Sync Now</button>
+<div class="teams-layout">
+    <!-- Agent sidebar -->
+    <aside class="teams-sidebar">
+        <div class="sidebar-header">Agents</div>
+        <div class="agent-list">
+            <button class="agent-item active" data-agent="email_agent" onclick="switchAgent(this)">
+                <span class="agent-icon"><i class="ph-duotone ph-envelope"></i></span>
+                <div class="agent-info">
+                    <span class="agent-name">Email</span>
+                    <span class="agent-desc">Search & summarize emails</span>
+                </div>
+            </button>
+            <button class="agent-item" data-agent="calendar_agent" onclick="switchAgent(this)">
+                <span class="agent-icon"><i class="ph-duotone ph-calendar-dots"></i></span>
+                <div class="agent-info">
+                    <span class="agent-name">Calendar</span>
+                    <span class="agent-desc">Schedule & deadlines</span>
+                </div>
+            </button>
+            <button class="agent-item" data-agent="canvas_agent" onclick="switchAgent(this)">
+                <span class="agent-icon"><i class="ph-duotone ph-book-open-text"></i></span>
+                <div class="agent-info">
+                    <span class="agent-name">Canvas</span>
+                    <span class="agent-desc">Courses & assignments</span>
+                </div>
+            </button>
+            <button class="agent-item" data-agent="campus_agent" onclick="switchAgent(this)">
+                <span class="agent-icon"><i class="ph-duotone ph-graduation-cap"></i></span>
+                <div class="agent-info">
+                    <span class="agent-name">Campus</span>
+                    <span class="agent-desc">Campus services & info</span>
+                </div>
+            </button>
+            <button class="agent-item" data-agent="study_coach" onclick="switchAgent(this)">
+                <span class="agent-icon"><i class="ph-duotone ph-brain"></i></span>
+                <div class="agent-info">
+                    <span class="agent-name">Study Coach</span>
+                    <span class="agent-desc">Study tips & planning</span>
+                </div>
+            </button>
+            <button class="agent-item" data-agent="syllabus_agent" onclick="switchAgent(this)">
+                <span class="agent-icon"><i class="ph-duotone ph-file-text"></i></span>
+                <div class="agent-info">
+                    <span class="agent-name">Syllabus</span>
+                    <span class="agent-desc">Prerequisites & course DAG</span>
+                </div>
+            </button>
+            <button class="agent-item" data-agent="assistant" onclick="switchAgent(this)">
+                <span class="agent-icon"><i class="ph-duotone ph-sparkle"></i></span>
+                <div class="agent-info">
+                    <span class="agent-name">Dio</span>
+                    <span class="agent-desc">General assistant</span>
+                </div>
+            </button>
+        </div>
+
+        <!-- Alert section -->
+        <div class="sidebar-alerts" id="sidebar-alerts">
+            <div class="sidebar-header" style="display:flex;justify-content:space-between;align-items:center;">
+                Alerts <span class="alert-badge" id="alert-badge" style="display:none;">0</span>
+            </div>
+            <div class="alert-list" id="alert-list">
+                <div class="alert-empty">No alerts yet</div>
+            </div>
+        </div>
+
+        <div class="sidebar-footer">
+            <button class="btn-sync" onclick="triggerMining()">
+                Mine Inbox
+            </button>
+            <span class="sync-badge sync-{{ sync_status }}">{{ sync_status }}</span>
+        </div>
+    </aside>
+
+    <!-- Chat area -->
+    <section class="teams-chat">
+        <div class="chat-topbar">
+            <span class="chat-agent-icon" id="chat-agent-icon">&#9993;</span>
+            <div class="chat-agent-meta">
+                <span class="chat-agent-name" id="chat-agent-name">Email</span>
+                <span class="chat-agent-hint" id="chat-agent-hint">Ask about your emails, attachments, senders...</span>
+            </div>
+        </div>
+
+        <div class="chat-thread" id="chat-thread">
+            <!-- Auto-briefing loads on page init -->
+        </div>
+
+        <!-- Calendar view — week grid -->
+        <div class="cal-view" id="cal-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
+            <!-- Week nav bar -->
+            <div style="display:flex;align-items:center;gap:10px;padding:10px 16px 6px;border-bottom:1px solid #1e1e3a;flex-shrink:0;">
+                <button onclick="calWeekNav(-1)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">‹</button>
+                <span id="cal-week-label" style="font-size:13px;font-weight:600;color:#c0c0e0;flex:1;text-align:center;"></span>
+                <button onclick="calWeekNav(0)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;">Today</button>
+                <button onclick="calWeekNav(1)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">›</button>
+            </div>
+            <!-- Week grid -->
+            <div id="cal-week-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:0;flex:1;overflow-y:auto;min-height:0;">
+                <div style="grid-column:1/-1;text-align:center;color:#555;padding:40px;font-size:13px;" id="cal-week-loading">Loading calendar...</div>
+            </div>
+            <!-- Undated items -->
+            <div id="cal-undated" style="display:none;padding:8px 14px;border-top:1px solid #1e1e3a;flex-shrink:0;">
+                <div style="font-size:11px;color:#555;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;">Open tasks (no date)</div>
+                <div id="cal-undated-items" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
+            </div>
+            <!-- Chat strip -->
+            <div id="cal-chat-thread" style="flex-shrink:0;max-height:160px;overflow-y:auto;padding:0 14px;"></div>
+            <div class="cal-chat-mini" style="flex-shrink:0;">
+                <form onsubmit="sendCalChat(event)">
+                    <input id="cal-chat-input" type="text" placeholder="Ask about your schedule or tell me what to add..." autocomplete="off" />
+                    <button type="submit" class="cal-chat-send">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Canvas view — course DAG browser -->
+        <div class="canvas-view" id="canvas-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
+            <!-- Course cards row -->
+            <div class="canvas-courses-bar" id="canvas-courses-bar">
+                <div class="canvas-crawl-banner" id="canvas-crawl-banner" style="display:none;">
+                    <i class="ph-duotone ph-spinner"></i> Crawling your Canvas portal — materials appear as they're found.
+                </div>
+                <div class="canvas-course-grid" id="canvas-course-grid">
+                    <div class="canvas-placeholder">Loading courses...</div>
+                </div>
+            </div>
+
+            <!-- Split: module tree + resource viewer -->
+            <div class="canvas-workspace" id="canvas-workspace" style="display:none;">
+                <!-- Left: module/assignment tree -->
+                <div class="canvas-tree" id="canvas-tree"></div>
+
+                <!-- Right: resource viewer -->
+                <div class="canvas-resource-panel" id="canvas-resource-panel">
+                    <div class="canvas-resource-empty">
+                        <i class="ph-duotone ph-files"></i>
+                        <p>Select an assignment to see its resources</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Canvas chat strip -->
+            <div class="canvas-chat-strip">
+                <div id="canvas-chat-thread" class="canvas-chat-thread"></div>
+                <form class="canvas-chat-form" onsubmit="sendCanvasChat(event)">
+                    <input id="canvas-chat-input" type="text" placeholder="Ask about courses, assignments, resources..." autocomplete="off" />
+                    <button type="submit" class="cal-chat-send">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <form class="chat-compose" id="chat-form" onsubmit="sendMessage(event)">
+            <input
+                id="chat-input"
+                type="text"
+                placeholder="Type a message..."
+                autocomplete="off"
+            />
+            <button type="submit" id="chat-send">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            </button>
+        </form>
+    </section>
+</div>
+
+<!-- Inline Email Reader + Reply Modal -->
+<div class="email-modal" id="email-modal" style="display:none">
+    <div class="email-modal-backdrop" onclick="closeEmailModal()"></div>
+    <div class="email-modal-panel">
+        <div class="email-modal-header">
+            <span class="email-modal-from" id="email-modal-from">Loading...</span>
+            <button class="email-modal-close" onclick="closeEmailModal()">&times;</button>
+        </div>
+        <div class="email-modal-subject" id="email-modal-subject"></div>
+        <div class="email-modal-meta" id="email-modal-meta"></div>
+        <div class="email-modal-att-strip" id="email-modal-attachments"></div>
+        <div class="email-modal-att-strip" id="email-modal-links"></div>
+        <div class="email-modal-body" id="email-modal-body">Loading...</div>
+
+        <div class="email-modal-reply">
+            <div class="email-modal-reply-header">
+                Reply <button class="email-modal-draft-btn" onclick="draftReply()">AI Draft</button>
+            </div>
+            <textarea id="email-reply-body" placeholder="Type your reply or click AI Draft..."></textarea>
+            <div class="email-modal-actions">
+                <button class="email-send-btn" onclick="sendReply()">Send Reply</button>
+                <span class="email-send-status" id="email-send-status"></span>
+            </div>
         </div>
     </div>
+</div>
 
-    <div class="dashboard-grid">
-        <!-- Nudges -->
-        <section class="card nudges-card">
-            <h2>Study Nudges</h2>
-            {% if nudges %}
-            <ul class="nudge-list">
-                {% for nudge in nudges %}
-                <li class="nudge nudge-{{ nudge.priority }}">
-                    <span class="nudge-type">{{ nudge.type }}</span>
-                    <strong>{{ nudge.title }}</strong>
-                    <p>{{ nudge.body }}</p>
-                </li>
-                {% endfor %}
-            </ul>
-            {% else %}
-            <p class="empty-state">No nudges yet. Sync your data to get started.</p>
-            {% endif %}
-        </section>
-
-        <!-- Courses -->
-        <section class="card courses-card">
-            <h2>Courses</h2>
-            {% if courses %}
-            <ul class="course-list">
-                {% for course in courses %}
-                <li>
-                    <strong>{{ course.code }}</strong>
-                    <span class="course-stats">
-                        {{ course.assignments }} assignments,
-                        {{ course.exams }} exams
-                    </span>
-                </li>
-                {% endfor %}
-            </ul>
-            {% else %}
-            <p class="empty-state">No courses detected yet.</p>
-            {% endif %}
-        </section>
-
-        <!-- Upcoming -->
-        <section class="card upcoming-card">
-            <h2>Next 7 Days</h2>
-            {% if upcoming %}
-            <ul class="deadline-list">
-                {% for item in upcoming %}
-                <li class="deadline deadline-{{ item.type }}">
-                    <span class="deadline-date">{{ item.date }}</span>
-                    <span class="deadline-course">{{ item.course }}</span>
-                    <span class="deadline-title">{{ item.title }}</span>
-                </li>
-                {% endfor %}
-            </ul>
-            {% else %}
-            <p class="empty-state">Nothing due this week.</p>
-            {% endif %}
-        </section>
-
-        <!-- DAG Visualization -->
-        <section class="card dag-card">
-            <h2>Your Academic Graph</h2>
-            <div id="dag-container" style="height: 500px; border: 1px solid #ddd; border-radius: 8px;"></div>
-        </section>
+<!-- Calendar Event Modal — view/edit event details in-app -->
+<div id="cal-event-modal" style="display:none;position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.55);align-items:center;justify-content:center;">
+    <div style="background:#1a1a2e;border:1px solid #2a2a4a;border-radius:12px;width:520px;max-width:95vw;max-height:80vh;overflow-y:auto;padding:24px;position:relative;">
+        <button onclick="closeCalEventModal()" style="position:absolute;top:12px;right:14px;background:none;border:none;color:#888;font-size:20px;cursor:pointer;line-height:1;">&times;</button>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+            <span id="cal-event-modal-type-icon" style="font-size:18px;"></span>
+            <h3 id="cal-event-modal-title" style="margin:0;font-size:16px;color:#e0e0ff;flex:1;"></h3>
+        </div>
+        <div id="cal-event-modal-meta" style="font-size:12px;color:#6a6a9a;margin-bottom:16px;"></div>
+        <div id="cal-event-modal-source" style="font-size:11px;color:#4a4a7a;margin-bottom:16px;padding:8px;background:#12122a;border-radius:6px;display:none;"></div>
+        <label style="font-size:11px;color:#6a6a9a;text-transform:uppercase;letter-spacing:.05em;">Location</label>
+        <input id="cal-event-modal-location" type="text" placeholder="No location set"
+               style="width:100%;box-sizing:border-box;background:#12122a;border:1px solid #2a2a4a;border-radius:6px;padding:8px 10px;color:#e0e0ff;font-size:13px;margin:4px 0 14px;" />
+        <label style="font-size:11px;color:#6a6a9a;text-transform:uppercase;letter-spacing:.05em;">Notes &amp; Context</label>
+        <textarea id="cal-event-modal-notes" rows="7" placeholder="AI-enriched notes will appear here. You can also edit manually."
+                  style="width:100%;box-sizing:border-box;background:#12122a;border:1px solid #2a2a4a;border-radius:6px;padding:8px 10px;color:#e0e0ff;font-size:13px;font-family:inherit;resize:vertical;margin:4px 0 16px;"></textarea>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+            <button onclick="closeCalEventModal()" style="background:none;border:1px solid #2a2a4a;color:#888;padding:7px 16px;border-radius:6px;cursor:pointer;font-size:13px;">Cancel</button>
+            <button onclick="saveCalEvent()" id="cal-event-save-btn"
+                    style="background:#4A90D9;border:none;color:#fff;padding:7px 18px;border-radius:6px;cursor:pointer;font-size:13px;">Save</button>
+        </div>
+        <div id="cal-event-save-status" style="font-size:12px;color:#6a6a9a;margin-top:8px;text-align:right;"></div>
     </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-// Fetch DAG data and render with vis.js
-fetch('/graph/dag')
-    .then(r => r.json())
-    .then(data => {
-        if (!data.nodes || data.nodes.length === 0) {
-            document.getElementById('dag-container').innerHTML =
-                '<p class="empty-state" style="padding:2rem;">Sync your data to see your academic graph.</p>';
+const AGENTS = {
+    email_agent:    { name: 'Email',       phosphor: 'envelope',         hint: 'Ask about your emails, attachments, senders...', greeting: null, autoBrief: null },
+    calendar_agent: { name: 'Calendar',    phosphor: 'calendar-dots',    hint: 'Ask about your schedule, deadlines, events...', greeting: "I can check your upcoming events, deadlines, and help you plan your week. What would you like to know?" },
+    canvas_agent:   { name: 'Canvas',      phosphor: 'book-open-text',   hint: 'Ask about courses, grades, assignments...', greeting: "I can look up your courses, assignments, and grades. What are you working on?" },
+    campus_agent:   { name: 'Campus',      phosphor: 'graduation-cap',   hint: 'Ask about campus services, dining, events...', greeting: "I know about campus services, dining, events, and resources. How can I help?" },
+    study_coach:    { name: 'Study Coach', phosphor: 'brain',            hint: 'Get study tips, planning help, motivation...', greeting: "I'm your study coach. I can help with study plans, time management, and exam prep. What's on your mind?" },
+    syllabus_agent: { name: 'Syllabus',    phosphor: 'file-text',        hint: 'Prerequisites, course sequences, topic DAG...', greeting: "I can show you prerequisite chains, course sequences, topic coverage, and workload comparisons from NYU syllabi. What course or department are you interested in?" },
+    assistant:      { name: 'Dio',         phosphor: 'sparkle',          hint: 'Ask me anything...', greeting: "I'm Dio, your general assistant. Ask me anything about your student life." },
+};
+
+function phIcon(name) {
+    return `<i class="ph-duotone ph-${name}"></i>`;
+}
+
+let currentAgent = 'email_agent';
+let conversations = {};  // per-agent conversation IDs
+let threadCache = {};    // per-agent HTML cache — preserves chat when switching
+const studentName = '{{ student.name.split()[0] }}';
+
+function switchAgent(btn) {
+    document.querySelectorAll('.agent-item').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+
+    const thread = document.getElementById('chat-thread');
+
+    // Save current thread to cache before switching
+    threadCache[currentAgent] = thread.innerHTML;
+
+    const agentId = btn.dataset.agent;
+    currentAgent = agentId;
+    const agent = AGENTS[agentId];
+
+    document.getElementById('chat-agent-icon').innerHTML = phIcon(agent.phosphor);
+    
+    document.getElementById('chat-agent-name').textContent = agent.name;
+    document.getElementById('chat-agent-hint').textContent = agent.hint;
+
+    // Toggle between views: chat, calendar, canvas
+    const calView = document.getElementById('cal-view');
+    const canvasView = document.getElementById('canvas-view');
+    const chatThread = document.getElementById('chat-thread');
+    const chatForm = document.getElementById('chat-form');
+
+    if (agentId === 'calendar_agent') {
+        calView.style.display = '';
+        calView.classList.add('cal-active');
+        canvasView.style.display = 'none';
+        chatThread.style.display = 'none';
+        chatForm.style.display = 'none';
+        calInit();
+        return;
+    } else if (agentId === 'canvas_agent') {
+        canvasView.style.display = '';
+        calView.style.display = 'none';
+        calView.classList.remove('cal-active');
+        chatThread.style.display = 'none';
+        chatForm.style.display = 'none';
+        canvasInit();
+        return;
+    } else {
+        calView.style.display = 'none';
+        calView.classList.remove('cal-active');
+        canvasView.style.display = 'none';
+        chatThread.style.display = '';
+        chatForm.style.display = '';
+    }
+
+    // Restore from cache if we have a previous conversation
+    if (threadCache[agentId]) {
+        thread.innerHTML = threadCache[agentId];
+        thread.scrollTop = thread.scrollHeight;
+    } else if (agentId === 'email_agent') {
+        // Email agent always loads from server-side cached briefing
+        thread.innerHTML = '';
+        loadCachedBriefing();
+    } else if (agent.greeting) {
+        thread.innerHTML = `
+            <div class="msg msg-agent">
+                <div class="msg-avatar">${phIcon(agent.phosphor)}</div>
+                <div class="msg-body">
+                    <span class="msg-sender">${agent.name} Agent</span>
+                    <p>${agent.greeting}</p>
+                </div>
+            </div>
+        `;
+    }
+
+    document.getElementById('chat-input').focus();
+}
+
+async function loadCachedBriefing() {
+    if (currentAgent !== 'email_agent') return;
+    try {
+        const resp = await fetch('/api/briefing');
+        if (!resp.ok) throw new Error('no briefing');
+        const data = await resp.json();
+        if (data.briefing && currentAgent === 'email_agent') {
+            appendMessage('agent', data.briefing);
+            threadCache['email_agent'] = document.getElementById('chat-thread').innerHTML;
+            return;
+        }
+    } catch (e) { /* no cache yet */ }
+    // No cache — worker will generate it after first mining run
+    if (currentAgent === 'email_agent') {
+        appendMessage('agent', 'Your briefing will be ready after your inbox syncs. Ask me anything in the meantime.');
+    }
+}
+
+async function requestBriefing(agentId, prompt) {
+    const agent = AGENTS[agentId];
+    appendTyping();
+
+    try {
+        const resp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message: prompt,
+                agent: agentId,
+                conversation_id: conversations[agentId] || null,
+            }),
+        });
+        const data = await resp.json();
+        removeTyping();
+        if (resp.ok) {
+            conversations[agentId] = data.conversation_id;
+            appendMessage('agent', data.response);
+        } else {
+            appendMessage('agent', 'Could not load briefing.');
+        }
+    } catch (err) {
+        removeTyping();
+        appendMessage('agent', 'Could not reach the server.');
+    }
+}
+
+function appendMessage(role, text) {
+    const thread = document.getElementById('chat-thread');
+    const agent = AGENTS[currentAgent];
+
+    if (role === 'user') {
+        thread.innerHTML += `
+            <div class="msg msg-user">
+                <div class="msg-body">
+                    <p>${escapeHtml(text)}</p>
+                </div>
+                <div class="msg-avatar msg-avatar-user">${studentName[0]}</div>
+            </div>
+        `;
+    } else {
+        thread.innerHTML += `
+            <div class="msg msg-agent">
+                <div class="msg-avatar">${phIcon(agent.phosphor)}</div>
+                <div class="msg-body msg-body-md">
+                    <span class="msg-sender">${agent.name} Agent</span>
+                    ${formatMarkdown(text)}
+                </div>
+            </div>
+        `;
+    }
+    thread.scrollTop = thread.scrollHeight;
+    
+}
+
+function appendTyping() {
+    const thread = document.getElementById('chat-thread');
+    const agent = AGENTS[currentAgent];
+    const el = document.createElement('div');
+    el.className = 'msg msg-agent msg-typing';
+    el.id = 'typing-indicator';
+    el.innerHTML = `
+        <div class="msg-avatar">${phIcon(agent.phosphor)}</div>
+        <div class="msg-body">
+            <span class="msg-sender">${agent.name} Agent</span>
+            <div class="typing-dots"><span></span><span></span><span></span></div>
+        </div>
+    `;
+    thread.appendChild(el);
+    
+    thread.scrollTop = thread.scrollHeight;
+}
+
+function removeTyping() {
+    const el = document.getElementById('typing-indicator');
+    if (el) el.remove();
+}
+
+function escapeHtml(text) {
+    const d = document.createElement('div');
+    d.textContent = text;
+    return d.innerHTML;
+}
+
+function formatMarkdown(text) {
+    // Process line by line for block elements
+    const lines = text.split('\n');
+    let html = '';
+    let inTable = false;
+    let tableRows = [];
+
+    function flushTable() {
+        if (tableRows.length < 2) { html += tableRows.map(r => `<p>${r}</p>`).join(''); tableRows = []; inTable = false; return; }
+        // Skip separator row (|---|---|)
+        const headers = tableRows[0].split('|').map(c => c.trim()).filter(Boolean);
+        const dataRows = tableRows.slice(2); // skip header + separator
+        html += '<div class="md-table-wrap"><table class="md-table"><thead><tr>';
+        headers.forEach(h => { html += `<th>${inlineFormat(h)}</th>`; });
+        html += '</tr></thead><tbody>';
+        dataRows.forEach(row => {
+            const cells = row.split('|').map(c => c.trim()).filter(Boolean);
+            html += '<tr>';
+            cells.forEach(c => { html += `<td>${inlineFormat(c)}</td>`; });
+            html += '</tr>';
+        });
+        html += '</tbody></table></div>';
+        tableRows = [];
+        inTable = false;
+    }
+
+    for (const line of lines) {
+        const trimmed = line.trim();
+
+        // Table row
+        if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
+            inTable = true;
+            tableRows.push(trimmed);
+            continue;
+        } else if (inTable) {
+            flushTable();
+        }
+
+        // Empty line
+        if (!trimmed) { html += '<div class="md-spacer"></div>'; continue; }
+
+        // Headers
+        if (trimmed.startsWith('#### ')) { html += `<h4 class="md-h4">${inlineFormat(trimmed.slice(5))}</h4>`; continue; }
+        if (trimmed.startsWith('### ')) { html += `<h3 class="md-h3">${inlineFormat(trimmed.slice(4))}</h3>`; continue; }
+        if (trimmed.startsWith('## ')) { html += `<h2 class="md-h2">${inlineFormat(trimmed.slice(3))}</h2>`; continue; }
+
+        // Horizontal rule
+        if (trimmed === '---' || trimmed === '***') { html += '<hr class="md-hr">'; continue; }
+
+        // Blockquote
+        if (trimmed.startsWith('> ')) { html += `<blockquote class="md-quote">${inlineFormat(trimmed.slice(2))}</blockquote>`; continue; }
+
+        // List item
+        if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+            html += `<div class="md-li">${inlineFormat(trimmed.slice(2))}</div>`;
+            continue;
+        }
+
+        // Numbered list
+        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
+        if (numMatch) { html += `<div class="md-li"><span class="md-num">${numMatch[1]}.</span> ${inlineFormat(numMatch[2])}</div>`; continue; }
+
+        // Regular paragraph
+        html += `<p>${inlineFormat(trimmed)}</p>`;
+    }
+    if (inTable) flushTable();
+    return html;
+}
+
+function inlineFormat(text) {
+    return text
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/`(.+?)`/g, '<code>$1</code>')
+        // [[open:gmailId]] — open email inline (new format)
+        .replace(/\[\[open:([a-zA-Z0-9]+)\]\]/g,
+            '<button class="briefing-resolve" onclick="openEmail(\'$1\')">Open</button>')
+        // [[resolve:alertId]] — legacy cached briefings; strip the tag cleanly
+        .replace(/\s*\[\[resolve:[a-zA-Z0-9]+\]\]/g, '')
+        // Chart embeds
+        .replace(/\[([^\]]+)\]\((\/api\/charts\/[a-zA-Z0-9]+)\)/g,
+            '<div class="chart-embed"><div class="chart-title">$1</div><iframe src="$2" frameborder="0"></iframe></div>')
+        // Gmail deep links — intercept and open inline instead of new tab
+        .replace(/\[([^\]]+)\]\((https:\/\/mail\.google\.com\/.*?#inbox\/([a-zA-Z0-9]+)[^\)]*)\)/g,
+            '<button class="briefing-resolve" onclick="openEmail(\'$3\')">$1</button>')
+        // Generic external links
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^\)]+)\)/g,
+            '<a href="$2" target="_blank" class="ext-link">$1</a>');
+}
+
+
+async function sendMessage(e) {
+    e.preventDefault();
+    const input = document.getElementById('chat-input');
+    const msg = input.value.trim();
+    if (!msg) return;
+
+    input.value = '';
+    appendMessage('user', msg);
+    appendTyping();
+
+    const sendBtn = document.getElementById('chat-send');
+    sendBtn.disabled = true;
+
+    try {
+        const resp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message: msg,
+                agent: currentAgent,
+                conversation_id: conversations[currentAgent] || null,
+            }),
+        });
+        const data = await resp.json();
+        removeTyping();
+        if (resp.ok) {
+            conversations[currentAgent] = data.conversation_id;
+            appendMessage('agent', data.response);
+        } else {
+            appendMessage('agent', `Error: ${data.detail || 'Something went wrong.'}`);
+        }
+    } catch (err) {
+        removeTyping();
+        appendMessage('agent', 'Could not reach the server. Please try again.');
+    } finally {
+        sendBtn.disabled = false;
+        input.focus();
+    }
+}
+
+// Initialize Lucide icons
+
+
+// Auto-brief on page load — try cached briefing first (instant), fall back to Claude
+document.getElementById('chat-input').focus();
+loadCachedBriefing();
+
+// --- Alerts ---
+const PRIORITY_ICONS = { critical: 'warning-octagon', high: 'warning', normal: 'info', low: 'circle' };
+
+async function loadAlerts() {
+    try {
+        const resp = await fetch('/api/alerts?limit=10');
+        if (!resp.ok) return;
+        const alerts = await resp.json();
+
+        const badge = document.getElementById('alert-badge');
+        const list = document.getElementById('alert-list');
+        const newCount = alerts.filter(a => a.status === 'new').length;
+
+        badge.textContent = newCount;
+        badge.style.display = newCount > 0 ? 'inline-flex' : 'none';
+
+        if (alerts.length === 0) {
+            list.innerHTML = '<div class="alert-empty">No alerts</div>';
             return;
         }
 
-        const colorMap = {
-            'Course': '#4A90D9',
-            'Assignment': '#E8A838',
-            'Exam': '#E85D75',
-            'ClassSession': '#50C878',
-            'CalendarEvent': '#9B59B6',
-            'EmailThread': '#95A5A6',
-            'Student': '#2C3E50',
-            'University': '#1ABC9C',
-        };
+        list.innerHTML = alerts.map(a => {
+            const escaped = JSON.stringify(a).replace(/"/g, '&quot;');
+            const iconName = PRIORITY_ICONS[a.priority] || 'circle';
+            return `
+            <div class="alert-item alert-${a.priority} ${a.status === 'new' ? 'alert-new' : ''}"
+                 onclick="handleAlert(${escaped})" style="cursor:pointer;">
+                <span class="alert-icon"><i class="ph-duotone ph-${iconName}"></i></span>
+                <div class="alert-content">
+                    <span class="alert-title">${a.title}</span>
+                    ${a.email_from ? `<span class="alert-from">${a.email_from}</span>` : ''}
+                </div>
+            </div>`;
+        }).join('');
+        
+    } catch (e) {
+        // silent
+    }
+}
 
-        const nodes = data.nodes.map(n => ({
-            id: n.id,
-            label: n.props.title || n.props.code || n.props.name || n.props.subject || '?',
-            color: colorMap[n.labels[0]] || '#ccc',
-            shape: n.labels.includes('Course') ? 'box' :
-                   n.labels.includes('Exam') ? 'diamond' :
-                   n.labels.includes('Assignment') ? 'triangle' : 'dot',
-            title: `${n.labels[0]}: ${JSON.stringify(n.props, null, 2)}`,
-        }));
+async function handleAlert(alert) {
+    // Mark as seen
+    fetch('/api/alerts/' + alert.id + '/seen', { method: 'POST' });
 
-        const edges = data.edges.map(e => ({
-            from: e.source,
-            to: e.target,
-            label: e.type,
-            arrows: 'to',
-            font: { size: 10, color: '#888' },
-        }));
+    // Open the source email inline if we have it
+    if (alert.gmail_id) {
+        openEmail(alert.gmail_id);
+        loadAlerts();
+        return;
+    }
 
-        const container = document.getElementById('dag-container');
-        new vis.Network(container, { nodes, edges }, {
-            layout: { hierarchical: { direction: 'LR', sortMethod: 'directed' } },
-            physics: false,
-            interaction: { hover: true },
+    // No email — switch to email agent chat for context
+    const agentBtn = document.querySelector('[data-agent="email_agent"]');
+    if (currentAgent !== 'email_agent') {
+        switchAgent(agentBtn);
+        await new Promise(r => setTimeout(r, 200));
+    }
+
+    // Build a contextual prompt based on alert type
+    let prompt;
+    switch (alert.type) {
+        case 'new_deadline':
+        case 'changed_deadline':
+        case 'approaching_deadline':
+            prompt = `Tell me everything about this deadline: "${alert.title}". Find the original email, who sent it, what exactly is due, and what I need to do. Be specific.`;
+            break;
+        case 'financial':
+            prompt = `I have a financial alert: "${alert.title}". Find the related emails, show me the amounts, due dates, and exactly what action I need to take.`;
+            break;
+        case 'grade':
+            prompt = `I got a grade update: "${alert.title}". Find the email with details — what course, what assessment, what was the result, and what's my next step?`;
+            break;
+        case 'action_required':
+            prompt = `I need to handle this: "${alert.title}". Find the source email, tell me exactly what's needed, who it's from, and if there's a deadline.`;
+            break;
+        case 'missing_response':
+            prompt = `I apparently haven't replied to someone important: "${alert.title}". Find their recent emails to me, summarize what they said, and draft a reply.`;
+            break;
+        case 'anomaly':
+            prompt = `There's an unusual email flagged: "${alert.title}". Show me the email, who it's from, and why it's unusual compared to my normal inbox.`;
+            break;
+        default:
+            prompt = `Tell me more about this alert: "${alert.title}". Find the related emails and explain what I need to know.`;
+    }
+
+    // Send as a user message in the chat
+    const input = document.getElementById('chat-input');
+    input.value = '';
+    appendMessage('user', prompt);
+    appendTyping();
+
+    const sendBtn = document.getElementById('chat-send');
+    sendBtn.disabled = true;
+
+    try {
+        const resp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message: prompt,
+                agent: 'email_agent',
+                conversation_id: conversations['email_agent'] || null,
+            }),
         });
-    })
-    .catch(err => console.error('DAG load error:', err));
+        const data = await resp.json();
+        removeTyping();
+        if (resp.ok) {
+            conversations['email_agent'] = data.conversation_id;
+            appendMessage('agent', data.response);
+        } else {
+            appendMessage('agent', 'Could not load details for this alert.');
+        }
+    } catch (err) {
+        removeTyping();
+        appendMessage('agent', 'Could not reach the server.');
+    } finally {
+        sendBtn.disabled = false;
+    }
+
+    loadAlerts();
+}
+
+async function triggerMining() {
+    const btn = document.querySelector('.btn-sync');
+    btn.textContent = 'Mining...';
+    btn.disabled = true;
+    try {
+        const resp = await fetch('/sync/mine', { method: 'POST' });
+        const data = await resp.json();
+        btn.textContent = `Done: ${data.entities || 0} found`;
+        loadAlerts();
+        setTimeout(() => { btn.textContent = 'Mine Inbox'; btn.disabled = false; }, 3000);
+    } catch (e) {
+        btn.textContent = 'Mine Inbox';
+        btn.disabled = false;
+    }
+}
+
+// --- Calendar Chat ---
+async function sendCalChat(e) {
+    e.preventDefault();
+    const input = document.getElementById('cal-chat-input');
+    const msg = input.value.trim();
+    if (!msg) return;
+    input.value = '';
+
+    const thread = document.getElementById('cal-chat-thread');
+
+    // Show user message
+    thread.innerHTML += `<div class="cal-chat-msg cal-chat-user"><p>${escapeHtml(msg)}</p></div>`;
+
+    // Show typing
+    thread.innerHTML += `<div class="cal-chat-msg cal-chat-agent" id="cal-typing"><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
+    thread.scrollTop = thread.scrollHeight;
+
+    try {
+        const resp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message: msg,
+                agent: 'calendar_agent',
+                conversation_id: conversations['calendar_agent'] || null,
+            }),
+        });
+        const data = await resp.json();
+        const typing = document.getElementById('cal-typing');
+        if (typing) typing.remove();
+
+        if (resp.ok) {
+            conversations['calendar_agent'] = data.conversation_id;
+            thread.innerHTML += `<div class="cal-chat-msg cal-chat-agent">${formatMarkdown(data.response)}</div>`;
+        } else {
+            thread.innerHTML += `<div class="cal-chat-msg cal-chat-agent"><p>Error: ${data.detail || 'Something went wrong.'}</p></div>`;
+        }
+    } catch (err) {
+        const typing = document.getElementById('cal-typing');
+        if (typing) typing.remove();
+        thread.innerHTML += `<div class="cal-chat-msg cal-chat-agent"><p>Could not reach the server.</p></div>`;
+    }
+    thread.scrollTop = thread.scrollHeight;
+}
+
+// Poll alerts every 60s
+loadAlerts();
+setInterval(loadAlerts, 60000);
+
+
+// --- Inline Email Modal ---
+let currentEmailId = null;
+
+async function openEmail(gmailId) {
+    currentEmailId = gmailId;
+    const modal = document.getElementById('email-modal');
+    modal.style.display = 'flex';
+    document.getElementById('email-modal-from').textContent = 'Loading...';
+    document.getElementById('email-modal-subject').textContent = '';
+    document.getElementById('email-modal-meta').textContent = '';
+    document.getElementById('email-modal-body').textContent = 'Loading...';
+    document.getElementById('email-modal-attachments').innerHTML = '';
+    document.getElementById('email-modal-links').innerHTML = '';
+    document.getElementById('email-reply-body').value = '';
+    document.getElementById('email-send-status').textContent = '';
+
+    try {
+        const resp = await fetch(`/api/email/${gmailId}`);
+        if (!resp.ok) {
+            document.getElementById('email-modal-body').textContent = 'Could not load email.';
+            return;
+        }
+        const data = await resp.json();
+        document.getElementById('email-modal-from').textContent = data.from || '(unknown sender)';
+        document.getElementById('email-modal-subject').textContent = data.subject || '(no subject)';
+        document.getElementById('email-modal-meta').textContent = data.date || '';
+        document.getElementById('email-modal-body').innerHTML = formatEmailBody(data.body_text || data.snippet || '');
+
+        // Attachments strip — inline pills between meta and body
+        const attDiv = document.getElementById('email-modal-attachments');
+        attDiv.innerHTML = '';
+        if (data.attachments && data.attachments.length > 0) {
+            attDiv.innerHTML =
+                data.attachments.map(a => {
+                    if (!a.attachment_id) return '';
+                    const url = `/api/email/${gmailId}/attachment/${a.attachment_id}?filename=${encodeURIComponent(a.filename)}`;
+                    const ext = (a.filename || '').split('.').pop().toLowerCase();
+                    const icon = ext === 'pdf' ? '📄' : ['doc','docx'].includes(ext) ? '📝' : ['xls','xlsx'].includes(ext) ? '📊' : '📎';
+                    return `<a href="${url}" target="_blank" class="att-item" title="${a.filename}">
+                        <span class="att-icon">${icon}</span>
+                        <span class="att-name">${a.filename}</span>
+                        <span class="att-size">${formatBytes(a.size)}</span>
+                    </a>`;
+                }).join('');
+        }
+
+        // Resource links strip — inline pills below attachments
+        const linkDiv = document.getElementById('email-modal-links');
+        linkDiv.innerHTML = '';
+        if (data.resource_links && data.resource_links.length > 0) {
+            linkDiv.innerHTML =
+                data.resource_links.map(l =>
+                    `<a href="${l.url}" target="_blank" class="res-link-item">🔗 ${l.label}</a>`
+                ).join('');
+        }
+
+        // Auto-draft reply immediately using the email body for context
+        draftReply(data.subject, data.from, data.body_text || data.snippet || '');
+    } catch (e) {
+        document.getElementById('email-modal-body').textContent = 'Error: ' + e.message;
+    }
+}
+
+function closeEmailModal() {
+    document.getElementById('email-modal').style.display = 'none';
+    currentEmailId = null;
+}
+
+// --- Calendar Event Modal ---
+let calEventModalState = { title: '', nodeType: 'event' };
+
+async function openCalEventModal(title, nodeType) {
+    nodeType = nodeType || 'event';
+    calEventModalState = { title, nodeType };
+    const modal = document.getElementById('cal-event-modal');
+    modal.style.display = 'flex';
+    document.getElementById('cal-event-modal-title').textContent = title;
+    document.getElementById('cal-event-modal-meta').textContent = 'Loading...';
+    document.getElementById('cal-event-modal-notes').value = '';
+    document.getElementById('cal-event-modal-location').value = '';
+    document.getElementById('cal-event-modal-source').style.display = 'none';
+    document.getElementById('cal-event-modal-type-icon').textContent =
+        nodeType === 'deadline' ? '⏰' : nodeType === 'financial' ? '💰' : '📅';
+
+    try {
+        const resp = await fetch(`/api/calendar/event?title=${encodeURIComponent(title)}&node_type=${nodeType}`);
+        if (!resp.ok) { document.getElementById('cal-event-modal-meta').textContent = 'Could not load details.'; return; }
+        const data = await resp.json();
+        // Meta line
+        const metaParts = [];
+        if (data.start) metaParts.push(data.start.replace('T', ' ').slice(0, 16));
+        if (data.due_date) metaParts.push('Due: ' + data.due_date);
+        if (data.end_time) metaParts.push('→ ' + data.end_time.replace('T', ' ').slice(0, 16));
+        if (data.course_code) metaParts.push(data.course_code);
+        if (data.priority) metaParts.push('Priority: ' + data.priority);
+        document.getElementById('cal-event-modal-meta').textContent = metaParts.join('  ·  ') || '';
+        // Source
+        if (data.source_email) {
+            const src = document.getElementById('cal-event-modal-source');
+            src.textContent = '📧 Source: ' + data.source_email;
+            src.style.display = 'block';
+        }
+        document.getElementById('cal-event-modal-location').value = data.location || '';
+        document.getElementById('cal-event-modal-notes').value = data.notes || '';
+    } catch (e) {
+        document.getElementById('cal-event-modal-meta').textContent = 'Error loading event.';
+    }
+}
+
+function closeCalEventModal() {
+    document.getElementById('cal-event-modal').style.display = 'none';
+}
+
+async function saveCalEvent() {
+    const btn = document.getElementById('cal-event-save-btn');
+    const status = document.getElementById('cal-event-save-status');
+    btn.disabled = true;
+    status.textContent = 'Saving...';
+    try {
+        const resp = await fetch('/api/calendar/event', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                title: calEventModalState.title,
+                node_type: calEventModalState.nodeType,
+                notes: document.getElementById('cal-event-modal-notes').value,
+                location: document.getElementById('cal-event-modal-location').value,
+            }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+            status.textContent = 'Saved!';
+            setTimeout(closeCalEventModal, 800);
+        } else {
+            status.textContent = 'Save failed.';
+        }
+    } catch (e) {
+        status.textContent = 'Error: ' + e.message;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function formatEmailBody(text) {
+    // Escape HTML, preserve line breaks
+    const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return escaped.replace(/\n/g, '<br>');
+}
+
+function formatBytes(bytes) {
+    if (!bytes) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + ' KB';
+    return (bytes/1024/1024).toFixed(1) + ' MB';
+}
+
+async function draftReply(subjectArg, fromArg, bodyArg) {
+    if (!currentEmailId) return;
+    const textarea = document.getElementById('email-reply-body');
+    const subject = subjectArg || document.getElementById('email-modal-subject').textContent;
+    const from = fromArg || document.getElementById('email-modal-from').textContent;
+    const bodySnippet = (bodyArg || '').slice(0, 1500);
+    textarea.value = 'Drafting reply...';
+    textarea.disabled = true;
+
+    try {
+        const resp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                message: `Draft a professional, concise reply to this email. Output ONLY the reply body — no preamble, no "Here's a draft", no signature unless natural. Match the formality of the sender.\n\nSubject: "${subject}"\nFrom: ${from}\n\nOriginal email:\n${bodySnippet}`,
+                agent: 'email_agent',
+            }),
+        });
+        const data = await resp.json();
+        if (resp.ok) {
+            textarea.value = data.response
+                .replace(/^(Sure|Here'?s? (a |the )?draft|Draft:?|I'?d be happy to help)[:\s\-—,.]*/i, '')
+                .replace(/^["']|["']$/g, '')
+                .trim();
+        } else {
+            textarea.value = '';
+        }
+    } catch (e) {
+        textarea.value = '';
+    } finally {
+        textarea.disabled = false;
+    }
+}
+
+async function sendReply() {
+    if (!currentEmailId) return;
+    const body = document.getElementById('email-reply-body').value.trim();
+    if (!body) {
+        document.getElementById('email-send-status').textContent = 'Reply is empty';
+        return;
+    }
+
+    const status = document.getElementById('email-send-status');
+    status.textContent = 'Sending...';
+
+    try {
+        const resp = await fetch('/api/email/reply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ gmail_id: currentEmailId, body }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+            status.textContent = 'Sent!';
+            setTimeout(closeEmailModal, 1000);
+        } else {
+            status.textContent = 'Failed: ' + (data.detail || 'unknown error');
+        }
+    } catch (e) {
+        status.textContent = 'Error: ' + e.message;
+    }
+}
+
+// Intercept Gmail links — open in modal instead of new tab
+document.addEventListener('click', function(e) {
+    const link = e.target.closest('a[href*="mail.google.com"]');
+    if (link) {
+        e.preventDefault();
+        const match = link.href.match(/#inbox\/([a-zA-Z0-9]+)/);
+        if (match) openEmail(match[1]);
+    }
+});
+
+// --- Lucide icon helpers ---
+const TYPE_PHOSPHOR = { event: 'calendar', deadline: 'warning-circle', financial: 'currency-dollar', action: 'check-square', actionitem: 'check-square' };
+const PRIORITY_PHOSPHOR = { critical: 'warning-octagon', high: 'warning', normal: 'info', low: 'circle' };
+
+// --- Calendar Week View ---
+let calWeekOffset = 0;
+
+function calInit() { calWeekOffset = 0; calWeekLoad(0); }
+
+function calWeekNav(dir) {
+    if (dir === 0) { calWeekOffset = 0; }
+    else { calWeekOffset += dir; }
+    calWeekLoad(calWeekOffset);
+}
+
+async function calWeekLoad(offset) {
+    const grid = document.getElementById('cal-week-grid');
+    grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:#555;padding:40px;font-size:13px;">Loading...</div>';
+    try {
+        const resp = await fetch(`/api/calendar/week?offset=${offset}`);
+        if (!resp.ok) { grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:#555;padding:40px;">Could not load calendar.</div>'; return; }
+        const data = await resp.json();
+        calWeekRender(data);
+    } catch (e) { grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:#555;padding:40px;">Error loading calendar.</div>'; }
+}
+
+function calItemHtml(item) {
+    const title = item.title || '';
+    const short = title.length > 32 ? title.slice(0, 32) + '…' : title;
+    const nodeType = item.type === 'financial' ? 'financial' : item.type === 'action' ? 'action' : item.type === 'deadline' ? 'deadline' : 'event';
+    const timeStr = item.time ? `<span style="font-size:10px;opacity:.7;margin-right:3px;">${item.time}</span>` : '';
+    return `<div onclick="openCalEventModal(${JSON.stringify(title)}, '${nodeType}')"
+        style="background:${item.color}22;border-left:3px solid ${item.color};color:${item.color};
+               border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;margin-bottom:3px;
+               white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;"
+        title="${escapeHtml(title)}">${timeStr}${escapeHtml(short)}</div>`;
+}
+
+function calWeekRender(data) {
+    document.getElementById('cal-week-label').textContent = data.week_label;
+    const grid = document.getElementById('cal-week-grid');
+
+    let html = '';
+    data.days.forEach(day => {
+        const todayStyle = day.is_today ? 'background:#1a1a3a;' : '';
+        const pastStyle = day.is_past ? 'opacity:.55;' : '';
+        html += `<div style="border-right:1px solid #1e1e3a;border-bottom:1px solid #1e1e3a;padding:6px 5px;min-height:100px;${todayStyle}${pastStyle}">`;
+        html += `<div style="font-size:10px;color:${day.is_today ? '#7b8cff' : '#555'};text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;">${day.day_name}</div>`;
+        html += `<div style="font-size:13px;font-weight:${day.is_today ? '700' : '500'};color:${day.is_today ? '#fff' : '#aaa'};margin-bottom:6px;">${day.day_label.split(' ')[1] || day.day_label}</div>`;
+        if (day.items.length === 0) {
+            html += `<div style="font-size:10px;color:#333;">—</div>`;
+        } else {
+            day.items.forEach(item => { html += calItemHtml(item); });
+        }
+        html += '</div>';
+    });
+    grid.innerHTML = html;
+
+    // Undated actions
+    const undatedWrap = document.getElementById('cal-undated');
+    const undatedItems = document.getElementById('cal-undated-items');
+    if (data.undated_actions && data.undated_actions.length > 0) {
+        undatedItems.innerHTML = data.undated_actions.map(item => calItemHtml(item)).join('');
+        undatedWrap.style.display = '';
+    } else {
+        undatedWrap.style.display = 'none';
+    }
+
+}
+
+// ─── Canvas Agent ────────────────────────────────────────────────────────────
+
+let canvasActiveCourse = null;
+let canvasActiveAssignment = null;
+
+async function canvasInit() {
+    const grid = document.getElementById('canvas-course-grid');
+    const banner = document.getElementById('canvas-crawl-banner');
+    const workspace = document.getElementById('canvas-workspace');
+
+    grid.innerHTML = '<div class="canvas-placeholder"><i class="ph-duotone ph-circle-notch canvas-spin"></i> Loading...</div>';
+    workspace.style.display = 'none';
+
+    // Step 1: check if Canvas is connected (API token exists)
+    let connected = false;
+    try {
+        const connResp = await fetch('/api/canvas/connection');
+        const connData = await connResp.json();
+        connected = connData.connected;
+    } catch (e) { connected = false; }
+
+    if (!connected) {
+        canvasShowConnectForm(grid);
+        return;
+    }
+
+    // Step 2: load courses from graph
+    try {
+        const [coursesResp, statusResp] = await Promise.all([
+            fetch('/api/canvas/courses'),
+            fetch('/api/canvas/crawl-status'),
+        ]);
+
+        const statusData = await statusResp.json();
+        const coursesData = await coursesResp.json();
+
+        if (!statusData.has_data) {
+            banner.style.display = '';
+            grid.innerHTML = `
+                <div class="canvas-placeholder">
+                    <i class="ph-duotone ph-circle-notch canvas-spin"></i>
+                    <p>Crawling Canvas — courses will appear shortly.</p>
+                </div>
+            `;
+            return;
+        }
+        banner.style.display = 'none';
+
+        const courses = coursesData.courses || [];
+        if (!courses.length) {
+            grid.innerHTML = '<div class="canvas-placeholder"><i class="ph-duotone ph-book-open-text"></i><p>No courses yet. Canvas agent is crawling.</p></div>';
+            return;
+        }
+
+        grid.innerHTML = courses.map(c => canvasCourseCard(c)).join('');
+
+    } catch (e) {
+        grid.innerHTML = '<div class="canvas-placeholder" style="color:#c05050;">Failed to load courses.</div>';
+    }
+}
+
+function canvasShowConnectForm(grid) {
+    grid.innerHTML = `
+        <div class="canvas-connect-form">
+            <div class="canvas-connect-icon"><i class="ph-duotone ph-link-simple-horizontal"></i></div>
+            <h3 class="canvas-connect-title">Connect Canvas</h3>
+            <p class="canvas-connect-desc">
+                Dio needs a Canvas API token to retrieve your courses, assignments, and resources.<br>
+                Your token never expires and is stored securely.
+            </p>
+            <div class="canvas-connect-steps">
+                <div class="canvas-connect-step">1. Log into Canvas → click your name → <strong>Account → Settings</strong></div>
+                <div class="canvas-connect-step">2. Scroll to <strong>Approved Integrations</strong> → click <strong>New Access Token</strong></div>
+                <div class="canvas-connect-step">3. Copy the token and paste it below</div>
+            </div>
+            <div class="canvas-connect-inputs">
+                <input id="canvas-url-input" type="text" placeholder="Canvas URL (e.g. canvas.nyu.edu)" class="canvas-connect-input" />
+                <input id="canvas-token-input" type="password" placeholder="Paste API token here" class="canvas-connect-input" />
+                <button onclick="canvasConnect()" class="canvas-connect-btn">
+                    <i class="ph-duotone ph-plug"></i> Connect Canvas
+                </button>
+                <div id="canvas-connect-status" style="font-size:12px;margin-top:8px;min-height:18px;"></div>
+            </div>
+        </div>
+    `;
+}
+
+async function canvasConnect() {
+    const urlInput = document.getElementById('canvas-url-input');
+    const tokenInput = document.getElementById('canvas-token-input');
+    const status = document.getElementById('canvas-connect-status');
+    const btn = document.querySelector('.canvas-connect-btn');
+
+    const canvasUrl = urlInput.value.trim();
+    const apiToken = tokenInput.value.trim();
+
+    if (!canvasUrl || !apiToken) {
+        status.style.color = '#c05050';
+        status.textContent = 'Enter both the Canvas URL and your API token.';
+        return;
+    }
+
+    btn.disabled = true;
+    status.style.color = '#6a8acc';
+    status.textContent = 'Validating token...';
+
+    try {
+        const resp = await fetch('/api/canvas/connect', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ canvas_url: canvasUrl, api_token: apiToken }),
+        });
+        const data = await resp.json();
+
+        if (!resp.ok) {
+            status.style.color = '#c05050';
+            status.textContent = data.detail || 'Connection failed.';
+            btn.disabled = false;
+            return;
+        }
+
+        status.style.color = '#50c050';
+        status.textContent = 'Connected! Crawling Canvas now...';
+
+        // Reload canvas panel after short delay
+        setTimeout(() => canvasInit(), 2000);
+
+    } catch (e) {
+        status.style.color = '#c05050';
+        status.textContent = 'Network error. Try again.';
+        btn.disabled = false;
+    }
+}
+
+function canvasCourseCard(c) {
+    const dueLabel = c.next_due ? `<span class="canvas-card-due">Next due: ${fmtCanvasDate(c.next_due)}</span>` : '';
+    const color = c.color || '#4A90D9';
+    return `
+        <div class="canvas-course-card" style="border-top-color:${color};" onclick="canvasOpenCourse('${esc(c.lms_id)}')">
+            <div class="canvas-card-code">${esc(c.code || c.term || '')}</div>
+            <div class="canvas-card-title">${esc(c.title)}</div>
+            <div class="canvas-card-meta">
+                ${c.instructor ? `<span>${esc(c.instructor)}</span>` : ''}
+                <span>${c.assignment_count} assignments</span>
+            </div>
+            ${dueLabel}
+        </div>
+    `;
+}
+
+async function canvasOpenCourse(lmsId) {
+    canvasActiveCourse = lmsId;
+    canvasActiveAssignment = null;
+
+    const workspace = document.getElementById('canvas-workspace');
+    const tree = document.getElementById('canvas-tree');
+    const resourcePanel = document.getElementById('canvas-resource-panel');
+
+    workspace.style.display = '';
+    tree.innerHTML = '<div class="canvas-tree-loading"><i class="ph-duotone ph-circle-notch canvas-spin"></i> Loading...</div>';
+    resourcePanel.innerHTML = `
+        <div class="canvas-resource-empty">
+            <i class="ph-duotone ph-files"></i>
+            <p>Select an assignment to see its resources</p>
+        </div>
+    `;
+
+    // Scroll workspace into view
+    workspace.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+    try {
+        const resp = await fetch(`/api/canvas/course/${encodeURIComponent(lmsId)}`);
+        const data = await resp.json();
+        tree.innerHTML = canvasRenderTree(data);
+    } catch (e) {
+        tree.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load course detail.</div>';
+    }
+}
+
+function canvasRenderTree(data) {
+    const { course, modules, standalone_assignments } = data;
+    let html = `<div class="canvas-tree-header" style="border-left-color:${course.color || '#4A90D9'};">
+        <div class="canvas-tree-course-title">${esc(course.title)}</div>
+        ${course.code ? `<div class="canvas-tree-course-meta">${esc(course.code)}${course.term ? ' · ' + esc(course.term) : ''}</div>` : ''}
+    </div>`;
+
+    // Modules
+    for (const mod of (modules || [])) {
+        const locked = mod.state === 'locked';
+        html += `
+            <div class="canvas-module ${locked ? 'canvas-module-locked' : ''}">
+                <div class="canvas-module-title" onclick="this.parentElement.classList.toggle('canvas-module-open')">
+                    <i class="ph-duotone ph-caret-right canvas-caret"></i>
+                    ${esc(mod.title)}
+                    ${locked ? '<i class="ph-duotone ph-lock" style="margin-left:6px;font-size:11px;color:#555;"></i>' : ''}
+                </div>
+                <div class="canvas-module-assignments">
+                    ${(mod.assignments || []).map(a => canvasAssignmentRow(a)).join('')}
+                    ${!mod.assignments?.length ? '<div class="canvas-no-items">No assignments</div>' : ''}
+                </div>
+            </div>
+        `;
+    }
+
+    // Standalone
+    if (standalone_assignments?.length) {
+        html += `<div class="canvas-module canvas-module-open">
+            <div class="canvas-module-title" onclick="this.parentElement.classList.toggle('canvas-module-open')">
+                <i class="ph-duotone ph-caret-right canvas-caret"></i>
+                Other Assignments
+            </div>
+            <div class="canvas-module-assignments">
+                ${standalone_assignments.map(a => canvasAssignmentRow(a)).join('')}
+            </div>
+        </div>`;
+    }
+
+    if (!modules?.length && !standalone_assignments?.length) {
+        html += '<div style="padding:24px;text-align:center;color:#555;font-size:13px;">No assignments found yet. Canvas is still crawling.</div>';
+    }
+
+    return html;
+}
+
+function canvasAssignmentRow(a) {
+    const due = a.due_date ? `<span class="canvas-asgn-due">${fmtCanvasDate(a.due_date)}</span>` : '';
+    const pts = a.points ? `<span class="canvas-asgn-pts">${a.points}pts</span>` : '';
+    return `
+        <div class="canvas-assignment" onclick="canvasOpenAssignment('${esc(a.lms_id)}', '${esc(a.title)}')">
+            <div class="canvas-asgn-title">${esc(a.title)}</div>
+            <div class="canvas-asgn-meta">${due}${pts}</div>
+        </div>
+    `;
+}
+
+async function canvasOpenAssignment(lmsId, title) {
+    canvasActiveAssignment = lmsId;
+    const panel = document.getElementById('canvas-resource-panel');
+    panel.innerHTML = `<div class="canvas-resource-loading"><i class="ph-duotone ph-circle-notch canvas-spin"></i> Loading resources...</div>`;
+
+    // Highlight active row
+    document.querySelectorAll('.canvas-assignment').forEach(el => el.classList.remove('canvas-assignment-active'));
+    event.currentTarget.classList.add('canvas-assignment-active');
+
+    try {
+        const resp = await fetch(`/api/canvas/assignment/${encodeURIComponent(lmsId)}/resources`);
+        const data = await resp.json();
+        panel.innerHTML = canvasRenderResources(data);
+    } catch (e) {
+        panel.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load resources.</div>';
+    }
+}
+
+function canvasRenderResources(data) {
+    const { assignment, resources } = data;
+    let html = `<div class="canvas-resource-header">
+        <div class="canvas-resource-title">${esc(assignment.title)}</div>
+        <div class="canvas-resource-meta">
+            ${assignment.due_date ? `<span>Due: ${fmtCanvasDate(assignment.due_date)}</span>` : ''}
+            ${assignment.points ? `<span>${assignment.points} pts</span>` : ''}
+            ${assignment.html_url ? `<a href="${esc(assignment.html_url)}" target="_blank" class="canvas-resource-open">Open in Canvas ↗</a>` : ''}
+        </div>
+    </div>`;
+
+    if (assignment.description) {
+        html += `<div class="canvas-resource-description">${assignment.description}</div>`;
+    }
+
+    if (!resources?.length) {
+        html += '<div class="canvas-no-resources"><i class="ph-duotone ph-file-x"></i><p>No resources attached yet.<br>Canvas agent is still crawling.</p></div>';
+        return html;
+    }
+
+    html += '<div class="canvas-resource-list">';
+    for (const r of resources) {
+        const icon = canvasResourceIcon(r.type);
+        const isViewable = ['pdf', 'image', 'video', 'page'].includes(r.type);
+        html += `
+            <div class="canvas-resource-item" onclick="canvasOpenResource('${esc(r.url || '')}', '${esc(r.type)}', '${esc(r.title)}', this)">
+                <span class="canvas-resource-icon">${icon}</span>
+                <div class="canvas-resource-item-meta">
+                    <span class="canvas-resource-name">${esc(r.title)}</span>
+                    ${r.file_size ? `<span class="canvas-resource-size">${fmtFileSize(r.file_size)}</span>` : ''}
+                </div>
+                <span class="canvas-resource-type-badge">${esc(r.type || 'file')}</span>
+            </div>
+        `;
+    }
+    html += '</div>';
+
+    // Viewer area
+    html += '<div class="canvas-viewer" id="canvas-viewer"></div>';
+
+    return html;
+}
+
+function canvasOpenResource(url, type, title, el) {
+    if (!url) return;
+    const viewer = document.getElementById('canvas-viewer');
+    if (!viewer) return;
+
+    document.querySelectorAll('.canvas-resource-item').forEach(e => e.classList.remove('canvas-resource-active'));
+    el.classList.add('canvas-resource-active');
+
+    if (type === 'pdf') {
+        viewer.innerHTML = `<iframe src="${esc(url)}" class="canvas-iframe" title="${esc(title)}"></iframe>`;
+    } else if (type === 'video' || url.includes('youtube') || url.includes('youtu.be')) {
+        const embedUrl = url.replace('watch?v=', 'embed/').replace('youtu.be/', 'youtube.com/embed/');
+        viewer.innerHTML = `<iframe src="${esc(embedUrl)}" class="canvas-iframe canvas-iframe-video" allowfullscreen title="${esc(title)}"></iframe>`;
+    } else if (type === 'image') {
+        viewer.innerHTML = `<img src="${esc(url)}" class="canvas-img" alt="${esc(title)}" />`;
+    } else if (type === 'page' && url) {
+        // Open pages in new tab — they require LMS session
+        window.open(url, '_blank');
+    } else {
+        viewer.innerHTML = `
+            <div class="canvas-resource-link-preview">
+                <i class="ph-duotone ph-link-simple" style="font-size:24px;color:#4A90D9;"></i>
+                <p>${esc(title)}</p>
+                <a href="${esc(url)}" target="_blank" class="canvas-open-link">Open resource ↗</a>
+            </div>
+        `;
+    }
+
+    viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function canvasResourceIcon(type) {
+    const icons = {
+        pdf: '<i class="ph-duotone ph-file-pdf" style="color:#e05050;"></i>',
+        video: '<i class="ph-duotone ph-video" style="color:#9050e0;"></i>',
+        image: '<i class="ph-duotone ph-image" style="color:#50c0e0;"></i>',
+        url: '<i class="ph-duotone ph-link-simple" style="color:#50a0e0;"></i>',
+        page: '<i class="ph-duotone ph-file-text" style="color:#50e090;"></i>',
+        file: '<i class="ph-duotone ph-file" style="color:#888;"></i>',
+    };
+    return icons[type] || icons.file;
+}
+
+function fmtCanvasDate(dateStr) {
+    if (!dateStr) return '';
+    try {
+        const d = new Date(dateStr);
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    } catch { return dateStr; }
+}
+
+function fmtFileSize(bytes) {
+    if (!bytes) return '';
+    if (bytes < 1024) return `${bytes}B`;
+    if (bytes < 1048576) return `${Math.round(bytes/1024)}KB`;
+    return `${(bytes/1048576).toFixed(1)}MB`;
+}
+
+async function sendCanvasChat(e) {
+    e.preventDefault();
+    const input = document.getElementById('canvas-chat-input');
+    const msg = input.value.trim();
+    if (!msg) return;
+    input.value = '';
+
+    const thread = document.getElementById('canvas-chat-thread');
+    thread.innerHTML += `<div class="canvas-chat-msg canvas-chat-user">${esc(msg)}</div>`;
+    thread.scrollTop = thread.scrollHeight;
+
+    try {
+        const resp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: msg, agent: 'canvas_agent', conversation_id: 'canvas-main' }),
+        });
+        const data = await resp.json();
+        thread.innerHTML += `<div class="canvas-chat-msg canvas-chat-agent">${esc(data.response || data.message || '')}</div>`;
+        thread.scrollTop = thread.scrollHeight;
+    } catch {
+        thread.innerHTML += `<div class="canvas-chat-msg canvas-chat-agent" style="color:#c05050;">Agent unavailable.</div>`;
+    }
+}
+
+function esc(s) {
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
 </script>
 {% endblock %}

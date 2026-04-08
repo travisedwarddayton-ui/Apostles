@@ -1,66 +1,294 @@
 {% extends "base.html" %}
 {% block title %}Dio — Sign In{% endblock %}
+{% block body_class %}login-body{% endblock %}
+
+{% block chrome %}{% endblock %}
+{% block main_class %}login-main{% endblock %}
 
 {% block content %}
-<div class="login-container">
-    <h1>Welcome to Dio</h1>
-    <p class="subtitle">Your academic life, in one place.</p>
+<div class="login-scene">
+    <!-- Floating orbs (background decoration) -->
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
 
-    <form id="login-form" class="login-form" onsubmit="handleLogin(event)">
-        <label for="domain">University email domain</label>
-        <div class="input-group">
-            <input
-                type="text"
-                id="domain"
-                name="domain"
-                placeholder="heritage.edu"
-                required
-                autocomplete="off"
-            >
-            <button type="submit" class="btn-primary">Sign In</button>
+    <div class="login-card">
+        <div class="login-brand">
+            <h1 class="brand-mark">dio</h1>
+            <p class="brand-tagline">Your AI campus assistant</p>
         </div>
-        <p class="hint">Enter your university's email domain (e.g., heritage.edu)</p>
-    </form>
 
-    <div id="error-msg" class="error-msg" style="display:none;"></div>
-
-    <div class="quick-login">
-        <p class="divider"><span>or sign in with</span></p>
-        <div class="quick-buttons">
-            <button class="btn-google" onclick="window.location.href='/auth/login/gmail.com'">
-                Google (Gmail)
-            </button>
-            <button class="btn-microsoft" onclick="window.location.href='/auth/login/outlook.com'">
-                Microsoft (Outlook)
-            </button>
+        <!-- Step indicator -->
+        <div class="steps">
+            <div class="step active" data-step="1"><span>1</span></div>
+            <div class="step-line"></div>
+            <div class="step" data-step="2"><span>2</span></div>
+            <div class="step-line"></div>
+            <div class="step" data-step="3"><span>3</span></div>
         </div>
-    </div>
 
-    <div class="how-it-works">
-        <h3>How it works</h3>
-        <ol>
-            <li>Enter your university's email domain</li>
-            <li>Sign in with your university credentials</li>
-            <li>Dio syncs your email &amp; calendar</li>
-            <li>See your academic life as a connected graph</li>
-        </ol>
+        <!-- Step 1: University -->
+        <div id="step-1" class="step-panel active">
+            <h2>Select your university</h2>
+            <div class="field">
+                <input
+                    type="text"
+                    id="uni-search"
+                    class="input"
+                    placeholder="Search or enter portal URL..."
+                    autocomplete="off"
+                    oninput="filterUniversities()"
+                    onfocus="document.getElementById('uni-list').classList.add('open')"
+                />
+                <div id="uni-list" class="uni-dropdown">
+                    <!-- Populated by JS -->
+                </div>
+            </div>
+            <input type="hidden" id="uni-domain" />
+            <input type="hidden" id="uni-portal-url" />
+            <button class="btn-next" id="btn-step1" onclick="goStep(2)" disabled>Continue</button>
+        </div>
+
+        <!-- Step 2: Username -->
+        <div id="step-2" class="step-panel">
+            <h2>Enter your username</h2>
+            <p class="step-sub" id="uni-name-display"></p>
+            <div class="field">
+                <input
+                    type="text"
+                    id="username"
+                    class="input"
+                    placeholder="Student ID or email"
+                    autocomplete="username"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();goStep(3)}"
+                />
+            </div>
+            <div class="step-nav">
+                <button class="btn-back" onclick="goStep(1)">Back</button>
+                <button class="btn-next" onclick="goStep(3)">Continue</button>
+            </div>
+        </div>
+
+        <!-- Step 3: Password + Login -->
+        <div id="step-3" class="step-panel">
+            <h2>Enter your password</h2>
+            <p class="step-sub" id="username-display"></p>
+            <div class="field">
+                <input
+                    type="password"
+                    id="password"
+                    class="input"
+                    placeholder="Portal password"
+                    autocomplete="current-password"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin()}"
+                />
+            </div>
+            <div id="login-error" class="login-error"></div>
+            <div class="step-nav">
+                <button class="btn-back" onclick="goStep(2)">Back</button>
+                <button class="btn-next btn-login" id="btn-login" onclick="doLogin()">
+                    <span class="btn-label">Sign in</span>
+                    <span class="btn-spinner" style="display:none"></span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Step 4: Success / connecting -->
+        <div id="step-done" class="step-panel">
+            <div class="done-anim">
+                <div class="pulse-ring"></div>
+                <div class="pulse-dot"></div>
+            </div>
+            <h2 id="done-title">Connecting to your portal...</h2>
+            <p class="step-sub" id="done-sub">Dio is logging in and discovering your services.</p>
+        </div>
+
+        <p class="login-footer">
+            Your credentials are sent to your university portal directly.<br>
+            Dio never stores your password.
+        </p>
     </div>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-function handleLogin(e) {
-    e.preventDefault();
-    const domain = document.getElementById('domain').value.trim().toLowerCase();
-    if (!domain || !domain.includes('.')) {
-        document.getElementById('error-msg').textContent = 'Please enter a valid domain (e.g., heritage.edu)';
-        document.getElementById('error-msg').style.display = 'block';
-        return;
+// --- University data ---
+const UNIVERSITIES = [
+    { name: 'Heritage University', domain: 'heritage.edu', portal: 'https://portal.heritage.edu' },
+    { name: 'Arizona State University', domain: 'asu.edu', portal: 'https://my.asu.edu' },
+    { name: 'University of Washington', domain: 'uw.edu', portal: 'https://my.uw.edu' },
+    { name: 'Florida International University', domain: 'fiu.edu', portal: 'https://my.fiu.edu' },
+    { name: 'University of Central Florida', domain: 'ucf.edu', portal: 'https://my.ucf.edu' },
+    { name: 'Texas A&M University', domain: 'tamu.edu', portal: 'https://howdy.tamu.edu' },
+    { name: 'Ohio State University', domain: 'osu.edu', portal: 'https://my.osu.edu' },
+    { name: 'Penn State University', domain: 'psu.edu', portal: 'https://portal.psu.edu' },
+    { name: 'New York University', domain: 'nyu.edu', portal: 'https://albert.nyu.edu/albert_index.html' },
+    { name: 'Western Governors University', domain: 'wgu.edu', portal: 'https://my.wgu.edu' },
+];
+
+let selectedUni = null;
+
+function renderUniList(filter) {
+    const list = document.getElementById('uni-list');
+    const q = (filter || '').toLowerCase();
+    const matches = q
+        ? UNIVERSITIES.filter(u => u.name.toLowerCase().includes(q) || u.domain.includes(q))
+        : UNIVERSITIES;
+
+    let html = matches.map(u => `
+        <div class="uni-option" onclick="selectUni('${u.name}','${u.domain}','${u.portal}')">
+            <strong>${u.name}</strong>
+            <span>${u.domain}</span>
+        </div>
+    `).join('');
+
+    // Custom URL option
+    if (q && q.includes('.') && !matches.length) {
+        const customDomain = q.includes('://') ? new URL(q).hostname : q;
+        const customUrl = q.includes('://') ? q : `https://${q}`;
+        html += `
+            <div class="uni-option uni-custom" onclick="selectUni('${customDomain}','${customDomain}','${customUrl}')">
+                <strong>Use custom portal</strong>
+                <span>${customUrl}</span>
+            </div>
+        `;
     }
-    // Strip @ if they typed full email
-    const cleanDomain = domain.includes('@') ? domain.split('@')[1] : domain;
-    window.location.href = `/auth/login/${cleanDomain}`;
+
+    list.innerHTML = html || '<div class="uni-option uni-empty">Type your university name or portal URL</div>';
 }
+
+function filterUniversities() {
+    const q = document.getElementById('uni-search').value;
+    renderUniList(q);
+    document.getElementById('uni-list').classList.add('open');
+
+    // Enable continue if it looks like a valid entry
+    const btn = document.getElementById('btn-step1');
+    btn.disabled = !selectedUni && !(q && q.includes('.'));
+    if (!selectedUni && q && q.includes('.')) {
+        // Auto-select custom
+        const customDomain = q.includes('://') ? new URL(q).hostname : q.split('/')[0];
+        const customUrl = q.includes('://') ? q : `https://${q}`;
+        document.getElementById('uni-domain').value = customDomain;
+        document.getElementById('uni-portal-url').value = customUrl;
+        btn.disabled = false;
+    }
+}
+
+function selectUni(name, domain, portal) {
+    selectedUni = { name, domain, portal };
+    document.getElementById('uni-search').value = name;
+    document.getElementById('uni-domain').value = domain;
+    document.getElementById('uni-portal-url').value = portal;
+    document.getElementById('uni-list').classList.remove('open');
+    document.getElementById('btn-step1').disabled = false;
+}
+
+// Close dropdown on outside click
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.field')) {
+        document.getElementById('uni-list').classList.remove('open');
+    }
+});
+
+// --- Step navigation ---
+let currentStep = 1;
+
+function goStep(n) {
+    // Validate before advancing
+    if (n === 2 && !document.getElementById('uni-portal-url').value) return;
+    if (n === 3 && !document.getElementById('username').value.trim()) return;
+
+    document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
+    document.getElementById(n <= 3 ? `step-${n}` : 'step-done').classList.add('active');
+
+    document.querySelectorAll('.steps .step').forEach(s => {
+        const sn = parseInt(s.dataset.step);
+        s.classList.toggle('active', sn <= n);
+        s.classList.toggle('done', sn < n);
+    });
+
+    currentStep = n;
+
+    // Update context labels
+    if (n === 2) {
+        const name = selectedUni ? selectedUni.name : document.getElementById('uni-domain').value;
+        document.getElementById('uni-name-display').textContent = name;
+        setTimeout(() => document.getElementById('username').focus(), 200);
+    }
+    if (n === 3) {
+        document.getElementById('username-display').textContent = document.getElementById('username').value;
+        setTimeout(() => document.getElementById('password').focus(), 200);
+    }
+}
+
+// --- Login ---
+async function doLogin() {
+    const domain = document.getElementById('uni-domain').value;
+    const portalUrl = document.getElementById('uni-portal-url').value;
+    const username = document.getElementById('username').value.trim();
+    const password = document.getElementById('password').value;
+
+    if (!domain || !portalUrl || !username || !password) return;
+
+    // Show loading
+    const btn = document.getElementById('btn-login');
+    btn.disabled = true;
+    btn.querySelector('.btn-label').style.display = 'none';
+    btn.querySelector('.btn-spinner').style.display = 'inline-block';
+    document.getElementById('login-error').textContent = '';
+
+    try {
+        const resp = await fetch('/api/portal/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                university_domain: domain,
+                portal_url: portalUrl,
+                username,
+                password,
+            }),
+        });
+
+        const data = await resp.json();
+
+        if (data.redirect_to_oauth) {
+            // Google/Microsoft domain — redirect to OAuth flow
+            window.location.href = data.oauth_url;
+            return;
+        }
+
+        if (resp.ok && data.success) {
+            // Show success state
+            document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
+            document.getElementById('step-done').classList.add('active');
+            document.querySelectorAll('.steps .step').forEach(s => s.classList.add('done'));
+
+            document.getElementById('done-title').textContent = 'Connected!';
+            document.getElementById('done-sub').textContent =
+                `Signed in to ${selectedUni ? selectedUni.name : domain}. Dio is syncing your email...`;
+
+            // Redirect to dashboard after brief delay
+            setTimeout(() => {
+                window.location.href = '/dashboard';
+            }, 1500);
+        } else {
+            document.getElementById('login-error').textContent =
+                data.detail || data.error || 'Login failed. Check your credentials.';
+            btn.disabled = false;
+            btn.querySelector('.btn-label').style.display = 'inline';
+            btn.querySelector('.btn-spinner').style.display = 'none';
+        }
+    } catch (err) {
+        document.getElementById('login-error').textContent = 'Could not reach the server.';
+        btn.disabled = false;
+        btn.querySelector('.btn-label').style.display = 'inline';
+        btn.querySelector('.btn-spinner').style.display = 'none';
+    }
+}
+
+// Init
+renderUniList('');
 </script>
 {% endblock %}

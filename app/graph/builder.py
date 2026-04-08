@@ -86,6 +86,7 @@ def _process_email(session, student_email: str, email: dict):
     from_addr = _extract_email_from(email)
     date = _extract_email_date(email)
     snippet = email.get("snippet", "")
+    gmail_id = email.get("id")  # Gmail API message ID for deep linking
 
     # 1. Entity extraction (spaCy)
     extraction = extract_entities(subject, from_addr, snippet)
@@ -101,25 +102,29 @@ def _process_email(session, student_email: str, email: dict):
         ON CREATE SET et.from_addr = $from_addr,
                       et.snippet = $snippet,
                       et.embedding = $embedding,
-                      et.category = $category
+                      et.category = $category,
+                      et.gmail_id = $gmail_id
         MERGE (s)-[:HAS_EMAIL]->(et)
         """,
         student_email=student_email,
         subject=subject,
         date=date,
+        gmail_id=gmail_id,
         from_addr=from_addr,
         snippet=snippet,
         embedding=embedding,
         category=extraction.category,
     )
 
-    # 4. Write contact node
+    # 4. Write contact node — linked to both Student and EmailThread
     if from_addr:
         domain = from_addr.split("@")[-1] if "@" in from_addr else ""
         session.run(
             """
+            MATCH (s:Student {email: $student_email})
             MERGE (c:Contact {email: $from_addr})
             ON CREATE SET c.domain = $domain
+            MERGE (s)-[:HAS_CONTACT]->(c)
             WITH c
             MATCH (et:EmailThread {subject: $subject, date: $date, student_email: $student_email})
             MERGE (c)-[:SENT]->(et)

@@ -34,3 +34,31 @@ async def trigger_sync(request: Request):
     from app.sync.run import run_sync_for_student
     await run_sync_for_student(student["email"])
     return {"status": "sync_complete"}
+
+
+@router.post("/mine")
+async def trigger_mining(request: Request):
+    """Trigger email mining pipeline for the current student."""
+    student = get_current_student(request)
+    from app.mining.email_miner import run_mining_for_student
+    result = await run_mining_for_student(student["email"])
+    return result
+
+
+@router.post("/run-gds")
+async def trigger_gds(request: Request):
+    """Trigger GDS algorithms for the current student."""
+    student = get_current_student(request)
+    from app.mining.gds_runner import run_gds_for_student
+    result = run_gds_for_student(student["email"])
+    return result
+
+
+@router.post("/scrape-catalog")
+async def scrape_catalog(request: Request):
+    """Trigger NYU course catalog scrape and DAG build."""
+    from app.syllabus.nyu_catalog import scrape_nyu_catalog
+    from app.syllabus.dag_builder import build_prerequisite_dag
+    catalog_result = await scrape_nyu_catalog()
+    dag_stats = build_prerequisite_dag()
+    return {"catalog": catalog_result, "dag": dag_stats}

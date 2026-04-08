@@ -23,7 +23,7 @@ def upsert_student(
         result = session.run(
             """
             MERGE (u:University {domain: $domain})
-            ON CREATE SET u.provider = $provider
+            SET u.provider = $provider
             MERGE (s:Student {email: $email})
             ON CREATE SET s.name = $name, s.created_at = datetime()
             SET s.name = $name,

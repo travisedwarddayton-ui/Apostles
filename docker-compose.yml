@@ -11,6 +11,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      mongodb:
+        condition: service_started
     restart: unless-stopped
 
   worker:
@@ -26,11 +28,33 @@ services:
         condition: service_started
     restart: unless-stopped
 
+  agents:
+    build:
+      context: .
+      dockerfile: agents/Dockerfile
+    ports:
+      - "3100:3100"
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: dio_dev_2026
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DB: dio
+      FASTAPI_URL: http://web:8000
+      AGENT_PORT: "3100"
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      mongodb:
+        condition: service_started
+    restart: unless-stopped
+
   neo4j:
     image: neo4j:5-community
     environment:
       NEO4J_AUTH: neo4j/dio_dev_2026
-      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_PLUGINS: '["apoc","graph-data-science"]'
     ports:
       - "7474:7474"
       - "7687:7687"
@@ -47,5 +71,13 @@ services:
     ports:
       - "6379:6379"
 
+  mongodb:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+
 volumes:
   neo4jdata:
+  mongodata:

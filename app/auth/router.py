@@ -1,13 +1,36 @@
 """Auth routes: login, OAuth callbacks, logout."""
 
+import asyncio
+import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException, Request
+import httpx
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from app.auth import microsoft, google
 from app.auth.detect import detect_provider
+from app.config import settings
 from app.store import upsert_student, detect_provider_for_domain
+
+logger = logging.getLogger(__name__)
+
+
+async def _trigger_canvas_crawl(student_email: str) -> None:
+    """Fire the Canvas agent in the background — runs immediately after login."""
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(
+                f"{settings.agent_service_url}/invoke",
+                json={
+                    "message": "Start crawling. Load the session, find the LMS, and retrieve 100% of all learning materials. Begin immediately and do not stop.",
+                    "student_email": student_email,
+                    "agent": "canvas_agent",
+                    "conversation_id": f"crawl-{student_email}",
+                },
+            )
+    except Exception as e:
+        logger.warning(f"Canvas crawl trigger failed for {student_email}: {e}")
 
 router = APIRouter()
 
@@ -37,7 +60,7 @@ async def login(domain: str, request: Request):
 
 
 @router.get("/callback/microsoft")
-async def callback_microsoft(code: str, state: str, request: Request):
+async def callback_microsoft(code: str, state: str, request: Request, background_tasks: BackgroundTasks):
     """Handle Microsoft OAuth callback."""
     stored_state = request.session.get("oauth_state")
     if not stored_state or stored_state != state:
@@ -68,11 +91,12 @@ async def callback_microsoft(code: str, state: str, request: Request):
 
     request.session["student_email"] = email
     request.session.pop("oauth_state", None)
+    background_tasks.add_task(_trigger_canvas_crawl, email)
     return RedirectResponse("/dashboard")
 
 
 @router.get("/callback/google")
-async def callback_google(code: str, state: str, request: Request):
+async def callback_google(code: str, state: str, request: Request, background_tasks: BackgroundTasks):
     """Handle Google OAuth callback."""
     stored_state = request.session.get("oauth_state")
     if not stored_state or stored_state != state:
@@ -103,6 +127,7 @@ async def callback_google(code: str, state: str, request: Request):
 
     request.session["student_email"] = email
     request.session.pop("oauth_state", None)
+    background_tasks.add_task(_trigger_canvas_crawl, email)
     return RedirectResponse("/dashboard")
 
 

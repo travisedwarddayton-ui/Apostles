@@ -1,5 +1,7 @@
 """Pull emails from Microsoft Graph API or Gmail API."""
 
+import asyncio
+
 import httpx
 
 
@@ -44,35 +46,54 @@ async def fetch_microsoft_emails(access_token: str, delta_link: str | None = Non
 async def fetch_google_emails(access_token: str, page_token: str | None = None) -> dict:
     """Fetch emails from Gmail API.
 
-    Returns dict with 'messages' list and 'page_token' for next page.
+    Paginates through all messages and fetches metadata in parallel batches.
+    Returns dict with 'messages' list.
     """
     url = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
-    params = {"maxResults": 50}
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    # Phase 1: collect all message IDs across all pages
+    all_ids = []
+    params = {"maxResults": 100}
     if page_token:
         params["pageToken"] = page_token
 
-    messages = []
-    async with httpx.AsyncClient() as client:
-        # Get message IDs
-        response = await client.get(
-            url,
-            params=params,
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-        response.raise_for_status()
-        data = response.json()
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        next_token = True  # truthy to enter loop
+        while next_token:
+            response = await client.get(url, params=params, headers=headers)
+            if response.status_code == 429 or response.status_code == 403:
+                # Rate limited — wait and retry
+                await asyncio.sleep(2)
+                response = await client.get(url, params=params, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+            all_ids.extend(data.get("messages", []))
 
-        # Fetch full message for each ID
-        for msg_stub in data.get("messages", []):
-            msg_response = await client.get(
-                f"{url}/{msg_stub['id']}",
-                params={"format": "metadata", "metadataHeaders": ["Subject", "From", "Date"]},
-                headers={"Authorization": f"Bearer {access_token}"},
-            )
-            if msg_response.status_code == 200:
-                messages.append(msg_response.json())
+            next_token = data.get("nextPageToken")
+            if next_token:
+                params["pageToken"] = next_token
+                await asyncio.sleep(0.1)  # small delay between pages
+
+        # Phase 2: fetch full metadata in parallel batches of 10 (avoid rate limits)
+        messages = []
+        batch_size = 10
+        for i in range(0, len(all_ids), batch_size):
+            batch = all_ids[i : i + batch_size]
+            tasks = [
+                client.get(
+                    f"{url}/{stub['id']}",
+                    params={"format": "metadata", "metadataHeaders": ["Subject", "From", "Date"]},
+                    headers=headers,
+                )
+                for stub in batch
+            ]
+            responses = await asyncio.gather(*tasks, return_exceptions=True)
+            for resp in responses:
+                if isinstance(resp, httpx.Response) and resp.status_code == 200:
+                    messages.append(resp.json())
+            await asyncio.sleep(0.2)  # pace between batches
 
     return {
         "messages": messages,
-        "page_token": data.get("nextPageToken"),
     }

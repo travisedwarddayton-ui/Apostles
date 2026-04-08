@@ -11,6 +11,7 @@ neo4j-graphrag==1.5.0
 
 # Embeddings (local, free, no API key)
 sentence-transformers==3.3.0
+numpy>=1.26.0
 
 # NLP (entity extraction)
 spacy==3.8.0
@@ -29,6 +30,22 @@ jinja2==3.1.4
 
 # DNS lookup (MX detection)
 dnspython==2.7.0
+
+# MongoDB (async, for agent document store)
+motor==3.6.0
+
+# Visualization
+plotly==5.24.0
+pandas==2.2.0
+
+# Browser automation (syllabus scraping)
+playwright==1.49.0
+
+# PDF parsing (syllabus extraction)
+pdfplumber==0.11.0
+
+# SSE streaming (for future chat streaming)
+sse-starlette==2.1.0
 
 # Background jobs
 arq==0.26.1

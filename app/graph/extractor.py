@@ -52,35 +52,6 @@ LABEL_MAP = {
     "FAC": "Location",
 }
 
-# Category detection keywords
-CATEGORY_SIGNALS = {
-    "academic": [
-        "assignment", "homework", "exam", "midterm", "final", "grade", "course",
-        "lecture", "professor", "syllabus", "canvas", "blackboard", "schoology",
-        "enrollment", "semester", "class", "gpa", "dean", "registrar",
-    ],
-    "finance": [
-        "payment", "invoice", "transfer", "balance", "account", "bank", "credit",
-        "debit", "transaction", "statement", "bill", "refund", "subscription",
-        "charge", "receipt", "wire", "deposit",
-    ],
-    "career": [
-        "job", "application", "interview", "resume", "linkedin", "recruiter",
-        "position", "hiring", "salary", "offer", "internship", "career",
-    ],
-    "social": [
-        "invitation", "event", "party", "meetup", "dinner", "birthday",
-        "celebration", "gathering",
-    ],
-    "marketing": [
-        "unsubscribe", "newsletter", "promotion", "discount", "sale", "offer",
-        "deal", "limited time", "subscribe", "free trial",
-    ],
-    "transactional": [
-        "confirmation", "receipt", "order", "shipping", "delivery", "tracking",
-        "verification", "password reset", "security alert", "two-factor",
-    ],
-}
 
 
 def extract_entities(subject: str, from_addr: str | None, snippet: str | None) -> ExtractionResult:
@@ -139,19 +110,5 @@ def extract_entities(subject: str, from_addr: str | None, snippet: str | None) -
                     properties={"domain": domain},
                 ))
 
-    # Categorize
-    category = _categorize(subject, snippet)
-
-    return ExtractionResult(entities=entities, category=category)
-
-
-def _categorize(subject: str | None, snippet: str | None) -> str:
-    """Determine email category from keywords."""
-    text = f"{subject or ''} {snippet or ''}".lower()
-
-    scores = {}
-    for category, keywords in CATEGORY_SIGNALS.items():
-        scores[category] = sum(1 for kw in keywords if kw in text)
-
-    best = max(scores, key=scores.get)
-    return best if scores[best] > 0 else "general"
+    # Category defaults to "general" — LLM enrichment updates it semantically during mining
+    return ExtractionResult(entities=entities, category="general")
