@@ -93,7 +93,23 @@
             </div>
         </div>
 
-        <!-- Step 4: Success / connecting -->
+        <!-- Step MFA: Awaiting multi-factor authentication -->
+        <div id="step-mfa" class="step-panel">
+            <div class="mfa-prompt">
+                <div class="mfa-shield"></div>
+            </div>
+            <h2>Verify your identity</h2>
+            <p class="step-sub" id="mfa-message">
+                Check your authenticator app or Duo to approve the sign-in request, then click the button below.
+            </p>
+            <div id="mfa-error" class="login-error"></div>
+            <button class="btn-next btn-login" id="btn-mfa-confirm" onclick="doConfirm()">
+                <span class="btn-label">I've signed in</span>
+                <span class="btn-spinner" style="display:none"></span>
+            </button>
+        </div>
+
+        <!-- Step Done: Success / connecting -->
         <div id="step-done" class="step-panel">
             <div class="done-anim">
                 <div class="pulse-ring"></div>
@@ -123,11 +139,13 @@ const UNIVERSITIES = [
     { name: 'Texas A&M University', domain: 'tamu.edu', portal: 'https://howdy.tamu.edu' },
     { name: 'Ohio State University', domain: 'osu.edu', portal: 'https://my.osu.edu' },
     { name: 'Penn State University', domain: 'psu.edu', portal: 'https://portal.psu.edu' },
-    { name: 'New York University', domain: 'nyu.edu', portal: 'https://albert.nyu.edu/albert_index.html' },
+    { name: 'New York University', domain: 'nyu.edu', portal: 'https://brightspace.nyu.edu' },
     { name: 'Western Governors University', domain: 'wgu.edu', portal: 'https://my.wgu.edu' },
 ];
 
 let selectedUni = null;
+// Set by doLogin() on mfa_pending — passed to doConfirm()
+let _mfaContext = null;
 
 function renderUniList(filter) {
     const list = document.getElementById('uni-list');
@@ -259,6 +277,20 @@ async function doLogin() {
             return;
         }
 
+        if (data.mfa_pending) {
+            // Store context for the confirm call, then show MFA step
+            _mfaContext = {
+                university_domain: domain,
+                student_email: data.student_email,
+            };
+            document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
+            document.getElementById('step-mfa').classList.add('active');
+            if (data.message) {
+                document.getElementById('mfa-message').textContent = data.message;
+            }
+            return;
+        }
+
         if (resp.ok && data.success) {
             // Show success state
             document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
@@ -267,12 +299,9 @@ async function doLogin() {
 
             document.getElementById('done-title').textContent = 'Connected!';
             document.getElementById('done-sub').textContent =
-                `Signed in to ${selectedUni ? selectedUni.name : domain}. Dio is syncing your email...`;
+                `Signed in to ${selectedUni ? selectedUni.name : domain}. Dio is syncing your courses...`;
 
-            // Redirect to dashboard after brief delay
-            setTimeout(() => {
-                window.location.href = '/dashboard';
-            }, 1500);
+            setTimeout(() => { window.location.href = '/dashboard'; }, 1500);
         } else {
             document.getElementById('login-error').textContent =
                 data.detail || data.error || 'Login failed. Check your credentials.';
@@ -282,6 +311,57 @@ async function doLogin() {
         }
     } catch (err) {
         document.getElementById('login-error').textContent = 'Could not reach the server.';
+        btn.disabled = false;
+        btn.querySelector('.btn-label').style.display = 'inline';
+        btn.querySelector('.btn-spinner').style.display = 'none';
+    }
+}
+
+// --- MFA confirmation ---
+async function doConfirm() {
+    if (!_mfaContext) return;
+
+    const btn = document.getElementById('btn-mfa-confirm');
+    btn.disabled = true;
+    btn.querySelector('.btn-label').style.display = 'none';
+    btn.querySelector('.btn-spinner').style.display = 'inline-block';
+    document.getElementById('mfa-error').textContent = '';
+
+    try {
+        const resp = await fetch('/api/portal/confirm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(_mfaContext),
+        });
+
+        const data = await resp.json();
+
+        if (data.mfa_still_pending) {
+            document.getElementById('mfa-error').textContent =
+                data.message || 'Not authenticated yet. Please approve the request in your authenticator then try again.';
+            btn.disabled = false;
+            btn.querySelector('.btn-label').style.display = 'inline';
+            btn.querySelector('.btn-spinner').style.display = 'none';
+            return;
+        }
+
+        if (resp.ok && data.success) {
+            document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
+            document.getElementById('step-done').classList.add('active');
+            document.querySelectorAll('.steps .step').forEach(s => s.classList.add('done'));
+            document.getElementById('done-title').textContent = 'Connected!';
+            document.getElementById('done-sub').textContent =
+                `Signed in to ${selectedUni ? selectedUni.name : _mfaContext.university_domain}. Dio is syncing your courses...`;
+            setTimeout(() => { window.location.href = '/dashboard'; }, 1500);
+        } else {
+            document.getElementById('mfa-error').textContent =
+                data.detail || data.error || 'Confirmation failed. Please try again.';
+            btn.disabled = false;
+            btn.querySelector('.btn-label').style.display = 'inline';
+            btn.querySelector('.btn-spinner').style.display = 'none';
+        }
+    } catch (err) {
+        document.getElementById('mfa-error').textContent = 'Could not reach the server.';
         btn.disabled = false;
         btn.querySelector('.btn-label').style.display = 'inline';
         btn.querySelector('.btn-spinner').style.display = 'none';

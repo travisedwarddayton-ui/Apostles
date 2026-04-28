@@ -323,6 +323,35 @@ body {
 #step-done h2 { text-align: center; }
 #step-done .step-sub { text-align: center; }
 
+/* MFA pending step */
+#step-mfa h2 { text-align: center; }
+#step-mfa .step-sub { text-align: center; }
+.mfa-prompt {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    margin: 1.5rem auto;
+    width: 64px; height: 64px;
+    position: relative;
+}
+.mfa-shield {
+    width: 40px; height: 40px;
+    background: rgba(255,255,255,0.12);
+    border: 2px solid rgba(255,255,255,0.3);
+    border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+    position: relative;
+    animation: mfa-pulse 2s ease-in-out infinite;
+}
+@keyframes mfa-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255,255,255,0.2); }
+    50% { box-shadow: 0 0 0 12px rgba(255,255,255,0); }
+}
+#step-mfa .btn-login {
+    display: block;
+    width: 100%;
+    margin-top: 1.5rem;
+}
+
 .login-footer {
     text-align: center;
     font-size: 0.75rem;
@@ -2080,9 +2109,9 @@ body {
     .teams-sidebar { width: 220px; min-width: 220px; }
 }
 
-/* ─── Canvas Agent Panel ──────────────────────────────────────────────────── */
+/* ─── Brightspace Agent Panel ──────────────────────────────────────────────── */
 
-.canvas-view {
+.brightspace-view {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -2091,13 +2120,13 @@ body {
 }
 
 /* Course cards bar */
-.canvas-courses-bar {
+.brightspace-courses-bar {
     flex-shrink: 0;
     border-bottom: 1px solid #1e1e3a;
     padding: 12px 16px 10px;
 }
 
-.canvas-crawl-banner {
+.brightspace-crawl-banner {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -2110,63 +2139,110 @@ body {
     margin-bottom: 10px;
 }
 
-.canvas-course-grid {
+.brightspace-course-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
     display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
+    flex-direction: column;
+    gap: 8px;
 }
 
-.canvas-course-card {
+.brightspace-course-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
     background: #13112a;
     border: 1px solid #1e1e3a;
-    border-top: 3px solid #4A90D9;
-    border-radius: 8px;
-    padding: 12px 14px;
+    border-radius: 10px;
+    padding: 14px 16px;
     cursor: pointer;
-    min-width: 180px;
-    max-width: 240px;
-    flex: 1 1 180px;
     transition: background 0.15s, border-color 0.15s;
 }
-.canvas-course-card:hover { background: #1a1628; border-color: #2a2a5a; }
-
-.canvas-card-code {
-    font-size: 10px;
-    font-weight: 600;
-    color: #5a6a9a;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    margin-bottom: 4px;
+.brightspace-course-card:hover {
+    background: #1a1628;
+    border-color: #2e2e5a;
 }
-.canvas-card-title {
-    font-size: 13px;
+
+.brightspace-card-icon {
+    flex-shrink: 0;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+}
+
+.brightspace-card-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.brightspace-card-title {
+    font-size: 14px;
     font-weight: 600;
     color: #d0d0f0;
     line-height: 1.3;
-    margin-bottom: 6px;
-}
-.canvas-card-meta {
-    display: flex;
-    gap: 8px;
-    font-size: 11px;
-    color: #555;
-}
-.canvas-card-due {
-    display: block;
-    font-size: 11px;
-    color: #e07030;
-    margin-top: 5px;
+    margin-bottom: 2px;
 }
 
-/* Canvas workspace — tree + resource panel */
-.canvas-workspace {
+.brightspace-card-code {
+    font-size: 11px;
+    color: #5a6a9a;
+    margin-bottom: 6px;
+}
+
+.brightspace-card-description {
+    font-size: 12px;
+    color: #7a7aaa;
+    line-height: 1.5;
+    margin: 0 0 8px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.brightspace-card-footer {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.brightspace-card-stats {
+    font-size: 11px;
+    color: #4a5a7a;
+}
+
+.brightspace-card-due {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: #e07030;
+}
+
+.brightspace-card-chevron {
+    flex-shrink: 0;
+    color: #2e2e5a;
+    font-size: 14px;
+    padding-top: 2px;
+    transition: color 0.15s;
+}
+.brightspace-course-card:hover .brightspace-card-chevron { color: #6a6aaa; }
+
+/* Brightspace workspace — tree + resource panel */
+.brightspace-workspace {
     display: flex;
     flex: 1;
     min-height: 0;
     overflow: hidden;
 }
 
-.canvas-tree {
+.brightspace-tree {
     width: 280px;
     min-width: 220px;
     flex-shrink: 0;
@@ -2175,27 +2251,27 @@ body {
     background: #0d0b1e;
 }
 
-.canvas-tree-header {
+.brightspace-tree-header {
     padding: 12px 14px 10px;
     border-left: 3px solid #4A90D9;
     margin: 10px 10px 6px;
     background: #13112a;
     border-radius: 6px;
 }
-.canvas-tree-course-title {
+.brightspace-tree-course-title {
     font-size: 13px;
     font-weight: 600;
     color: #d0d0f0;
 }
-.canvas-tree-course-meta {
+.brightspace-tree-course-meta {
     font-size: 11px;
     color: #5a5a8a;
     margin-top: 2px;
 }
 
 /* Module accordion */
-.canvas-module { border-bottom: 1px solid #13122a; }
-.canvas-module-title {
+.brightspace-module { border-bottom: 1px solid #13122a; }
+.brightspace-module-title {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -2208,22 +2284,22 @@ body {
     text-transform: uppercase;
     letter-spacing: 0.04em;
 }
-.canvas-module-title:hover { color: #b0b0d0; background: #13122a; }
+.brightspace-module-title:hover { color: #b0b0d0; background: #13122a; }
 
-.canvas-caret {
+.brightspace-caret {
     font-size: 12px;
     transition: transform 0.15s;
     flex-shrink: 0;
 }
-.canvas-module-open .canvas-caret { transform: rotate(90deg); }
+.brightspace-module-open .brightspace-caret { transform: rotate(90deg); }
 
-.canvas-module-assignments { display: none; }
-.canvas-module-open .canvas-module-assignments { display: block; }
+.brightspace-module-assignments { display: none; }
+.brightspace-module-open .brightspace-module-assignments { display: block; }
 
-.canvas-module-locked .canvas-module-title { color: #444; cursor: default; }
-.canvas-module-locked .canvas-module-title:hover { background: none; }
+.brightspace-module-locked .brightspace-module-title { color: #444; cursor: default; }
+.brightspace-module-locked .brightspace-module-title:hover { background: none; }
 
-.canvas-assignment {
+.brightspace-assignment {
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -2232,20 +2308,20 @@ body {
     border-left: 2px solid transparent;
     transition: background 0.1s, border-color 0.1s;
 }
-.canvas-assignment:hover { background: #1a1628; border-left-color: #3a3a6a; }
-.canvas-assignment-active { background: #1e1c38 !important; border-left-color: #5a6ae0 !important; }
+.brightspace-assignment:hover { background: #1a1628; border-left-color: #3a3a6a; }
+.brightspace-assignment-active { background: #1e1c38 !important; border-left-color: #5a6ae0 !important; }
 
-.canvas-asgn-title { font-size: 12px; color: #c0c0e0; line-height: 1.3; }
-.canvas-asgn-meta { display: flex; gap: 8px; font-size: 11px; color: #555; }
-.canvas-asgn-due { color: #c06030; }
-.canvas-asgn-pts { color: #50a050; }
+.brightspace-asgn-title { font-size: 12px; color: #c0c0e0; line-height: 1.3; }
+.brightspace-asgn-meta { display: flex; gap: 8px; font-size: 11px; color: #555; }
+.brightspace-asgn-due { color: #c06030; }
+.brightspace-asgn-pts { color: #50a050; }
 
-.canvas-no-items { padding: 6px 14px 6px 28px; font-size: 11px; color: #444; font-style: italic; }
+.brightspace-no-items { padding: 6px 14px 6px 28px; font-size: 11px; color: #444; font-style: italic; }
 
-.canvas-tree-loading { padding: 24px; text-align: center; color: #555; font-size: 13px; }
+.brightspace-tree-loading { padding: 24px; text-align: center; color: #555; font-size: 13px; }
 
 /* Resource panel */
-.canvas-resource-panel {
+.brightspace-resource-panel {
     flex: 1;
     overflow-y: auto;
     display: flex;
@@ -2253,7 +2329,7 @@ body {
     background: #0f0a1e;
 }
 
-.canvas-resource-empty, .canvas-no-resources {
+.brightspace-resource-empty, .brightspace-no-resources {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2265,20 +2341,20 @@ body {
     text-align: center;
     gap: 10px;
 }
-.canvas-resource-empty i, .canvas-no-resources i { font-size: 32px; }
+.brightspace-resource-empty i, .brightspace-no-resources i { font-size: 32px; }
 
-.canvas-resource-header {
+.brightspace-resource-header {
     padding: 16px 20px 10px;
     border-bottom: 1px solid #1e1e3a;
     flex-shrink: 0;
 }
-.canvas-resource-title {
+.brightspace-resource-title {
     font-size: 15px;
     font-weight: 600;
     color: #d0d0f0;
     margin-bottom: 6px;
 }
-.canvas-resource-meta {
+.brightspace-resource-meta {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
@@ -2286,14 +2362,14 @@ body {
     color: #6a6a9a;
     align-items: center;
 }
-.canvas-resource-open {
+.brightspace-resource-open {
     color: #4A90D9;
     text-decoration: none;
     font-size: 11px;
 }
-.canvas-resource-open:hover { text-decoration: underline; }
+.brightspace-resource-open:hover { text-decoration: underline; }
 
-.canvas-resource-description {
+.brightspace-resource-description {
     padding: 12px 20px;
     font-size: 13px;
     color: #8a8aaa;
@@ -2304,14 +2380,14 @@ body {
 }
 
 /* Resource list */
-.canvas-resource-list {
+.brightspace-resource-list {
     padding: 10px 16px;
     display: flex;
     flex-direction: column;
     gap: 4px;
     flex-shrink: 0;
 }
-.canvas-resource-item {
+.brightspace-resource-item {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -2322,12 +2398,12 @@ body {
     border: 1px solid #1e1e3a;
     transition: background 0.1s;
 }
-.canvas-resource-item:hover { background: #1a1628; }
-.canvas-resource-active { background: #1e1c38 !important; border-color: #3a3a7a !important; }
+.brightspace-resource-item:hover { background: #1a1628; }
+.brightspace-resource-active { background: #1e1c38 !important; border-color: #3a3a7a !important; }
 
-.canvas-resource-icon { font-size: 18px; flex-shrink: 0; }
-.canvas-resource-item-meta { flex: 1; min-width: 0; }
-.canvas-resource-name {
+.brightspace-resource-icon { font-size: 18px; flex-shrink: 0; }
+.brightspace-resource-item-meta { flex: 1; min-width: 0; }
+.brightspace-resource-name {
     display: block;
     font-size: 13px;
     color: #c0c0e0;
@@ -2335,8 +2411,8 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.canvas-resource-size { font-size: 11px; color: #555; }
-.canvas-resource-type-badge {
+.brightspace-resource-size { font-size: 11px; color: #555; }
+.brightspace-resource-type-badge {
     font-size: 10px;
     background: #1e1e3a;
     color: #6a6a9a;
@@ -2348,14 +2424,14 @@ body {
 }
 
 /* Inline resource viewer */
-.canvas-viewer {
+.brightspace-viewer {
     flex: 1;
     min-height: 300px;
     display: flex;
     flex-direction: column;
     padding: 12px 16px;
 }
-.canvas-iframe {
+.brightspace-iframe {
     width: 100%;
     height: 100%;
     min-height: 400px;
@@ -2363,9 +2439,9 @@ body {
     border-radius: 6px;
     background: #fff;
 }
-.canvas-iframe-video { min-height: 320px; aspect-ratio: 16/9; height: auto; }
-.canvas-img { max-width: 100%; border-radius: 6px; border: 1px solid #1e1e3a; }
-.canvas-resource-link-preview {
+.brightspace-iframe-video { min-height: 320px; aspect-ratio: 16/9; height: auto; }
+.brightspace-img { max-width: 100%; border-radius: 6px; border: 1px solid #1e1e3a; }
+.brightspace-resource-link-preview {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2376,7 +2452,7 @@ body {
     text-align: center;
     font-size: 13px;
 }
-.canvas-open-link {
+.brightspace-open-link {
     color: #4A90D9;
     text-decoration: none;
     font-size: 13px;
@@ -2384,40 +2460,40 @@ body {
     padding: 7px 16px;
     border-radius: 6px;
 }
-.canvas-open-link:hover { background: #1a2a4a; }
+.brightspace-open-link:hover { background: #1a2a4a; }
 
-.canvas-resource-loading {
+.brightspace-resource-loading {
     padding: 32px;
     text-align: center;
     color: #555;
     font-size: 13px;
 }
 
-/* Canvas chat strip */
-.canvas-chat-strip {
+/* Brightspace chat strip */
+.brightspace-chat-strip {
     flex-shrink: 0;
     border-top: 1px solid #1e1e3a;
     background: #0d0b1e;
 }
-.canvas-chat-thread {
+.brightspace-chat-thread {
     max-height: 120px;
     overflow-y: auto;
     padding: 6px 14px 0;
 }
-.canvas-chat-msg {
+.brightspace-chat-msg {
     font-size: 12px;
     padding: 4px 0;
     line-height: 1.4;
 }
-.canvas-chat-user { color: #8080c0; text-align: right; }
-.canvas-chat-agent { color: #a0a0d0; }
-.canvas-chat-form {
+.brightspace-chat-user { color: #8080c0; text-align: right; }
+.brightspace-chat-agent { color: #a0a0d0; }
+.brightspace-chat-form {
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 8px 14px;
 }
-.canvas-chat-form input {
+.brightspace-chat-form input {
     flex: 1;
     background: #13112a;
     border: 1px solid #1e1e3a;
@@ -2427,9 +2503,9 @@ body {
     font-size: 13px;
     outline: none;
 }
-.canvas-chat-form input:focus { border-color: #2a2a6a; }
+.brightspace-chat-form input:focus { border-color: #2a2a6a; }
 
-.canvas-placeholder {
+.brightspace-placeholder {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2441,14 +2517,16 @@ body {
     text-align: center;
     width: 100%;
 }
-.canvas-placeholder i { font-size: 24px; }
+.brightspace-placeholder i { font-size: 24px; }
 
 /* Spinner animation */
-@keyframes canvas-spin-anim { to { transform: rotate(360deg); } }
-.canvas-spin { display: inline-block; animation: canvas-spin-anim 1s linear infinite; }
+@keyframes brightspace-spin-anim { to { transform: rotate(360deg); } }
+.brightspace-spin { display: inline-block; animation: brightspace-spin-anim 1s linear infinite; }
 
-/* ─── Canvas Connect Form ─────────────────────────────────────────────────── */
-.canvas-connect-form {
+
+
+/* ─── Brightspace Connect Form ─────────────────────────────────────────────────── */
+.brightspace-connect-form {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2456,10 +2534,10 @@ body {
     max-width: 520px;
     width: 100%;
 }
-.canvas-connect-icon { font-size: 32px; color: #4A90D9; margin-bottom: 10px; }
-.canvas-connect-title { font-size: 16px; font-weight: 600; color: #d0d0f0; margin: 0 0 8px; }
-.canvas-connect-desc { font-size: 13px; color: #6a6a9a; text-align: center; line-height: 1.6; margin-bottom: 16px; }
-.canvas-connect-steps {
+.brightspace-connect-icon { font-size: 32px; color: #4A90D9; margin-bottom: 10px; }
+.brightspace-connect-title { font-size: 16px; font-weight: 600; color: #d0d0f0; margin: 0 0 8px; }
+.brightspace-connect-desc { font-size: 13px; color: #6a6a9a; text-align: center; line-height: 1.6; margin-bottom: 16px; }
+.brightspace-connect-steps {
     background: #13112a;
     border: 1px solid #1e1e3a;
     border-radius: 8px;
@@ -2467,10 +2545,10 @@ body {
     width: 100%;
     margin-bottom: 16px;
 }
-.canvas-connect-step { font-size: 12px; color: #8a8aaa; padding: 4px 0; }
-.canvas-connect-step strong { color: #c0c0e0; }
-.canvas-connect-inputs { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.canvas-connect-input {
+.brightspace-connect-step { font-size: 12px; color: #8a8aaa; padding: 4px 0; }
+.brightspace-connect-step strong { color: #c0c0e0; }
+.brightspace-connect-inputs { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.brightspace-connect-input {
     background: #13112a;
     border: 1px solid #1e1e3a;
     border-radius: 8px;
@@ -2481,8 +2559,8 @@ body {
     width: 100%;
     box-sizing: border-box;
 }
-.canvas-connect-input:focus { border-color: #4A90D9; }
-.canvas-connect-btn {
+.brightspace-connect-input:focus { border-color: #4A90D9; }
+.brightspace-connect-btn {
     background: #4A90D9;
     border: none;
     border-radius: 8px;
@@ -2497,5 +2575,5 @@ body {
     justify-content: center;
     margin-top: 4px;
 }
-.canvas-connect-btn:hover { background: #3a7ec9; }
-.canvas-connect-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.brightspace-connect-btn:hover { background: #3a7ec9; }
+.brightspace-connect-btn:disabled { opacity: 0.5; cursor: not-allowed; }

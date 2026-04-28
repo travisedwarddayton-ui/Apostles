@@ -1,7 +1,7 @@
 /**
- * Canvas LMS graph write tool.
+ * Brightspace LMS graph write tool.
  *
- * The Canvas agent calls this as it crawls — passing scraped data to build
+ * The Brightspace agent calls this as it crawls — passing scraped data to build
  * the Course → Module → Assignment → Resource DAG in Neo4j.
  *
  * Design:
@@ -36,12 +36,12 @@ async function embedText(text: string): Promise<number[] | null> {
 }
 
 // ---------------------------------------------------------------------------
-// lms_graph_write — main tool the Canvas agent uses to persist everything
+// lms_graph_write — main tool the Brightspace agent uses to persist everything
 // ---------------------------------------------------------------------------
 
 export const lmsGraphWriteTool = defineTool({
   name: 'lms_graph_write',
-  description: `Write scraped Canvas LMS data into the Neo4j knowledge graph.
+  description: `Write scraped Brightspace LMS data into the Neo4j knowledge graph.
 Call this continuously as you crawl — once per batch of data.
 
 Writes are UPSERT — safe to call repeatedly. Re-crawling updates existing nodes with fresh data.
@@ -57,14 +57,15 @@ After writing, mark items as verified (last_crawled_at = now).`,
   inputSchema: z.object({
     student_email: z.string(),
     courses: z.array(z.object({
-      lms_id: z.string().describe('Canvas internal course ID'),
+      lms_id: z.string().describe('LMS internal course ID'),
       title: z.string(),
       code: z.string().optional().describe('e.g. CSCI-UA 480'),
       term: z.string().optional().describe('e.g. Spring 2026'),
       instructor: z.string().optional(),
       credits: z.number().optional(),
-      color: z.string().optional().describe('Course color from Canvas'),
-      lms_url: z.string().optional().describe('Direct URL to course in Canvas'),
+      color: z.string().optional().describe('Course color from Brightspace'),
+      lms_url: z.string().optional().describe('Direct URL to course in Brightspace'),
+      description: z.string().optional().describe('Course public description or syllabus summary'),
     })).optional().default([]),
     modules: z.array(z.object({
       lms_id: z.string(),
@@ -127,6 +128,7 @@ After writing, mark items as verified (last_crawled_at = now).`,
                co.credits = $credits,
                co.color = $color,
                co.lms_url = $lms_url,
+               co.description = $description,
                co.last_crawled_at = datetime($now),
                co.crawl_status = 'crawling'
            MERGE (s)-[:ENROLLED_IN]->(co)`,
@@ -141,6 +143,7 @@ After writing, mark items as verified (last_crawled_at = now).`,
             credits: c.credits != null ? neo4j.int(c.credits) : null,
             color: c.color ?? null,
             lms_url: c.lms_url ?? null,
+            description: c.description ?? null,
             now,
           },
         )
@@ -335,7 +338,7 @@ After writing, mark items as verified (last_crawled_at = now).`,
 
 export const lmsCrawlCheckpointTool = defineTool({
   name: 'lms_crawl_checkpoint',
-  description: `Query the crawl state of the student's Canvas graph.
+  description: `Query the crawl state of the student's Brightspace graph.
 Returns:
 - courses not yet crawled (no last_crawled_at)
 - assignments with no resources fetched (missing last_crawled_at or resources)

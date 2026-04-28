@@ -1,0 +1,100 @@
+/**
+ * Browser singletons for Dio agents.
+ *
+ * Two separate browser instances:
+ *
+ * 1. getBrowser() / getPage() — used by agent tools (openclaw.ts).
+ *    Tries to connect to an existing Brave/Chrome via CDP (OpenClaw) first.
+ *    Falls back to launching headless Chromium in the container if CDP is unavailable.
+ *
+ * 2. getLoginBrowser() — dedicated headless Chromium instance for server-side
+ *    login automation (university portal SSO capture).  Always headless, never CDP.
+ *    Isolated from agent browser activity so login pages don't interfere with agent tools.
+ *
+ * Chrome CDP security rejects non-IP, non-localhost Host headers.
+ * We DNS-resolve the CDP hostname to an IP before connecting.
+ */
+
+import puppeteer, { type Browser, type Page } from 'puppeteer-core'
+import * as dns from 'node:dns/promises'
+
+const CDP_URL_RAW = process.env.OPENCLAW_CDP_URL ?? ''
+const CHROMIUM_PATH = process.env.CHROMIUM_PATH ?? '/usr/bin/chromium'
+
+const HEADLESS_ARGS = [
+  '--no-sandbox',
+  '--disable-setuid-sandbox',
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-extensions',
+  '--disable-background-networking',
+]
+
+async function resolveCdpUrl(raw: string): Promise<string> {
+  try {
+    const url = new URL(raw)
+    const isIp = /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)
+    if (!isIp && url.hostname !== 'localhost') {
+      const { address } = await dns.lookup(url.hostname)
+      url.hostname = address
+      return url.toString()
+    }
+  } catch {
+    // DNS failure — return original and let puppeteer surface the error
+  }
+  return raw
+}
+
+// ---------------------------------------------------------------------------
+// Agent browser (CDP → headless fallback)
+// ---------------------------------------------------------------------------
+
+let _agentBrowser: Browser | null = null
+
+export async function getBrowser(): Promise<Browser> {
+  if (_agentBrowser?.connected) return _agentBrowser
+
+  if (CDP_URL_RAW) {
+    try {
+      const cdpUrl = await resolveCdpUrl(CDP_URL_RAW)
+      _agentBrowser = await puppeteer.connect({ browserURL: cdpUrl, defaultViewport: null })
+      _agentBrowser.on('disconnected', () => { _agentBrowser = null })
+      return _agentBrowser
+    } catch {
+      // CDP unavailable — fall through to headless
+    }
+  }
+
+  _agentBrowser = await puppeteer.launch({
+    executablePath: CHROMIUM_PATH,
+    args: HEADLESS_ARGS,
+    headless: true,
+  })
+  _agentBrowser.on('disconnected', () => { _agentBrowser = null })
+  return _agentBrowser
+}
+
+export async function getPage(): Promise<Page> {
+  const browser = await getBrowser()
+  const pages = await browser.pages()
+  const page = pages.find(p => !p.isClosed()) ?? await browser.newPage()
+  return page
+}
+
+// ---------------------------------------------------------------------------
+// Login browser (always headless — isolated from agent tools)
+// ---------------------------------------------------------------------------
+
+let _loginBrowser: Browser | null = null
+
+export async function getLoginBrowser(): Promise<Browser> {
+  if (_loginBrowser?.connected) return _loginBrowser
+
+  _loginBrowser = await puppeteer.launch({
+    executablePath: CHROMIUM_PATH,
+    args: HEADLESS_ARGS,
+    headless: true,
+  })
+  _loginBrowser.on('disconnected', () => { _loginBrowser = null })
+  return _loginBrowser
+}

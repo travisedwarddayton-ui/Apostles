@@ -32,10 +32,10 @@
                     <span class="agent-desc">Schedule & deadlines</span>
                 </div>
             </button>
-            <button class="agent-item" data-agent="canvas_agent" onclick="switchAgent(this)">
+            <button class="agent-item" data-agent="brightspace_agent" onclick="switchAgent(this)">
                 <span class="agent-icon"><i class="ph-duotone ph-book-open-text"></i></span>
                 <div class="agent-info">
-                    <span class="agent-name">Canvas</span>
+                    <span class="agent-name">Brightspace</span>
                     <span class="agent-desc">Courses & assignments</span>
                 </div>
             </button>
@@ -131,37 +131,38 @@
             </div>
         </div>
 
-        <!-- Canvas view — course DAG browser -->
-        <div class="canvas-view" id="canvas-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
+        <!-- Brightspace view — course DAG browser -->
+        <div class="brightspace-view" id="brightspace-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
+
             <!-- Course cards row -->
-            <div class="canvas-courses-bar" id="canvas-courses-bar">
-                <div class="canvas-crawl-banner" id="canvas-crawl-banner" style="display:none;">
-                    <i class="ph-duotone ph-spinner"></i> Crawling your Canvas portal — materials appear as they're found.
+            <div class="brightspace-courses-bar" id="brightspace-courses-bar">
+                <div class="brightspace-crawl-banner" id="brightspace-crawl-banner" style="display:none;">
+                    <i class="ph-duotone ph-spinner"></i> Crawling your Brightspace portal — materials appear as they're found.
                 </div>
-                <div class="canvas-course-grid" id="canvas-course-grid">
-                    <div class="canvas-placeholder">Loading courses...</div>
-                </div>
+                <ul class="brightspace-course-list" id="brightspace-course-grid">
+                    <li class="brightspace-placeholder">Loading courses...</li>
+                </ul>
             </div>
 
             <!-- Split: module tree + resource viewer -->
-            <div class="canvas-workspace" id="canvas-workspace" style="display:none;">
+            <div class="brightspace-workspace" id="brightspace-workspace" style="display:none;">
                 <!-- Left: module/assignment tree -->
-                <div class="canvas-tree" id="canvas-tree"></div>
+                <div class="brightspace-tree" id="brightspace-tree"></div>
 
                 <!-- Right: resource viewer -->
-                <div class="canvas-resource-panel" id="canvas-resource-panel">
-                    <div class="canvas-resource-empty">
+                <div class="brightspace-resource-panel" id="brightspace-resource-panel">
+                    <div class="brightspace-resource-empty">
                         <i class="ph-duotone ph-files"></i>
                         <p>Select an assignment to see its resources</p>
                     </div>
                 </div>
             </div>
 
-            <!-- Canvas chat strip -->
-            <div class="canvas-chat-strip">
-                <div id="canvas-chat-thread" class="canvas-chat-thread"></div>
-                <form class="canvas-chat-form" onsubmit="sendCanvasChat(event)">
-                    <input id="canvas-chat-input" type="text" placeholder="Ask about courses, assignments, resources..." autocomplete="off" />
+            <!-- Brightspace chat strip -->
+            <div class="brightspace-chat-strip">
+                <div id="brightspace-chat-thread" class="brightspace-chat-thread"></div>
+                <form class="brightspace-chat-form" onsubmit="sendBrightspaceChat(event)">
+                    <input id="brightspace-chat-input" type="text" placeholder="Ask about courses, assignments, resources..." autocomplete="off" />
                     <button type="submit" class="cal-chat-send">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                     </button>
@@ -241,7 +242,7 @@
 const AGENTS = {
     email_agent:    { name: 'Email',       phosphor: 'envelope',         hint: 'Ask about your emails, attachments, senders...', greeting: null, autoBrief: null },
     calendar_agent: { name: 'Calendar',    phosphor: 'calendar-dots',    hint: 'Ask about your schedule, deadlines, events...', greeting: "I can check your upcoming events, deadlines, and help you plan your week. What would you like to know?" },
-    canvas_agent:   { name: 'Canvas',      phosphor: 'book-open-text',   hint: 'Ask about courses, grades, assignments...', greeting: "I can look up your courses, assignments, and grades. What are you working on?" },
+    brightspace_agent: { name: 'Brightspace',      phosphor: 'book-open-text',   hint: 'Ask about courses, grades, assignments...', greeting: "I can look up your courses, assignments, and grades. What are you working on?" },
     campus_agent:   { name: 'Campus',      phosphor: 'graduation-cap',   hint: 'Ask about campus services, dining, events...', greeting: "I know about campus services, dining, events, and resources. How can I help?" },
     study_coach:    { name: 'Study Coach', phosphor: 'brain',            hint: 'Get study tips, planning help, motivation...', greeting: "I'm your study coach. I can help with study plans, time management, and exam prep. What's on your mind?" },
     syllabus_agent: { name: 'Syllabus',    phosphor: 'file-text',        hint: 'Prerequisites, course sequences, topic DAG...', greeting: "I can show you prerequisite chains, course sequences, topic coverage, and workload comparisons from NYU syllabi. What course or department are you interested in?" },
@@ -275,32 +276,32 @@ function switchAgent(btn) {
     document.getElementById('chat-agent-name').textContent = agent.name;
     document.getElementById('chat-agent-hint').textContent = agent.hint;
 
-    // Toggle between views: chat, calendar, canvas
+    // Toggle between views: chat, calendar, brightspace
     const calView = document.getElementById('cal-view');
-    const canvasView = document.getElementById('canvas-view');
+    const brightspaceView = document.getElementById('canvas-view');
     const chatThread = document.getElementById('chat-thread');
     const chatForm = document.getElementById('chat-form');
 
     if (agentId === 'calendar_agent') {
         calView.style.display = '';
         calView.classList.add('cal-active');
-        canvasView.style.display = 'none';
+        brightspaceView.style.display = 'none';
         chatThread.style.display = 'none';
         chatForm.style.display = 'none';
         calInit();
         return;
-    } else if (agentId === 'canvas_agent') {
-        canvasView.style.display = '';
+    } else if (agentId === 'brightspace_agent') {
+        brightspaceView.style.display = '';
         calView.style.display = 'none';
         calView.classList.remove('cal-active');
         chatThread.style.display = 'none';
         chatForm.style.display = 'none';
-        canvasInit();
+        brightspaceInit();
         return;
     } else {
         calView.style.display = 'none';
         calView.classList.remove('cal-active');
-        canvasView.style.display = 'none';
+        brightspaceView.style.display = 'none';
         chatThread.style.display = '';
         chatForm.style.display = '';
     }
@@ -1055,168 +1056,105 @@ function calWeekRender(data) {
 
 }
 
-// ─── Canvas Agent ────────────────────────────────────────────────────────────
+// ─── Brightspace Agent ────────────────────────────────────────────────────────────
 
-let canvasActiveCourse = null;
-let canvasActiveAssignment = null;
+let brightspaceActiveCourse = null;
+let brightspaceActiveAssignment = null;
 
-async function canvasInit() {
-    const grid = document.getElementById('canvas-course-grid');
-    const banner = document.getElementById('canvas-crawl-banner');
-    const workspace = document.getElementById('canvas-workspace');
+async function brightspaceInit() {
+    const grid      = document.getElementById('brightspace-course-grid');
+    const banner    = document.getElementById('brightspace-crawl-banner');
+    const workspace = document.getElementById('brightspace-workspace');
 
-    grid.innerHTML = '<div class="canvas-placeholder"><i class="ph-duotone ph-circle-notch canvas-spin"></i> Loading...</div>';
     workspace.style.display = 'none';
+    banner.style.display = 'none';
+    grid.innerHTML = '<li class="brightspace-placeholder"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading...</li>';
 
-    // Step 1: check if Canvas is connected (API token exists)
-    let connected = false;
     try {
-        const connResp = await fetch('/api/canvas/connection');
-        const connData = await connResp.json();
-        connected = connData.connected;
-    } catch (e) { connected = false; }
-
-    if (!connected) {
-        canvasShowConnectForm(grid);
-        return;
-    }
-
-    // Step 2: load courses from graph
-    try {
-        const [coursesResp, statusResp] = await Promise.all([
-            fetch('/api/canvas/courses'),
-            fetch('/api/canvas/crawl-status'),
-        ]);
-
-        const statusData = await statusResp.json();
+        const coursesResp = await fetch('/api/brightspace/courses');
         const coursesData = await coursesResp.json();
-
-        if (!statusData.has_data) {
-            banner.style.display = '';
-            grid.innerHTML = `
-                <div class="canvas-placeholder">
-                    <i class="ph-duotone ph-circle-notch canvas-spin"></i>
-                    <p>Crawling Canvas — courses will appear shortly.</p>
-                </div>
-            `;
-            return;
-        }
-        banner.style.display = 'none';
-
         const courses = coursesData.courses || [];
+
         if (!courses.length) {
-            grid.innerHTML = '<div class="canvas-placeholder"><i class="ph-duotone ph-book-open-text"></i><p>No courses yet. Canvas agent is crawling.</p></div>';
+            grid.innerHTML = '<li class="brightspace-placeholder"><i class="ph-duotone ph-circle-notch brightspace-spin"></i><p>Syncing your Brightspace courses...</p></li>';
             return;
         }
-
-        grid.innerHTML = courses.map(c => canvasCourseCard(c)).join('');
-
+        grid.innerHTML = courses.map(c => brightspaceCourseCard(c)).join('');
     } catch (e) {
-        grid.innerHTML = '<div class="canvas-placeholder" style="color:#c05050;">Failed to load courses.</div>';
+        grid.innerHTML = '<li class="brightspace-placeholder" style="color:#c05050;">Failed to load courses.</li>';
     }
 }
 
-function canvasShowConnectForm(grid) {
-    grid.innerHTML = `
-        <div class="canvas-connect-form">
-            <div class="canvas-connect-icon"><i class="ph-duotone ph-link-simple-horizontal"></i></div>
-            <h3 class="canvas-connect-title">Connect Canvas</h3>
-            <p class="canvas-connect-desc">
-                Dio needs a Canvas API token to retrieve your courses, assignments, and resources.<br>
-                Your token never expires and is stored securely.
-            </p>
-            <div class="canvas-connect-steps">
-                <div class="canvas-connect-step">1. Log into Canvas → click your name → <strong>Account → Settings</strong></div>
-                <div class="canvas-connect-step">2. Scroll to <strong>Approved Integrations</strong> → click <strong>New Access Token</strong></div>
-                <div class="canvas-connect-step">3. Copy the token and paste it below</div>
-            </div>
-            <div class="canvas-connect-inputs">
-                <input id="canvas-url-input" type="text" placeholder="Canvas URL (e.g. canvas.nyu.edu)" class="canvas-connect-input" />
-                <input id="canvas-token-input" type="password" placeholder="Paste API token here" class="canvas-connect-input" />
-                <button onclick="canvasConnect()" class="canvas-connect-btn">
-                    <i class="ph-duotone ph-plug"></i> Connect Canvas
-                </button>
-                <div id="canvas-connect-status" style="font-size:12px;margin-top:8px;min-height:18px;"></div>
-            </div>
-        </div>
-    `;
+
+function brightspaceCourseIcon(title, code) {
+    const text = ((title || '') + ' ' + (code || '')).toLowerCase();
+    if (/\b(cs|csc|csci|comput|program|software|data\s*struct|algorithm|network|cyber|web\s*dev|machine\s*learn|ai\b|artificial)/i.test(text)) return 'ph-code';
+    if (/\b(math|calc|algebra|geometry|statistic|probabilit|linear|differential|numeric)/i.test(text)) return 'ph-calculator';
+    if (/\b(phys|mechanics|quantum|thermodynamic|electro|optic)/i.test(text)) return 'ph-atom';
+    if (/\b(chem|organic|biochem|molecule|reaction|lab)/i.test(text)) return 'ph-flask';
+    if (/\b(bio|ecology|genetics|evolut|anatomy|microbio|neurosci)/i.test(text)) return 'ph-dna';
+    if (/\b(psych|behav|cognit|mental|clinical)/i.test(text)) return 'ph-brain';
+    if (/\b(econ|finance|account|business|market|invest|trade|supply)/i.test(text)) return 'ph-chart-bar';
+    if (/\b(english|writing|composition|rhetoric|literat|novel|poetry|grammar)/i.test(text)) return 'ph-pencil-line';
+    if (/\b(history|histor|ancient|modern|war|civil|world\s*hist)/i.test(text)) return 'ph-clock-countdown';
+    if (/\b(art|design|studio|paint|sculpt|visual|graphic|photog|film|cinema)/i.test(text)) return 'ph-palette';
+    if (/\b(music|theory|harmony|composit|instrument|choir|band|orchestra)/i.test(text)) return 'ph-music-note';
+    if (/\b(phil|ethics|logic|epistemol|metaphysic)/i.test(text)) return 'ph-scales';
+    if (/\b(sociol|anthropol|cultural|social|society|demographic)/i.test(text)) return 'ph-users';
+    if (/\b(politic|government|law|legal|constitution|policy)/i.test(text)) return 'ph-buildings';
+    if (/\b(language|spanish|french|german|chinese|japanese|arabic|linguist)/i.test(text)) return 'ph-translate';
+    if (/\b(geo|earth|environment|climate|ecology|geology|map)/i.test(text)) return 'ph-globe';
+    if (/\b(nurs|medicine|health|clinical|patient|anatomy|pharma)/i.test(text)) return 'ph-heartbeat';
+    if (/\b(engineer|mech|civil|electrical|structur|circuit)/i.test(text)) return 'ph-wrench';
+    return 'ph-graduation-cap';
 }
 
-async function canvasConnect() {
-    const urlInput = document.getElementById('canvas-url-input');
-    const tokenInput = document.getElementById('canvas-token-input');
-    const status = document.getElementById('canvas-connect-status');
-    const btn = document.querySelector('.canvas-connect-btn');
-
-    const canvasUrl = urlInput.value.trim();
-    const apiToken = tokenInput.value.trim();
-
-    if (!canvasUrl || !apiToken) {
-        status.style.color = '#c05050';
-        status.textContent = 'Enter both the Canvas URL and your API token.';
-        return;
-    }
-
-    btn.disabled = true;
-    status.style.color = '#6a8acc';
-    status.textContent = 'Validating token...';
-
-    try {
-        const resp = await fetch('/api/canvas/connect', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ canvas_url: canvasUrl, api_token: apiToken }),
-        });
-        const data = await resp.json();
-
-        if (!resp.ok) {
-            status.style.color = '#c05050';
-            status.textContent = data.detail || 'Connection failed.';
-            btn.disabled = false;
-            return;
-        }
-
-        status.style.color = '#50c050';
-        status.textContent = 'Connected! Crawling Canvas now...';
-
-        // Reload canvas panel after short delay
-        setTimeout(() => canvasInit(), 2000);
-
-    } catch (e) {
-        status.style.color = '#c05050';
-        status.textContent = 'Network error. Try again.';
-        btn.disabled = false;
-    }
-}
-
-function canvasCourseCard(c) {
-    const dueLabel = c.next_due ? `<span class="canvas-card-due">Next due: ${fmtCanvasDate(c.next_due)}</span>` : '';
+function brightspaceCourseCard(c) {
     const color = c.color || '#4A90D9';
+    const icon = brightspaceCourseIcon(c.title, c.code);
+    const meta = [c.code, c.term, c.instructor].filter(Boolean).join(' · ');
+    const stats = [
+        c.assignment_count ? `${c.assignment_count} assignment${c.assignment_count !== 1 ? 's' : ''}` : null,
+        c.module_count ? `${c.module_count} module${c.module_count !== 1 ? 's' : ''}` : null,
+        c.credits ? `${c.credits} cr` : null,
+    ].filter(Boolean).join(' · ');
+    const description = c.description
+        ? `<p class="brightspace-card-description">${esc(c.description)}</p>`
+        : '';
+    const dueLabel = c.next_due
+        ? `<span class="brightspace-card-due"><i class="ph-duotone ph-clock"></i> Due ${fmtLmsDate(c.next_due)}</span>`
+        : '';
     return `
-        <div class="canvas-course-card" style="border-top-color:${color};" onclick="canvasOpenCourse('${esc(c.lms_id)}')">
-            <div class="canvas-card-code">${esc(c.code || c.term || '')}</div>
-            <div class="canvas-card-title">${esc(c.title)}</div>
-            <div class="canvas-card-meta">
-                ${c.instructor ? `<span>${esc(c.instructor)}</span>` : ''}
-                <span>${c.assignment_count} assignments</span>
+        <li class="brightspace-course-card" onclick="brightspaceOpenCourse('${esc(c.lms_id)}')">
+            <div class="brightspace-card-icon" style="background:${color}22;color:${color};">
+                <i class="ph-duotone ${icon}"></i>
             </div>
-            ${dueLabel}
-        </div>
+            <div class="brightspace-card-body">
+                <div class="brightspace-card-title">${esc(c.title)}</div>
+                ${meta ? `<div class="brightspace-card-code">${esc(meta)}</div>` : ''}
+                ${description}
+                <div class="brightspace-card-footer">
+                    ${stats ? `<span class="brightspace-card-stats">${esc(stats)}</span>` : ''}
+                    ${dueLabel}
+                </div>
+            </div>
+            <div class="brightspace-card-chevron"><i class="ph-duotone ph-caret-right"></i></div>
+        </li>
     `;
 }
 
-async function canvasOpenCourse(lmsId) {
-    canvasActiveCourse = lmsId;
-    canvasActiveAssignment = null;
+async function brightspaceOpenCourse(lmsId) {
+    brightspaceActiveCourse = lmsId;
+    brightspaceActiveAssignment = null;
 
-    const workspace = document.getElementById('canvas-workspace');
-    const tree = document.getElementById('canvas-tree');
-    const resourcePanel = document.getElementById('canvas-resource-panel');
+    const workspace = document.getElementById('brightspace-workspace');
+    const tree = document.getElementById('brightspace-tree');
+    const resourcePanel = document.getElementById('brightspace-resource-panel');
 
     workspace.style.display = '';
-    tree.innerHTML = '<div class="canvas-tree-loading"><i class="ph-duotone ph-circle-notch canvas-spin"></i> Loading...</div>';
+    tree.innerHTML = '<div class="brightspace-tree-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading...</div>';
     resourcePanel.innerHTML = `
-        <div class="canvas-resource-empty">
+        <div class="brightspace-resource-empty">
             <i class="ph-duotone ph-files"></i>
             <p>Select an assignment to see its resources</p>
         </div>
@@ -1226,34 +1164,34 @@ async function canvasOpenCourse(lmsId) {
     workspace.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
     try {
-        const resp = await fetch(`/api/canvas/course/${encodeURIComponent(lmsId)}`);
+        const resp = await fetch(`/api/brightspace/course/${encodeURIComponent(lmsId)}`);
         const data = await resp.json();
-        tree.innerHTML = canvasRenderTree(data);
+        tree.innerHTML = brightspaceRenderTree(data);
     } catch (e) {
         tree.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load course detail.</div>';
     }
 }
 
-function canvasRenderTree(data) {
+function brightspaceRenderTree(data) {
     const { course, modules, standalone_assignments } = data;
-    let html = `<div class="canvas-tree-header" style="border-left-color:${course.color || '#4A90D9'};">
-        <div class="canvas-tree-course-title">${esc(course.title)}</div>
-        ${course.code ? `<div class="canvas-tree-course-meta">${esc(course.code)}${course.term ? ' · ' + esc(course.term) : ''}</div>` : ''}
+    let html = `<div class="brightspace-tree-header" style="border-left-color:${course.color || '#4A90D9'};">
+        <div class="brightspace-tree-course-title">${esc(course.title)}</div>
+        ${course.code ? `<div class="brightspace-tree-course-meta">${esc(course.code)}${course.term ? ' · ' + esc(course.term) : ''}</div>` : ''}
     </div>`;
 
     // Modules
     for (const mod of (modules || [])) {
         const locked = mod.state === 'locked';
         html += `
-            <div class="canvas-module ${locked ? 'canvas-module-locked' : ''}">
-                <div class="canvas-module-title" onclick="this.parentElement.classList.toggle('canvas-module-open')">
-                    <i class="ph-duotone ph-caret-right canvas-caret"></i>
+            <div class="brightspace-module ${locked ? 'brightspace-module-locked' : ''}">
+                <div class="brightspace-module-title" onclick="this.parentElement.classList.toggle('brightspace-module-open')">
+                    <i class="ph-duotone ph-caret-right brightspace-caret"></i>
                     ${esc(mod.title)}
                     ${locked ? '<i class="ph-duotone ph-lock" style="margin-left:6px;font-size:11px;color:#555;"></i>' : ''}
                 </div>
-                <div class="canvas-module-assignments">
-                    ${(mod.assignments || []).map(a => canvasAssignmentRow(a)).join('')}
-                    ${!mod.assignments?.length ? '<div class="canvas-no-items">No assignments</div>' : ''}
+                <div class="brightspace-module-assignments">
+                    ${(mod.assignments || []).map(a => brightspaceAssignmentRow(a)).join('')}
+                    ${!mod.assignments?.length ? '<div class="brightspace-no-items">No assignments</div>' : ''}
                 </div>
             </div>
         `;
@@ -1261,120 +1199,120 @@ function canvasRenderTree(data) {
 
     // Standalone
     if (standalone_assignments?.length) {
-        html += `<div class="canvas-module canvas-module-open">
-            <div class="canvas-module-title" onclick="this.parentElement.classList.toggle('canvas-module-open')">
-                <i class="ph-duotone ph-caret-right canvas-caret"></i>
+        html += `<div class="brightspace-module brightspace-module-open">
+            <div class="brightspace-module-title" onclick="this.parentElement.classList.toggle('brightspace-module-open')">
+                <i class="ph-duotone ph-caret-right brightspace-caret"></i>
                 Other Assignments
             </div>
-            <div class="canvas-module-assignments">
-                ${standalone_assignments.map(a => canvasAssignmentRow(a)).join('')}
+            <div class="brightspace-module-assignments">
+                ${standalone_assignments.map(a => brightspaceAssignmentRow(a)).join('')}
             </div>
         </div>`;
     }
 
     if (!modules?.length && !standalone_assignments?.length) {
-        html += '<div style="padding:24px;text-align:center;color:#555;font-size:13px;">No assignments found yet. Canvas is still crawling.</div>';
+        html += '<div style="padding:24px;text-align:center;color:#555;font-size:13px;">No assignments found yet. Brightspace is still crawling.</div>';
     }
 
     return html;
 }
 
-function canvasAssignmentRow(a) {
-    const due = a.due_date ? `<span class="canvas-asgn-due">${fmtCanvasDate(a.due_date)}</span>` : '';
-    const pts = a.points ? `<span class="canvas-asgn-pts">${a.points}pts</span>` : '';
+function brightspaceAssignmentRow(a) {
+    const due = a.due_date ? `<span class="brightspace-asgn-due">${fmtLmsDate(a.due_date)}</span>` : '';
+    const pts = a.points ? `<span class="brightspace-asgn-pts">${a.points}pts</span>` : '';
     return `
-        <div class="canvas-assignment" onclick="canvasOpenAssignment('${esc(a.lms_id)}', '${esc(a.title)}')">
-            <div class="canvas-asgn-title">${esc(a.title)}</div>
-            <div class="canvas-asgn-meta">${due}${pts}</div>
+        <div class="brightspace-assignment" onclick="brightspaceOpenAssignment('${esc(a.lms_id)}', '${esc(a.title)}')">
+            <div class="brightspace-asgn-title">${esc(a.title)}</div>
+            <div class="brightspace-asgn-meta">${due}${pts}</div>
         </div>
     `;
 }
 
-async function canvasOpenAssignment(lmsId, title) {
-    canvasActiveAssignment = lmsId;
-    const panel = document.getElementById('canvas-resource-panel');
-    panel.innerHTML = `<div class="canvas-resource-loading"><i class="ph-duotone ph-circle-notch canvas-spin"></i> Loading resources...</div>`;
+async function brightspaceOpenAssignment(lmsId, title) {
+    brightspaceActiveAssignment = lmsId;
+    const panel = document.getElementById('brightspace-resource-panel');
+    panel.innerHTML = `<div class="brightspace-resource-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading resources...</div>`;
 
     // Highlight active row
-    document.querySelectorAll('.canvas-assignment').forEach(el => el.classList.remove('canvas-assignment-active'));
-    event.currentTarget.classList.add('canvas-assignment-active');
+    document.querySelectorAll('.brightspace-assignment').forEach(el => el.classList.remove('brightspace-assignment-active'));
+    event.currentTarget.classList.add('brightspace-assignment-active');
 
     try {
-        const resp = await fetch(`/api/canvas/assignment/${encodeURIComponent(lmsId)}/resources`);
+        const resp = await fetch(`/api/brightspace/assignment/${encodeURIComponent(lmsId)}/resources`);
         const data = await resp.json();
-        panel.innerHTML = canvasRenderResources(data);
+        panel.innerHTML = brightspaceRenderResources(data);
     } catch (e) {
         panel.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load resources.</div>';
     }
 }
 
-function canvasRenderResources(data) {
+function brightspaceRenderResources(data) {
     const { assignment, resources } = data;
-    let html = `<div class="canvas-resource-header">
-        <div class="canvas-resource-title">${esc(assignment.title)}</div>
-        <div class="canvas-resource-meta">
-            ${assignment.due_date ? `<span>Due: ${fmtCanvasDate(assignment.due_date)}</span>` : ''}
+    let html = `<div class="brightspace-resource-header">
+        <div class="brightspace-resource-title">${esc(assignment.title)}</div>
+        <div class="brightspace-resource-meta">
+            ${assignment.due_date ? `<span>Due: ${fmtLmsDate(assignment.due_date)}</span>` : ''}
             ${assignment.points ? `<span>${assignment.points} pts</span>` : ''}
-            ${assignment.html_url ? `<a href="${esc(assignment.html_url)}" target="_blank" class="canvas-resource-open">Open in Canvas ↗</a>` : ''}
+            ${assignment.html_url ? `<a href="${esc(assignment.html_url)}" target="_blank" class="brightspace-resource-open">Open in Brightspace ↗</a>` : ''}
         </div>
     </div>`;
 
     if (assignment.description) {
-        html += `<div class="canvas-resource-description">${assignment.description}</div>`;
+        html += `<div class="brightspace-resource-description">${assignment.description}</div>`;
     }
 
     if (!resources?.length) {
-        html += '<div class="canvas-no-resources"><i class="ph-duotone ph-file-x"></i><p>No resources attached yet.<br>Canvas agent is still crawling.</p></div>';
+        html += '<div class="brightspace-no-resources"><i class="ph-duotone ph-file-x"></i><p>No resources attached yet.<br>Brightspace agent is still crawling.</p></div>';
         return html;
     }
 
-    html += '<div class="canvas-resource-list">';
+    html += '<div class="brightspace-resource-list">';
     for (const r of resources) {
-        const icon = canvasResourceIcon(r.type);
+        const icon = brightspaceResourceIcon(r.type);
         const isViewable = ['pdf', 'image', 'video', 'page'].includes(r.type);
         html += `
-            <div class="canvas-resource-item" onclick="canvasOpenResource('${esc(r.url || '')}', '${esc(r.type)}', '${esc(r.title)}', this)">
-                <span class="canvas-resource-icon">${icon}</span>
-                <div class="canvas-resource-item-meta">
-                    <span class="canvas-resource-name">${esc(r.title)}</span>
-                    ${r.file_size ? `<span class="canvas-resource-size">${fmtFileSize(r.file_size)}</span>` : ''}
+            <div class="brightspace-resource-item" onclick="brightspaceOpenResource('${esc(r.url || '')}', '${esc(r.type)}', '${esc(r.title)}', this)">
+                <span class="brightspace-resource-icon">${icon}</span>
+                <div class="brightspace-resource-item-meta">
+                    <span class="brightspace-resource-name">${esc(r.title)}</span>
+                    ${r.file_size ? `<span class="brightspace-resource-size">${fmtFileSize(r.file_size)}</span>` : ''}
                 </div>
-                <span class="canvas-resource-type-badge">${esc(r.type || 'file')}</span>
+                <span class="brightspace-resource-type-badge">${esc(r.type || 'file')}</span>
             </div>
         `;
     }
     html += '</div>';
 
     // Viewer area
-    html += '<div class="canvas-viewer" id="canvas-viewer"></div>';
+    html += '<div class="brightspace-viewer" id="brightspace-viewer"></div>';
 
     return html;
 }
 
-function canvasOpenResource(url, type, title, el) {
+function brightspaceOpenResource(url, type, title, el) {
     if (!url) return;
-    const viewer = document.getElementById('canvas-viewer');
+    const viewer = document.getElementById('brightspace-viewer');
     if (!viewer) return;
 
-    document.querySelectorAll('.canvas-resource-item').forEach(e => e.classList.remove('canvas-resource-active'));
-    el.classList.add('canvas-resource-active');
+    document.querySelectorAll('.brightspace-resource-item').forEach(e => e.classList.remove('brightspace-resource-active'));
+    el.classList.add('brightspace-resource-active');
 
     if (type === 'pdf') {
-        viewer.innerHTML = `<iframe src="${esc(url)}" class="canvas-iframe" title="${esc(title)}"></iframe>`;
+        viewer.innerHTML = `<iframe src="${esc(url)}" class="brightspace-iframe" title="${esc(title)}"></iframe>`;
     } else if (type === 'video' || url.includes('youtube') || url.includes('youtu.be')) {
         const embedUrl = url.replace('watch?v=', 'embed/').replace('youtu.be/', 'youtube.com/embed/');
-        viewer.innerHTML = `<iframe src="${esc(embedUrl)}" class="canvas-iframe canvas-iframe-video" allowfullscreen title="${esc(title)}"></iframe>`;
+        viewer.innerHTML = `<iframe src="${esc(embedUrl)}" class="brightspace-iframe brightspace-iframe-video" allowfullscreen title="${esc(title)}"></iframe>`;
     } else if (type === 'image') {
-        viewer.innerHTML = `<img src="${esc(url)}" class="canvas-img" alt="${esc(title)}" />`;
+        viewer.innerHTML = `<img src="${esc(url)}" class="brightspace-img" alt="${esc(title)}" />`;
     } else if (type === 'page' && url) {
         // Open pages in new tab — they require LMS session
         window.open(url, '_blank');
     } else {
         viewer.innerHTML = `
-            <div class="canvas-resource-link-preview">
+            <div class="brightspace-resource-link-preview">
                 <i class="ph-duotone ph-link-simple" style="font-size:24px;color:#4A90D9;"></i>
                 <p>${esc(title)}</p>
-                <a href="${esc(url)}" target="_blank" class="canvas-open-link">Open resource ↗</a>
+                <a href="${esc(url)}" target="_blank" class="brightspace-open-link">Open resource ↗</a>
             </div>
         `;
     }
@@ -1382,7 +1320,7 @@ function canvasOpenResource(url, type, title, el) {
     viewer.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-function canvasResourceIcon(type) {
+function brightspaceResourceIcon(type) {
     const icons = {
         pdf: '<i class="ph-duotone ph-file-pdf" style="color:#e05050;"></i>',
         video: '<i class="ph-duotone ph-video" style="color:#9050e0;"></i>',
@@ -1394,7 +1332,7 @@ function canvasResourceIcon(type) {
     return icons[type] || icons.file;
 }
 
-function fmtCanvasDate(dateStr) {
+function fmtLmsDate(dateStr) {
     if (!dateStr) return '';
     try {
         const d = new Date(dateStr);
@@ -1409,14 +1347,14 @@ function fmtFileSize(bytes) {
     return `${(bytes/1048576).toFixed(1)}MB`;
 }
 
-async function sendCanvasChat(e) {
+async function sendBrightspaceChat(e) {
     e.preventDefault();
-    const input = document.getElementById('canvas-chat-input');
+    const input = document.getElementById('brightspace-chat-input');
     const msg = input.value.trim();
     if (!msg) return;
     input.value = '';
 
-    const thread = document.getElementById('canvas-chat-thread');
+    const thread = document.getElementById('brightspace-chat-thread');
     thread.innerHTML += `<div class="canvas-chat-msg canvas-chat-user">${esc(msg)}</div>`;
     thread.scrollTop = thread.scrollHeight;
 
@@ -1424,7 +1362,7 @@ async function sendCanvasChat(e) {
         const resp = await fetch('/api/chat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: msg, agent: 'canvas_agent', conversation_id: 'canvas-main' }),
+            body: JSON.stringify({ message: msg, agent: 'brightspace_agent', conversation_id: 'brightspace-main' }),
         });
         const data = await resp.json();
         thread.innerHTML += `<div class="canvas-chat-msg canvas-chat-agent">${esc(data.response || data.message || '')}</div>`;

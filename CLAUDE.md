@@ -13,7 +13,6 @@ The agents have access to the full student context (emails, deadlines, action it
 - **Backend:** FastAPI (Python 3.12)
 - **Agents:** Node.js/TypeScript service (`agents/`), `open-multi-agent` library, port 3100
 - **Database:** Neo4j — knowledge graph (Student→EmailThread→Deadline→ActionItem etc.)
-- **Email store:** MongoDB — raw email bodies, attachments, briefing cache
 - **Cache:** Redis (sessions)
 - **Auth:** OAuth2 (Google + Microsoft)
 - **Embeddings:** sentence-transformers (all-MiniLM-L6-v2), local, no API key
@@ -26,7 +25,6 @@ docker compose up:
   agents  (Node.js agent service, port 3100)
   worker  (background sync + mining)
   neo4j   (graph DB + vector indexes, ports 7474/7687)
-  mongodb (email store, port 27017)
   redis   (sessions, port 6379)
 ```
 
@@ -46,14 +44,13 @@ The orchestrator (`agents/src/orchestrator.ts`) registers all tools globally and
 1. Student logs in via OAuth
 2. Worker syncs emails + calendar every 15 minutes
 3. Email miner extracts entities (Deadline, ActionItem, FinancialEvent, etc.) into Neo4j
-4. After mining, worker calls the **email agent** to generate a briefing — agent reasons over full context, caches result in MongoDB
+4. After mining, worker calls the **email agent** to generate a briefing — agent reasons over full context, caches result in Neo4j
 5. Dashboard loads cached briefing instantly; falls back to live agent call if no cache
 
 ## Briefing — Agent-Generated
 
 `app/mining/briefing.py` → `cache_agent_briefing()` calls the email agent with a prompt.
 The agent uses `neo4j_query` and `neo4j_semantic_search` to decide what is actually urgent.
-Result cached in `student_briefings` MongoDB collection.
 
 **Never replace this with Cypher queries or date math. The agent decides priority.**
 

@@ -361,11 +361,14 @@ async def resolve_alert(alert_id: str, request: Request):
 async def get_briefing(request: Request):
     """Get the pre-computed briefing (instant, no LLM call)."""
     email = get_session_email(request)
-    from app.mongo import get_mongo_db
-    db = get_mongo_db()
-    doc = await db.student_briefings.find_one({"email": email})
-    if doc:
-        return {"briefing": doc["briefing"], "generated_at": doc["generated_at"].isoformat()}
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            "MATCH (st:Student {email: $email}) RETURN st.briefing AS briefing, st.briefing_generated_at AS generated_at",
+            email=email,
+        ).single()
+    if r and r["briefing"]:
+        return {"briefing": r["briefing"], "generated_at": r["generated_at"]}
     return {"briefing": None, "generated_at": None}
 
 
@@ -373,10 +376,10 @@ async def get_briefing(request: Request):
 async def refresh_briefing(request: Request):
     """Clear cached briefing and regenerate via the email agent immediately."""
     email = get_session_email(request)
-    from app.mongo import get_mongo_db
     from app.mining.briefing import cache_agent_briefing
-    db = get_mongo_db()
-    await db.student_briefings.delete_one({"email": email})
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run("MATCH (st:Student {email: $email}) REMOVE st.briefing, st.briefing_generated_at", email=email)
     result = await cache_agent_briefing(email)
     if result.get("briefing"):
         return {"ok": True, "briefing": result["briefing"]}

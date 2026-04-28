@@ -1,9 +1,4 @@
-"""Agent-generated briefing — invoked by the worker after each mining cycle.
-
-The email agent reasons over the student's full context (emails, deadlines,
-action items, financial events) and produces a prioritised briefing.
-Cached in MongoDB so the dashboard loads instantly without an LLM call.
-"""
+"""Agent-generated briefing — cached as properties on the Student node in Neo4j."""
 
 import logging
 import uuid
@@ -12,7 +7,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.config import settings
-from app.mongo import get_mongo_db
+from app.neo4j_driver import get_neo4j
 
 logger = logging.getLogger(__name__)
 
@@ -84,9 +79,8 @@ Max 5 items per section. If a section has nothing real, omit it entirely. Do not
 
 
 async def cache_agent_briefing(student_email: str) -> dict:
-    """Call the email agent to generate a briefing, cache the result in MongoDB."""
-    db = get_mongo_db()
-    now = datetime.now(timezone.utc)
+    """Call the email agent to generate a briefing, cache on the Student node in Neo4j."""
+    now = datetime.now(timezone.utc).isoformat()
 
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
@@ -106,16 +100,19 @@ async def cache_agent_briefing(student_email: str) -> dict:
         logger.error(f"Agent briefing failed for {student_email}: {e}")
         return {"briefing": None}
 
-    await db.student_briefings.update_one(
-        {"email": student_email},
-        {"$set": {
-            "email": student_email,
-            "briefing": briefing_text,
-            "generated_at": now,
-            "source": "agent",
-        }},
-        upsert=True,
-    )
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run(
+            """
+            MERGE (st:Student {email: $email})
+            SET st.briefing = $briefing,
+                st.briefing_generated_at = $now,
+                st.briefing_source = 'agent'
+            """,
+            email=student_email,
+            briefing=briefing_text,
+            now=now,
+        )
 
     logger.info(f"Agent briefing cached for {student_email} ({len(briefing_text)} chars)")
     return {"briefing": briefing_text}

@@ -1,37 +1,37 @@
 /**
  * Email-specific tools — store scraped emails, search, triage.
- *
- * The email agent scrapes emails via OpenClaw browser tools, then uses
- * these tools to embed, store, and search them in MongoDB.
- * Python handles the heavy lifting (embedding, NER) — agent calls FastAPI.
+ * Emails stored in Neo4j as :PortalEmail nodes.
  */
 
 import { defineTool } from 'open-multi-agent'
 import { z } from 'zod'
 import { config } from '../config.js'
-import { getMongoDb } from './mongo.js'
+import { getNeo4jDriver } from './neo4j.js'
+import crypto from 'node:crypto'
 
-/**
- * Store scraped emails in MongoDB with embeddings + categorization.
- * Called after the agent extracts emails from a webmail portal via browser tools.
- */
+async function runNeo4j(cypher: string, params: Record<string, unknown>) {
+  const driver = getNeo4jDriver()
+  const s = driver.session()
+  try { return await s.run(cypher, params) }
+  finally { await s.close() }
+}
+
 export const emailStoreTool = defineTool({
   name: 'email_store',
-  description: `Store scraped emails in MongoDB with vector embeddings and auto-categorization.
-Call this after extracting emails from a webmail portal using browser tools.
-Sends raw email data to Python for embedding (sentence-transformers) and NER (spaCy).
+  description: `Store scraped emails in Neo4j as PortalEmail nodes with vector embeddings and auto-categorization.
+Call after extracting emails from a webmail portal using browser tools.
 Deduplicates by message_id — safe to call repeatedly.`,
   inputSchema: z.object({
-    student_email: z.string().describe('Student email for data isolation'),
-    portal_domain: z.string().describe('Domain the emails were scraped from, e.g. mail.google.com'),
+    student_email: z.string(),
+    portal_domain: z.string(),
     emails: z.array(z.object({
-      message_id: z.string().describe('Unique ID or hash of the email'),
+      message_id: z.string(),
       subject: z.string(),
       from_addr: z.string(),
       from_name: z.string().optional(),
       date: z.string().optional(),
-      body: z.string().describe('Email body text (stripped of HTML)'),
-      snippet: z.string().optional().describe('First ~200 chars preview'),
+      body: z.string(),
+      snippet: z.string().optional(),
       is_read: z.boolean().optional(),
       attachments: z.array(z.object({
         filename: z.string(),
@@ -40,181 +40,122 @@ Deduplicates by message_id — safe to call repeatedly.`,
         download_url: z.string().optional(),
         local_path: z.string().optional(),
       })).optional(),
-    })).describe('Array of scraped emails'),
+    })),
   }),
   execute: async ({ student_email, portal_domain, emails }) => {
-    if (emails.length === 0) {
-      return { data: JSON.stringify({ stored: 0, message: 'No emails to store.' }) }
-    }
-
+    if (emails.length === 0) return { data: JSON.stringify({ stored: 0, message: 'No emails to store.' }) }
     try {
       // Get embeddings from Python
-      const textsToEmbed = emails.map((e) => {
-        const snippet = e.snippet || e.body.slice(0, 300)
-        return `Subject: ${e.subject} | From: ${e.from_addr} | ${snippet}`
-      })
-
+      const textsToEmbed = emails.map((e) => `Subject: ${e.subject} | From: ${e.from_addr} | ${e.snippet || e.body.slice(0, 300)}`)
+      let embeddings: number[][] = []
       const embedResp = await fetch(`${config.fastapiUrl}/api/embed`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ texts: textsToEmbed }),
       })
-
-      let embeddings: number[][] = []
       if (embedResp.ok) {
         const data = await embedResp.json() as { embeddings?: number[][] }
         embeddings = data.embeddings || []
       }
 
-      // Store in MongoDB
-      const db = await getMongoDb()
-
-      // Check existing to deduplicate
+      // Check existing message_ids
       const messageIds = emails.map((e) => e.message_id)
-      const existingCursor = db.collection('emails').find(
-        { student_email, message_id: { $in: messageIds } },
-        { projection: { message_id: 1 } },
+      const existResult = await runNeo4j(
+        `MATCH (pe:PortalEmail {student_email: $email}) WHERE pe.message_id IN $ids RETURN pe.message_id AS mid`,
+        { email: student_email, ids: messageIds },
       )
-      const existingIds = new Set<string>()
-      for await (const doc of existingCursor) {
-        existingIds.add(doc.message_id)
-      }
-
+      const existingIds = new Set(existResult.records.map((r: any) => r.get('mid') as string))
       const newEmails = emails.filter((e) => !existingIds.has(e.message_id))
-      if (newEmails.length === 0) {
-        return { data: JSON.stringify({ stored: 0, skipped: emails.length, message: 'All emails already stored.' }) }
+      if (newEmails.length === 0) return { data: JSON.stringify({ stored: 0, skipped: emails.length, message: 'All emails already stored.' }) }
+
+      // Create PortalEmail nodes
+      for (const [i, email] of newEmails.entries()) {
+        const origIdx = emails.indexOf(email)
+        const nodeId = crypto.randomUUID()
+        await runNeo4j(
+          `MERGE (st:Student {email: $student_email})
+           CREATE (pe:PortalEmail {
+             id: $id, student_email: $student_email, portal_domain: $portal_domain,
+             message_id: $message_id, subject: $subject, from_addr: $from_addr,
+             from_name: $from_name, date: $date, body: $body,
+             snippet: $snippet, is_read: $is_read, embedding: $embedding,
+             synced_at: $now
+           })
+           CREATE (st)-[:HAS_PORTAL_EMAIL]->(pe)`,
+          {
+            id: nodeId, student_email, portal_domain,
+            message_id: email.message_id, subject: email.subject,
+            from_addr: email.from_addr, from_name: email.from_name || '',
+            date: email.date || null, body: email.body,
+            snippet: email.snippet || email.body.slice(0, 500),
+            is_read: email.is_read ?? true,
+            embedding: embeddings[origIdx] || null,
+            now: new Date().toISOString(),
+          },
+        )
       }
 
-      const docs = newEmails.map((email, i) => {
-        const originalIndex = emails.indexOf(email)
-        return {
-          student_email,
-          portal_domain,
-          message_id: email.message_id,
-          subject: email.subject,
-          from_addr: email.from_addr,
-          from_name: email.from_name || '',
-          date: email.date || null,
-          body: email.body,
-          snippet: email.snippet || email.body.slice(0, 500),
-          is_read: email.is_read ?? true,
-          attachments: email.attachments || [],
-          embedding: embeddings[originalIndex] || null,
-          synced_at: new Date(),
-        }
-      })
-
-      await db.collection('emails').insertMany(docs)
-
-      // Ensure indexes
-      await db.collection('emails').createIndex(
-        { student_email: 1, message_id: 1 },
-        { unique: true },
-      )
-      await db.collection('emails').createIndex({ student_email: 1, date: -1 })
-
-      return {
-        data: JSON.stringify({
-          stored: newEmails.length,
-          skipped: emails.length - newEmails.length,
-          total: emails.length,
-        }),
-      }
+      return { data: JSON.stringify({ stored: newEmails.length, skipped: emails.length - newEmails.length, total: emails.length }) }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return { data: `Email store error: ${msg}`, isError: true }
+      return { data: `Email store error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
     }
   },
 })
 
-/**
- * Store a scraped attachment in MongoDB GridFS.
- */
 export const attachmentStoreTool = defineTool({
   name: 'attachment_store',
-  description: `Store a downloaded email attachment in MongoDB.
-Call after downloading an attachment via browser_download.
-Stores file metadata and links it to the parent email.`,
+  description: 'Store email attachment metadata in Neo4j as :EmailAttachment node.',
   inputSchema: z.object({
     student_email: z.string(),
-    email_message_id: z.string().describe('Parent email message_id'),
+    email_message_id: z.string(),
     filename: z.string(),
     mime_type: z.string().optional(),
     size_bytes: z.number().optional(),
-    local_path: z.string().describe('Local file path of the downloaded attachment'),
+    local_path: z.string(),
   }),
   execute: async ({ student_email, email_message_id, filename, mime_type, size_bytes, local_path }) => {
     try {
-      const db = await getMongoDb()
-      const result = await db.collection('attachments').insertOne({
-        student_email,
-        email_message_id,
-        filename,
-        mime_type: mime_type || 'application/octet-stream',
-        size_bytes: size_bytes || 0,
-        local_path,
-        stored_at: new Date(),
-      })
-      return {
-        data: JSON.stringify({
-          stored: true,
-          attachment_id: result.insertedId.toString(),
-          filename,
-        }),
-      }
+      const id = crypto.randomUUID()
+      await runNeo4j(
+        `MATCH (pe:PortalEmail {student_email: $email, message_id: $mid})
+         CREATE (ea:EmailAttachment {
+           id: $id, student_email: $email, email_message_id: $mid,
+           filename: $filename, mime_type: $mime_type,
+           size_bytes: $size_bytes, local_path: $local_path, stored_at: $now
+         })
+         CREATE (pe)-[:HAS_ATTACHMENT]->(ea)`,
+        { id, email: student_email, mid: email_message_id, filename, mime_type: mime_type || 'application/octet-stream', size_bytes: size_bytes || 0, local_path, now: new Date().toISOString() },
+      )
+      return { data: JSON.stringify({ stored: true, attachment_id: id, filename }) }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return { data: `Attachment store error: ${msg}`, isError: true }
+      return { data: `Attachment store error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
     }
   },
 })
 
-/**
- * Semantic search over MongoDB emails.
- */
 export const emailSearchTool = defineTool({
   name: 'email_search',
-  description: `Search the student's stored emails by meaning using vector similarity.
-Works on emails that have been scraped and stored via email_store.
-Examples: "emails about financial aid", "messages from professor Smith", "midterm exam info"`,
-  inputSchema: z.object({
-    student_email: z.string(),
-    query: z.string().describe('Natural language search query'),
-    limit: z.number().optional().default(10),
-  }),
+  description: 'Search stored emails by meaning using vector similarity.',
+  inputSchema: z.object({ student_email: z.string(), query: z.string(), limit: z.number().optional().default(10) }),
   execute: async ({ student_email, query, limit }) => {
     try {
       const resp = await fetch(`${config.fastapiUrl}/api/emails/search`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Student-Email': student_email,
-        },
+        headers: { 'Content-Type': 'application/json', 'X-Student-Email': student_email },
         body: JSON.stringify({ query, limit }),
       })
-      if (!resp.ok) {
-        const text = await resp.text()
-        return { data: `Email search failed (${resp.status}): ${text}`, isError: true }
-      }
+      if (!resp.ok) return { data: `Email search failed (${resp.status}): ${await resp.text()}`, isError: true }
       const results = await resp.json() as unknown[]
-      if (results.length === 0) {
-        return { data: 'No emails found. The inbox may not be synced yet — scrape the webmail portal first.' }
-      }
+      if (results.length === 0) return { data: 'No emails found. Scrape the webmail portal first.' }
       return { data: JSON.stringify(results, null, 2) }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return { data: `Email search error: ${msg}`, isError: true }
+      return { data: `Email search error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
     }
   },
 })
 
-/**
- * Save a draft reply for student review.
- */
 export const emailDraftTool = defineTool({
   name: 'email_draft',
-  description: `Save a draft reply to MongoDB. NOT sent — saved for student review.
-Use when the student asks you to draft or write a reply.`,
+  description: 'Save a draft reply as a Neo4j :EmailDraft node for student review. NOT sent.',
   inputSchema: z.object({
     student_email: z.string(),
     reply_to_subject: z.string(),
@@ -224,26 +165,20 @@ Use when the student asks you to draft or write a reply.`,
   }),
   execute: async ({ student_email, reply_to_subject, reply_to_addr, draft_body, tone }) => {
     try {
-      const db = await getMongoDb()
-      const result = await db.collection('email_drafts').insertOne({
-        student_email,
-        reply_to_subject,
-        reply_to_addr,
-        draft_body,
-        tone,
-        status: 'pending_review',
-        created_at: new Date(),
-      })
-      return {
-        data: JSON.stringify({
-          saved: true,
-          draft_id: result.insertedId.toString(),
-          message: 'Draft saved for review.',
-        }),
-      }
+      const id = crypto.randomUUID()
+      await runNeo4j(
+        `MERGE (st:Student {email: $email})
+         CREATE (ed:EmailDraft {
+           id: $id, student_email: $email, reply_to_subject: $subject,
+           reply_to_addr: $addr, draft_body: $body, tone: $tone,
+           status: 'pending_review', created_at: $now
+         })
+         CREATE (st)-[:HAS_DRAFT]->(ed)`,
+        { id, email: student_email, subject: reply_to_subject, addr: reply_to_addr, body: draft_body, tone, now: new Date().toISOString() },
+      )
+      return { data: JSON.stringify({ saved: true, draft_id: id, message: 'Draft saved for review.' }) }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err)
-      return { data: `Draft save error: ${msg}`, isError: true }
+      return { data: `Draft save error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
     }
   },
 })

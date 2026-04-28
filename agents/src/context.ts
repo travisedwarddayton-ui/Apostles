@@ -6,7 +6,6 @@
  */
 
 import { getNeo4jDriver } from './tools/neo4j.js'
-import { getMongoDb } from './tools/mongo.js'
 
 export interface StudentContext {
   name: string
@@ -77,10 +76,11 @@ export async function loadStudentContext(studentEmail: string): Promise<StudentC
          RETURN deadlines, actions, count(al) AS alerts`,
         { email: studentEmail }
       ),
-      // Q3: Preferences from MongoDB
-      getMongoDb().then(db =>
-        db.collection('student_preferences').findOne({ email: studentEmail })
-      ).catch(() => null),
+      // Q3: Preferences from Student node properties
+      runQuery(
+        `MATCH (s:Student {email: $email}) RETURN s.pref_timezone AS timezone, s.pref_communication_style AS communication_style, s.pref_notification_level AS notification_level`,
+        { email: studentEmail }
+      ),
       // Q4: Recent urgent emails with Gmail deep links (~10ms)
       runQuery(
         `MATCH (s:Student {email: $email})-[:HAS_EMAIL]->(e:EmailThread)
@@ -121,12 +121,12 @@ export async function loadStudentContext(studentEmail: string): Promise<StudentC
       }
     })
 
-    // Parse Q3 (MongoDB prefs)
-    const prefs = q3 as any
-    if (prefs) {
-      ctx.timezone = prefs.timezone || ctx.timezone
-      ctx.communicationStyle = prefs.communication_style || ctx.communicationStyle
-      ctx.notificationLevel = prefs.notification_level || ctx.notificationLevel
+    // Parse Q3 (preferences from Student node)
+    const r3 = (q3 as any).records?.[0]
+    if (r3) {
+      ctx.timezone = r3.get('timezone') || ctx.timezone
+      ctx.communicationStyle = r3.get('communication_style') || ctx.communicationStyle
+      ctx.notificationLevel = r3.get('notification_level') || ctx.notificationLevel
     }
   } catch (err) {
     console.error('[context] load failed:', err)

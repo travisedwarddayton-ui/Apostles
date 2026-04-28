@@ -34,3 +34,9 @@ docker-compose.*.yml
 *.pdf
 *.png
 *.csv
+
+# macOS metadata
+._*
+.DS_Store
+.openclaw
+._.openclaw

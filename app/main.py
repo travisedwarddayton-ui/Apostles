@@ -19,9 +19,8 @@ from app.api.alerts import router as alerts_router
 from app.api.calendar import router as calendar_api_router
 from app.api.gmail_actions import router as gmail_actions_router
 from app.api.profile import router as profile_router
-from app.api.canvas import router as canvas_router
-from app.neo4j_driver import neo4j_driver
-from app.mongo import close_mongo, get_mongo_db
+from app.api.brightspace import router as brightspace_router
+from app.neo4j_driver import neo4j_driver, get_neo4j
 from app.config import settings
 from app.store import get_student_by_email
 from app.graph.queries import get_courses, get_upcoming_deadlines
@@ -30,7 +29,6 @@ from app.nudges.engine import generate_nudges
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Run schema migrations on startup
     try:
         from app.schema.migrate import run_migrations
         run_migrations()
@@ -39,13 +37,12 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning(f"Migration warning: {e}")
     yield
     neo4j_driver.close()
-    await close_mongo()
 
 
 app = FastAPI(
     title="Dio Platform",
     description="AI student assistant with semantic knowledge graph",
-    version="0.3.0",
+    version="0.4.0",
     lifespan=lifespan,
 )
 
@@ -71,7 +68,7 @@ app.include_router(alerts_router, prefix="/api", tags=["alerts"])
 app.include_router(calendar_api_router, prefix="/api", tags=["calendar"])
 app.include_router(gmail_actions_router, prefix="/api", tags=["gmail"])
 app.include_router(profile_router, prefix="/api", tags=["profile"])
-app.include_router(canvas_router, prefix="/api", tags=["canvas"])
+app.include_router(brightspace_router, prefix="/api", tags=["brightspace"])
 
 
 @app.get("/health")
@@ -98,20 +95,24 @@ async def dashboard(request: Request):
     if not email:
         return RedirectResponse("/")
 
-    # Try MongoDB first (portal-based login), fall back to Neo4j (OAuth login)
-    student = None
-    db = get_mongo_db()
-    mongo_profile = await db.student_profiles.find_one({"email": email})
-    if mongo_profile:
-        student = {
-            "email": email,
-            "name": mongo_profile.get("username", email.split("@")[0]),
-            "domain": mongo_profile.get("university_domain", ""),
-            "provider": "portal",
-            "sync_status": "active",
-        }
-    else:
-        student = get_student_by_email(email)
+    # Look up student from Neo4j (single source of truth)
+    student = get_student_by_email(email)
+    if not student:
+        # Portal-login students may not be in the OAuth store — check Neo4j directly
+        driver = get_neo4j()
+        with driver.session() as s:
+            r = s.run(
+                "MATCH (st:Student {email: $email}) RETURN st.email AS email, st.name AS name, st.university_domain AS domain",
+                email=email,
+            ).single()
+        if r:
+            student = {
+                "email": email,
+                "name": r["name"] or email.split("@")[0],
+                "domain": r["domain"] or "",
+                "provider": "portal",
+                "sync_status": "active",
+            }
 
     if not student:
         request.session.clear()

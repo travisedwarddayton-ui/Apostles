@@ -1,9 +1,4 @@
-"""Portal login — coordinates headless browser login + session capture.
-
-Frontend sends university + credentials → this endpoint tells the agent service
-to use the headless browser to log in → captures cookies → stores session.
-Then triggers the email agent to start discovery.
-"""
+"""Portal login — coordinates headless browser login + session capture."""
 
 import logging
 from datetime import datetime, timezone
@@ -13,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.config import settings
-from app.mongo import get_mongo_db
+from app.neo4j_driver import get_neo4j
 from app.auth.detect import detect_provider
 from app.store import detect_provider_for_domain
 
@@ -28,22 +23,23 @@ class PortalLoginRequest(BaseModel):
     password: str
 
 
+class PortalConfirmRequest(BaseModel):
+    university_domain: str
+    student_email: str
+
+
 @router.post("/portal/login")
 async def portal_login(request: Request, body: PortalLoginRequest):
-    """Log into a university portal via headless browser, capture cookies.
-
-    Flow:
-    1. Send credentials to agent service → headless browser login
-    2. Agent service captures cookies → stores session in MongoDB
-    3. Create/update student profile in MongoDB
-    4. Trigger email agent to start discovery (async, non-blocking)
-    5. Return success to frontend → redirect to dashboard
-    """
-    db = get_mongo_db()
-
-    # If the domain uses Google or Microsoft OAuth, redirect to OAuth flow instead
+    """Log into a university portal via headless browser, capture cookies."""
+    # If the domain uses Google or Microsoft OAuth, redirect instead.
+    # Save the portal credentials in the session so _post_login can use them
+    # after OAuth to automatically authenticate the headless browser to Brightspace.
     provider = detect_provider_for_domain(body.university_domain) or detect_provider(body.university_domain)
     if provider in ("google", "microsoft"):
+        request.session["portal_username"] = body.username
+        request.session["portal_password"] = body.password
+        request.session["portal_university_domain"] = body.university_domain
+        request.session["portal_url"] = body.portal_url
         return {
             "success": False,
             "redirect_to_oauth": True,
@@ -52,7 +48,7 @@ async def portal_login(request: Request, body: PortalLoginRequest):
             "message": f"This university uses {provider.title()} — sign in with your {body.university_domain} account.",
         }
 
-    # Step 1: Tell agent service to do the browser login
+    # Tell agent service to do the browser login
     try:
         async with httpx.AsyncClient(timeout=90.0) as client:
             resp = await client.post(
@@ -80,47 +76,124 @@ async def portal_login(request: Request, body: PortalLoginRequest):
 
     login_result = resp.json()
 
+    # MFA required — pass the pending state through to the frontend
+    if login_result.get("mfa_pending"):
+        return {
+            "success": False,
+            "mfa_pending": True,
+            "status": "mfa_pending",
+            "university_domain": body.university_domain,
+            "student_email": login_result.get("student_email", f"{body.username}@{body.university_domain}"),
+            "message": login_result.get("message", "MFA verification required. Complete the prompt in your browser."),
+        }
+
     if not login_result.get("success"):
         raise HTTPException(
             401,
             login_result.get("error", "Could not log into the portal. Check your credentials."),
         )
 
-    # Step 2: Create/update student profile
-    student_email = f"{body.username}@{body.university_domain}"
-    now = datetime.now(timezone.utc)
+    # Upsert student profile in Neo4j
+    student_email = login_result.get("student_email", f"{body.username}@{body.university_domain}")
+    now = datetime.now(timezone.utc).isoformat()
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run(
+            """
+            MERGE (st:Student {email: $email})
+            SET st.university_domain = $domain,
+                st.portal_url = $portal_url,
+                st.name = COALESCE(st.name, $username),
+                st.last_login = $now,
+                st.updated_at = $now,
+                st.onboarding_complete = COALESCE(st.onboarding_complete, false)
+            """,
+            email=student_email,
+            domain=body.university_domain,
+            portal_url=body.portal_url,
+            username=body.username,
+            now=now,
+        )
 
-    await db.student_profiles.update_one(
-        {"email": student_email},
-        {
-            "$set": {
-                "email": student_email,
-                "university_domain": body.university_domain,
-                "portal_url": body.portal_url,
-                "username": body.username,
-                "last_login": now,
-                "updated_at": now,
-            },
-            "$setOnInsert": {
-                "created_at": now,
-                "preferences": {},
-                "onboarding_complete": False,
-            },
-        },
-        upsert=True,
-    )
-
-    # Set session so dashboard recognizes the student
     request.session["student_email"] = student_email
     request.session["university_domain"] = body.university_domain
-
-    # Email discovery will happen when the student first asks about email via chat.
-    # Not triggered at login time — browser tools (OpenClaw) needed for scraping.
 
     return {
         "success": True,
         "student_email": student_email,
         "student_name": body.username,
         "university_domain": body.university_domain,
-        "session_ttl_minutes": login_result.get("ttl_minutes", 0),
+        "portals_captured": login_result.get("portals_captured", 0),
+        "session_ttl_minutes": login_result.get("ttl_minutes", 480),
+    }
+
+
+@router.post("/portal/confirm")
+async def portal_confirm(request: Request, body: PortalConfirmRequest):
+    """Complete portal login after the student finishes MFA in the browser."""
+    try:
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            resp = await client.post(
+                f"{settings.agent_service_url}/session/confirm",
+                json={
+                    "university_domain": body.university_domain,
+                    "student_email": body.student_email,
+                },
+            )
+    except httpx.ConnectError:
+        raise HTTPException(503, "Agent service unavailable.")
+    except httpx.ReadTimeout:
+        raise HTTPException(504, "Confirmation timed out.")
+
+    if resp.status_code != 200:
+        detail = "Confirmation failed."
+        try:
+            data = resp.json()
+            detail = data.get("error", detail)
+        except Exception:
+            pass
+        raise HTTPException(resp.status_code, detail)
+
+    confirm_result = resp.json()
+
+    # MFA still not done — pass back to frontend to keep waiting
+    if confirm_result.get("mfa_still_pending"):
+        return {
+            "success": False,
+            "mfa_still_pending": True,
+            "message": confirm_result.get("message", "MFA not yet completed. Please approve the request in your browser."),
+        }
+
+    if not confirm_result.get("success"):
+        raise HTTPException(
+            401,
+            confirm_result.get("error", "Could not complete portal login."),
+        )
+
+    # Set session
+    request.session["student_email"] = body.student_email
+    request.session["university_domain"] = body.university_domain
+
+    # Upsert student
+    now = datetime.now(timezone.utc).isoformat()
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run(
+            """
+            MERGE (st:Student {email: $email})
+            SET st.university_domain = $domain,
+                st.last_login = $now,
+                st.updated_at = $now,
+                st.onboarding_complete = COALESCE(st.onboarding_complete, false)
+            """,
+            email=body.student_email,
+            domain=body.university_domain,
+            now=now,
+        )
+
+    return {
+        "success": True,
+        "student_email": body.student_email,
+        "university_domain": body.university_domain,
+        "portals_captured": confirm_result.get("portals_captured", 0),
     }

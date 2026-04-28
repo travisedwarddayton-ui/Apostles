@@ -24,10 +24,6 @@ class Settings(BaseSettings):
     google_client_secret: str = ""
     google_redirect_uri: str = "http://localhost:8000/auth/callback/google"
 
-    # MongoDB (document store for agents)
-    mongo_uri: str = "mongodb://mongodb:27017"
-    mongo_db: str = "dio"
-
     # Agent service
     agent_service_url: str = "http://agents:3100"
 

@@ -15,9 +15,7 @@
 
 import { defineTool } from 'open-multi-agent'
 import { z } from 'zod'
-import { getMongoDb } from './mongo.js'
-
-const COLLECTION = 'portal_sessions'
+import { getNeo4jDriver } from './neo4j.js'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -25,35 +23,36 @@ const COLLECTION = 'portal_sessions'
 
 interface SessionAuth {
   type: 'bearer' | 'cookie'
-  value: string  // Bearer token string OR Cookie header string
+  value: string
   portal_url?: string
 }
 
 async function getSessionAuth(student_email: string, university_domain: string): Promise<SessionAuth | null> {
-  const db = await getMongoDb()
+  const driver = getNeo4jDriver()
+  const s = driver.session()
+  let rec: any = null
+  try {
+    const result = await s.run(
+      `MATCH (ps:PortalSession {student_email: $email, university_domain: $domain, status: 'active'})
+       RETURN ps ORDER BY ps.token_type DESC LIMIT 1`,
+      { email: student_email, domain: university_domain },
+    )
+    rec = result.records[0]?.get('ps')?.properties ?? null
+  } finally { await s.close() }
 
-  // Prefer Bearer token (from Canvas API token connect flow) — works without browser sessions
-  const tokenSession = await db.collection(COLLECTION).findOne({
-    student_email,
-    university_domain,
-    token_type: 'bearer',
-    status: 'active',
-  })
-  if (tokenSession?.access_token) {
-    return { type: 'bearer', value: tokenSession.access_token, portal_url: tokenSession.portal_url }
+  if (!rec) return null
+
+  // Prefer Bearer token
+  if (rec.token_type === 'bearer' && rec.access_token) {
+    return { type: 'bearer', value: rec.access_token, portal_url: rec.portal_url }
   }
 
   // Fall back to session cookies
-  const cookieSession = await db.collection(COLLECTION).findOne({ student_email, university_domain, status: 'active' })
-  if (!cookieSession || !cookieSession.cookies?.length) return null
-
-  // Reject stub cookies — they'll never authenticate
-  const cookieStr = cookieSession.cookies
-    .map((c: { name: string; value: string }) => `${c.name}=${c.value}`)
-    .join('; ')
+  const cookies: { name: string; value: string }[] = rec.cookies_json ? JSON.parse(rec.cookies_json) : []
+  if (!cookies.length) return null
+  const cookieStr = cookies.map((c) => `${c.name}=${c.value}`).join('; ')
   if (cookieStr.includes('stub_')) return null
-
-  return { type: 'cookie', value: cookieStr, portal_url: cookieSession.portal_url }
+  return { type: 'cookie', value: cookieStr, portal_url: rec.portal_url }
 }
 
 function parseLinkNext(linkHeader: string | null): string | null {
@@ -125,9 +124,9 @@ Always use per_page=100 (Canvas) or limit=200 (Blackboard) to minimize API calls
       if (!auth) {
         return {
           data: JSON.stringify({
-            error: 'No active Canvas session or API token found. Student must connect Canvas via the Canvas panel (enter Canvas URL + API token).',
+            error: 'No active Brightspace session found. Student must log in via the Brightspace panel.',
             status: 'no_session',
-            action: 'Prompt the student to connect their Canvas account from the Canvas panel.',
+            action: 'Prompt the student to connect their Brightspace account from the Brightspace panel.',
           }),
           isError: true,
         }

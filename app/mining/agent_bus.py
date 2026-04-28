@@ -1,99 +1,101 @@
-"""Agent Message Bus — lightweight pub/sub for inter-agent coordination.
+"""Agent Message Bus — lightweight pub/sub stored in Neo4j as AgentEvent nodes."""
 
-Publishers (e.g., email_agent during mining) emit events.
-Subscribers (e.g., calendar_agent, study_coach) react to them.
-
-Stored in MongoDB collection `agent_events`. Worker processes events
-in order during each cycle. Events older than 7 days are pruned.
-
-Event types:
-- items_extracted: email mining found new dated items
-- items_scheduled: calendar agent placed items on the schedule
-- alert_generated: alert engine created new alerts
-- briefing_updated: briefing was regenerated
-- topic_drift: GDS detected new topic emerging
-"""
-
+import json
 import logging
+import uuid
 from datetime import datetime, timezone, timedelta
-from typing import Any
 
-from app.mongo import get_mongo_db
+from app.neo4j_driver import get_neo4j
 
 logger = logging.getLogger(__name__)
 
 
 async def publish(student_email: str, event_type: str, source_agent: str,
                   payload: dict, target_agents: list[str] | None = None) -> str:
-    """Publish an event to the bus.
-
-    Returns the event ID.
-    """
-    db = get_mongo_db()
-    now = datetime.now(timezone.utc)
-
-    event = {
-        "student_email": student_email,
-        "event_type": event_type,
-        "source_agent": source_agent,
-        "target_agents": target_agents or [],  # empty = broadcast
-        "payload": payload,
-        "created_at": now,
-        "consumed_by": [],  # list of agents that processed it
-        "status": "pending",
-    }
-
-    result = await db.agent_events.insert_one(event)
-    event_id = str(result.inserted_id)
+    event_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run(
+            """
+            CREATE (ae:AgentEvent {
+                id: $id,
+                student_email: $email,
+                event_type: $event_type,
+                source_agent: $source_agent,
+                target_agents: $target_agents,
+                payload_json: $payload_json,
+                created_at: $now,
+                consumed_by: [],
+                status: 'pending'
+            })
+            """,
+            id=event_id,
+            email=student_email,
+            event_type=event_type,
+            source_agent=source_agent,
+            target_agents=target_agents or [],
+            payload_json=json.dumps(payload),
+            now=now,
+        )
     logger.info(f"[bus] {source_agent} → {event_type} (event {event_id[:8]})")
     return event_id
 
 
 async def consume(student_email: str, agent_name: str,
                   event_type: str | None = None, limit: int = 50) -> list[dict]:
-    """Consume pending events for an agent. Marks them as consumed.
-
-    Returns the events. Each event will be filtered to only those:
-    - For this student
-    - Targeted at this agent (or broadcast)
-    - Not yet consumed by this agent
-    - Optionally matching event_type
-    """
-    db = get_mongo_db()
-
-    query: dict = {
-        "student_email": student_email,
-        "consumed_by": {"$ne": agent_name},
-        "$or": [
-            {"target_agents": agent_name},
-            {"target_agents": []},  # broadcast
-        ],
-    }
-    if event_type:
-        query["event_type"] = event_type
-
-    cursor = db.agent_events.find(query).sort("created_at", 1).limit(limit)
-    events = []
-    async for ev in cursor:
-        ev["_id"] = str(ev["_id"])
-        events.append(ev)
-
-    # Mark as consumed
-    if events:
-        ids = [ev["_id"] for ev in events]
-        from bson import ObjectId
-        await db.agent_events.update_many(
-            {"_id": {"$in": [ObjectId(i) for i in ids]}},
-            {"$push": {"consumed_by": agent_name}},
+    driver = get_neo4j()
+    with driver.session() as s:
+        where = (
+            "ae.student_email = $email "
+            "AND NOT $agent_name IN ae.consumed_by "
+            "AND (size(ae.target_agents) = 0 OR $agent_name IN ae.target_agents)"
         )
+        params: dict = {"email": student_email, "agent_name": agent_name, "limit": limit}
+        if event_type:
+            where += " AND ae.event_type = $event_type"
+            params["event_type"] = event_type
+
+        result = s.run(
+            f"""
+            MATCH (ae:AgentEvent)
+            WHERE {where}
+            RETURN ae.id AS id, ae.event_type AS event_type,
+                   ae.source_agent AS source_agent,
+                   ae.target_agents AS target_agents,
+                   ae.payload_json AS payload_json,
+                   ae.created_at AS created_at,
+                   ae.consumed_by AS consumed_by,
+                   ae.status AS status
+            ORDER BY ae.created_at ASC LIMIT $limit
+            """,
+            **params,
+        )
+        events = []
+        ids = []
+        for r in result:
+            ev = dict(r)
+            ev["payload"] = json.loads(ev.pop("payload_json", "{}"))
+            events.append(ev)
+            ids.append(ev["id"])
+
+        if ids:
+            s.run(
+                "MATCH (ae:AgentEvent) WHERE ae.id IN $ids SET ae.consumed_by = ae.consumed_by + [$agent_name]",
+                ids=ids, agent_name=agent_name,
+            )
 
     return events
 
 
 async def prune_old_events(days: int = 7):
-    """Delete events older than N days."""
-    db = get_mongo_db()
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    result = await db.agent_events.delete_many({"created_at": {"$lt": cutoff}})
-    if result.deleted_count > 0:
-        logger.info(f"[bus] pruned {result.deleted_count} old events")
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            "MATCH (ae:AgentEvent) WHERE ae.created_at < $cutoff DETACH DELETE ae RETURN count(*) AS deleted",
+            cutoff=cutoff,
+        ).single()
+        deleted = r["deleted"] if r else 0
+    if deleted > 0:
+        logger.info(f"[bus] pruned {deleted} old events")

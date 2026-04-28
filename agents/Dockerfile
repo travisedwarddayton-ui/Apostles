@@ -1,16 +1,27 @@
 FROM node:20-slim
 
+# Headless Chromium — used for server-side browser automation (university portal login,
+# Brightspace session capture).  No client-side browser required.
+RUN apt-get update && apt-get install -y \
+    chromium \
+    ca-certificates \
+    fonts-liberation \
+    --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV CHROMIUM_PATH=/usr/bin/chromium
+
 WORKDIR /app
 
 # Copy package files + vendored dependency
-COPY agents/package.json agents/open-multi-agent.tgz ./
+COPY package.json open-multi-agent.tgz ./
 
-# Install all dependencies (need typescript for build step)
+# Install all dependencies
 RUN npm install
 
 # Copy and build TypeScript source
-COPY agents/tsconfig.json ./
-COPY agents/src/ ./src/
+COPY tsconfig.json ./
+COPY src/ ./src/
 
 # Create skills directories (for learned portal patterns)
 RUN mkdir -p skills/canvas skills/schoology skills/blackboard skills/university

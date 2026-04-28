@@ -12,7 +12,6 @@ import logging
 from datetime import datetime, timezone
 
 from app.neo4j_driver import get_neo4j
-from app.mongo import get_mongo_db
 from app.sync.run import run_sync_for_student
 from app.mining.email_miner import run_mining_for_student
 from app.mining.briefing import cache_agent_briefing
@@ -46,8 +45,10 @@ async def _process_student(email: str):
         logger.exception(f"Mining failed for {email}")
 
     # Step 3: Regenerate briefing if new data was found, or no briefing exists yet
-    db = get_mongo_db()
-    has_briefing = await db.student_briefings.find_one({"email": email})
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run("MATCH (st:Student {email: $email}) RETURN st.briefing AS briefing", email=email).single()
+        has_briefing = r and r["briefing"]
     if new_entities > 0 or not has_briefing:
         try:
             await cache_agent_briefing(email)
@@ -91,6 +92,7 @@ async def sync_loop():
     while True:
         cycle_start = datetime.now(timezone.utc)
         logger.info("Starting sync cycle")
+        emails = []
 
         try:
             driver = get_neo4j()

@@ -1,9 +1,4 @@
-"""Email API — embedding, search, stats, triage over MongoDB emails.
-
-Emails are scraped by the TypeScript email_agent (browser automation).
-Python handles: embedding generation, vector search, NER categorization.
-MongoDB is the email store. Neo4j is for course structure only.
-"""
+"""Email API — embedding, search, stats, triage over Neo4j PortalEmail nodes."""
 
 import logging
 
@@ -11,7 +6,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.mongo import get_mongo_db
+from app.neo4j_driver import get_neo4j
 from app.graph.embedder import embed_text, embed_texts
 
 logger = logging.getLogger(__name__)
@@ -19,7 +14,6 @@ router = APIRouter()
 
 
 def _get_student_email(request: Request) -> str:
-    """Get email from X-Student-Email header (service-to-service) or session."""
     header = request.headers.get("X-Student-Email")
     if header:
         return header
@@ -40,7 +34,6 @@ class EmbedRequest(BaseModel):
 
 @router.post("/embed")
 async def embed(body: EmbedRequest):
-    """Generate vector embeddings for text(s). Used by the agent service."""
     if body.texts:
         return {"embeddings": embed_texts(body.texts)}
     if body.text:
@@ -49,7 +42,7 @@ async def embed(body: EmbedRequest):
 
 
 # ---------------------------------------------------------------------------
-# Search (vector similarity over MongoDB emails)
+# Search (vector similarity over Neo4j PortalEmail nodes)
 # ---------------------------------------------------------------------------
 
 class SearchRequest(BaseModel):
@@ -59,30 +52,35 @@ class SearchRequest(BaseModel):
 
 @router.post("/emails/search")
 async def search_emails(request: Request, body: SearchRequest):
-    """Semantic search over MongoDB emails using cosine similarity.
-
-    For production: replace with MongoDB Atlas vector search index.
-    """
+    """Semantic search over PortalEmail nodes using in-memory cosine similarity."""
     email = _get_student_email(request)
     query_embedding = embed_text(body.query)
     query_vec = np.array(query_embedding, dtype=np.float32)
 
-    db = get_mongo_db()
-    cursor = db.emails.find(
-        {"student_email": email, "embedding": {"$exists": True}},
-        {"embedding": 1, "subject": 1, "from_addr": 1, "from_name": 1,
-         "snippet": 1, "date": 1, "is_read": 1},
-    )
+    driver = get_neo4j()
+    with driver.session() as s:
+        result = s.run(
+            """
+            MATCH (pe:PortalEmail {student_email: $email})
+            WHERE pe.embedding IS NOT NULL
+            RETURN pe.subject AS subject, pe.from_addr AS from_addr,
+                   pe.from_name AS from_name, pe.snippet AS snippet,
+                   pe.date AS date, pe.is_read AS is_read,
+                   pe.embedding AS embedding
+            """,
+            email=email,
+        )
+        docs = list(result)
 
     scored = []
-    async for doc in cursor:
+    for doc in docs:
         doc_vec = np.array(doc["embedding"], dtype=np.float32)
         score = float(np.dot(query_vec, doc_vec))
         scored.append({
             "subject": doc["subject"],
             "from_addr": doc["from_addr"],
-            "from_name": doc.get("from_name", ""),
-            "snippet": doc.get("snippet", ""),
+            "from_name": doc.get("from_name") or "",
+            "snippet": doc.get("snippet") or "",
             "date": doc.get("date"),
             "is_read": doc.get("is_read"),
             "score": round(score, 4),
@@ -98,34 +96,34 @@ async def search_emails(request: Request, body: SearchRequest):
 
 @router.get("/emails/stats")
 async def email_stats(request: Request):
-    """Email collection stats for a student."""
     email = _get_student_email(request)
-    db = get_mongo_db()
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            """
+            MATCH (pe:PortalEmail {student_email: $email})
+            RETURN count(pe) AS total,
+                   sum(CASE WHEN pe.is_read = false THEN 1 ELSE 0 END) AS unread
+            """,
+            email=email,
+        ).single()
+        if not r or r["total"] == 0:
+            return {"total": 0, "unread": 0, "categories": {}}
 
-    pipeline = [
-        {"$match": {"student_email": email}},
-        {"$group": {
-            "_id": None,
-            "total": {"$sum": 1},
-            "unread": {"$sum": {"$cond": [{"$eq": ["$is_read", False]}, 1, 0]}},
-        }},
-    ]
-    result = await db.emails.aggregate(pipeline).to_list(1)
-    if not result:
-        return {"total": 0, "unread": 0, "categories": {}}
-
-    cat_pipeline = [
-        {"$match": {"student_email": email}},
-        {"$group": {"_id": "$category", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-    ]
-    cats = await db.emails.aggregate(cat_pipeline).to_list(20)
-
-    return {
-        "total": result[0]["total"],
-        "unread": result[0]["unread"],
-        "categories": {c["_id"]: c["count"] for c in cats if c["_id"]},
-    }
+        cats = s.run(
+            """
+            MATCH (pe:PortalEmail {student_email: $email})
+            WHERE pe.category IS NOT NULL
+            RETURN pe.category AS category, count(pe) AS count
+            ORDER BY count DESC LIMIT 20
+            """,
+            email=email,
+        )
+        return {
+            "total": r["total"],
+            "unread": r["unread"],
+            "categories": {row["category"]: row["count"] for row in cats},
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -134,45 +132,52 @@ async def email_stats(request: Request):
 
 @router.get("/emails/recent")
 async def recent_emails(request: Request, limit: int = 20, category: str | None = None):
-    """Get recent emails, optionally filtered by category."""
     email = _get_student_email(request)
-    db = get_mongo_db()
-
-    query: dict = {"student_email": email}
-    if category:
-        query["category"] = category
-
-    cursor = db.emails.find(query, {"embedding": 0}).sort("date", -1).limit(limit)
-    return [doc async for doc in cursor]
+    driver = get_neo4j()
+    with driver.session() as s:
+        where = "WHERE pe.student_email = $email"
+        params: dict = {"email": email, "limit": limit}
+        if category:
+            where += " AND pe.category = $category"
+            params["category"] = category
+        result = s.run(
+            f"""
+            MATCH (pe:PortalEmail)
+            {where}
+            RETURN pe.message_id AS message_id, pe.subject AS subject,
+                   pe.from_addr AS from_addr, pe.from_name AS from_name,
+                   pe.date AS date, pe.snippet AS snippet,
+                   pe.is_read AS is_read, pe.category AS category
+            ORDER BY pe.date DESC LIMIT $limit
+            """,
+            **params,
+        )
+        return [dict(r) for r in result]
 
 
 @router.get("/emails/triage")
 async def triage_emails(request: Request):
-    """Unread emails grouped by priority category."""
     email = _get_student_email(request)
-    db = get_mongo_db()
+    priority_order = ["academic", "finance", "career", "transactional", "social", "marketing", "general"]
+    driver = get_neo4j()
+    with driver.session() as s:
+        result = s.run(
+            """
+            MATCH (pe:PortalEmail {student_email: $email, is_read: false})
+            RETURN pe.message_id AS message_id, pe.subject AS subject,
+                   pe.from_addr AS from_addr, pe.from_name AS from_name,
+                   pe.date AS date, pe.snippet AS snippet,
+                   pe.category AS category
+            ORDER BY pe.date DESC LIMIT 50
+            """,
+            email=email,
+        )
+        grouped: dict = {}
+        for e in result:
+            cat = e.get("category") or "general"
+            grouped.setdefault(cat, []).append(dict(e))
 
-    priority_order = [
-        "academic", "finance", "career", "transactional",
-        "social", "marketing", "general",
+    return [
+        {"category": cat, "count": len(grouped[cat]), "emails": grouped[cat]}
+        for cat in priority_order if cat in grouped
     ]
-
-    cursor = db.emails.find(
-        {"student_email": email, "is_read": False},
-        {"embedding": 0},
-    ).sort("date", -1).limit(50)
-
-    grouped: dict = {}
-    async for e in cursor:
-        cat = e.get("category", "general")
-        grouped.setdefault(cat, []).append(e)
-
-    result = []
-    for cat in priority_order:
-        if cat in grouped:
-            result.append({
-                "category": cat,
-                "count": len(grouped[cat]),
-                "emails": grouped[cat],
-            })
-    return result

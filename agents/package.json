@@ -13,6 +13,7 @@
     "mongodb": "^6.12.0",
     "neo4j-driver": "^5.27.0",
     "open-multi-agent": "file:./open-multi-agent.tgz",
+    "puppeteer-core": "^24.40.0",
     "zod": "^3.23.0"
   },
   "devDependencies": {

@@ -12,7 +12,7 @@ import { config } from './config.js'
 import { loadStudentContext, contextToPrompt } from './context.js'
 import { assistantConfig } from './agents/assistant.js'
 import { emailAgentConfig } from './agents/email.js'
-import { canvasAgentConfig } from './agents/canvas.js'
+import { brightspaceAgentConfig } from './agents/brightspace.js'
 import { campusAgentConfig } from './agents/campus.js'
 import { calendarAgentConfig } from './agents/calendar.js'
 import { studyCoachConfig } from './agents/study-coach.js'
@@ -31,11 +31,13 @@ import {
 } from './tools/email-actions.js'
 import {
   browserNavigateTool,
+  browserSnapshotTool,
   browserExtractTool,
   browserFillTool,
   browserClickTool,
   browserDownloadTool,
   browserScreenshotTool,
+  browserGetCookiesTool,
   skillSaveTool,
   skillLoadTool,
   skillListTool,
@@ -43,7 +45,7 @@ import {
 import { chartCreateTool } from './tools/charts.js'
 import { calendarAddTool } from './tools/calendar-add.js'
 import { calendarEnrichTool } from './tools/calendar-enrich.js'
-import { lmsGraphWriteTool, lmsCrawlCheckpointTool } from './tools/canvas-store.js'
+import { lmsGraphWriteTool, lmsCrawlCheckpointTool } from './tools/brightspace-store.js'
 import { lmsApiFetchTool, lmsDetectTool } from './tools/lms-api.js'
 import { boardManageTool } from './tools/board.js'
 import { formAutofillTool, profileUpdateTool } from './tools/forms.js'
@@ -75,13 +77,15 @@ toolRegistry.register(emailSearchTool)
 toolRegistry.register(emailDraftTool)
 toolRegistry.register(attachmentStoreTool)
 
-// Browser automation (OpenClaw)
+// Browser automation (OpenClaw — wired to Brave via CDP)
 toolRegistry.register(browserNavigateTool)
+toolRegistry.register(browserSnapshotTool)
 toolRegistry.register(browserExtractTool)
 toolRegistry.register(browserFillTool)
 toolRegistry.register(browserClickTool)
 toolRegistry.register(browserDownloadTool)
 toolRegistry.register(browserScreenshotTool)
+toolRegistry.register(browserGetCookiesTool)
 
 // Skill learning
 toolRegistry.register(skillSaveTool)
@@ -95,7 +99,7 @@ toolRegistry.register(chartCreateTool)
 toolRegistry.register(calendarAddTool)
 toolRegistry.register(calendarEnrichTool)
 
-// Canvas LMS graph writes + API access
+// Brightspace LMS graph writes + API access
 toolRegistry.register(lmsGraphWriteTool)
 toolRegistry.register(lmsCrawlCheckpointTool)
 toolRegistry.register(lmsApiFetchTool)
@@ -124,7 +128,7 @@ const toolExecutor = new ToolExecutor(toolRegistry)
 const agentConfigs: Record<string, AgentConfig> = {
   assistant: assistantConfig,
   email_agent: emailAgentConfig,
-  canvas_agent: canvasAgentConfig,
+  brightspace_agent: brightspaceAgentConfig,
   campus_agent: campusAgentConfig,
   calendar_agent: calendarAgentConfig,
   study_coach: studyCoachConfig,
