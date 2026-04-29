@@ -50,6 +50,12 @@ export const UNIVERSITY_PORTALS: Record<string, PortalDef[]> = {
   'heritage.edu': [
     { domain: 'portal.heritage.edu', url: 'https://portal.heritage.edu', name: 'Heritage Portal' },
   ],
+  'ut.edu': [
+    { domain: 'utampa.instructure.com', url: 'https://utampa.instructure.com', name: 'SpartanLearn (Canvas)' },
+    { domain: 'utampa.okta.com', url: 'https://utampa.okta.com', name: 'MyUTampa (Okta SSO)' },
+    { domain: 'outlook.office.com', url: 'https://outlook.office.com/mail', name: 'Outlook (UT email)' },
+    { domain: 'wd1-student.myworkdaysite.com', url: 'https://wd1-student.myworkdaysite.com/utampa', name: 'Workday Student' },
+  ],
 }
 
 /**
@@ -59,4 +65,17 @@ export function getUniversityPortals(universityDomain: string): PortalDef[] {
   return UNIVERSITY_PORTALS[universityDomain] ?? [
     { domain: universityDomain, url: `https://portal.${universityDomain}`, name: 'Portal' },
   ]
+}
+
+/**
+ * Schools where the student email domain differs from the OAuth/marketing domain.
+ * E.g. UT students sign in as `<user>@spartans.ut.edu` even though the school is `ut.edu`.
+ * If a school isn't listed here, the OAuth domain is used directly.
+ */
+const STUDENT_EMAIL_DOMAIN_OVERRIDES: Record<string, string> = {
+  'ut.edu': 'spartans.ut.edu',
+}
+
+export function getStudentEmailDomain(universityDomain: string): string {
+  return STUDENT_EMAIL_DOMAIN_OVERRIDES[universityDomain] ?? universityDomain
 }

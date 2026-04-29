@@ -23,7 +23,9 @@ RUN npm install
 COPY tsconfig.json ./
 COPY src/ ./src/
 
-# Create skills directories (for learned portal patterns)
+# Skills directory — pre-seeded with default patterns (Okta SSO, etc.) and writable
+# so the agent can save new patterns it learns at runtime via skill_save.
+COPY skills/ ./skills/
 RUN mkdir -p skills/canvas skills/schoology skills/blackboard skills/university
 
 RUN npm run build

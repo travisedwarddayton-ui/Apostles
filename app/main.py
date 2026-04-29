@@ -20,6 +20,7 @@ from app.api.calendar import router as calendar_api_router
 from app.api.gmail_actions import router as gmail_actions_router
 from app.api.profile import router as profile_router
 from app.api.brightspace import router as brightspace_router
+from app.api.lms import router as lms_router
 from app.neo4j_driver import neo4j_driver, get_neo4j
 from app.config import settings
 from app.store import get_student_by_email
@@ -69,6 +70,7 @@ app.include_router(calendar_api_router, prefix="/api", tags=["calendar"])
 app.include_router(gmail_actions_router, prefix="/api", tags=["gmail"])
 app.include_router(profile_router, prefix="/api", tags=["profile"])
 app.include_router(brightspace_router, prefix="/api", tags=["brightspace"])
+app.include_router(lms_router, prefix="/api", tags=["lms"])
 
 
 @app.get("/health")
@@ -122,7 +124,7 @@ async def dashboard(request: Request):
     upcoming = get_upcoming_deadlines(email, days=7)
     nudges = generate_nudges(email)
 
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         "dashboard.html",
         {
             "request": request,
@@ -133,3 +135,9 @@ async def dashboard(request: Request):
             "nudges": nudges,
         },
     )
+    # The dashboard inlines its JS, so any browser-cached copy will pin stale
+    # behavior across deploys.  Tell the browser not to cache the HTML.
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response

@@ -1,0 +1,26 @@
+services:
+  redis:
+    ports: !reset []
+  neo4j:
+    ports: !reset []
+    environment:
+      NEO4J_PLUGINS: '["apoc"]'
+    healthcheck:
+      start_period: 120s
+      interval: 10s
+      retries: 12
+  mongodb:
+    image: mongo:7.0
+    restart: unless-stopped
+  web:
+    depends_on:
+      mongodb:
+        condition: service_started
+  worker:
+    depends_on:
+      mongodb:
+        condition: service_started
+  agents:
+    depends_on:
+      mongodb:
+        condition: service_started

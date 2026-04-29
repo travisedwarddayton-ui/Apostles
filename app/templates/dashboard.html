@@ -4,11 +4,25 @@
 {% block main_class %}teams-main{% endblock %}
 
 {% block chrome %}
-<!-- Minimal top bar — no default navbar -->
+<!-- Top bar with account dropdown (cao-style: connected mailboxes + add/disconnect) -->
 <div class="teams-topbar">
     <span class="teams-logo">dio</span>
-    <span class="teams-user">{{ student.name }}</span>
-    <a href="/logout" class="teams-signout">Sign out</a>
+    <div class="topbar-account" id="topbar-account" onclick="toggleAccountMenu()">
+        <span class="teams-user" id="topbar-user">{{ student.name }}</span>
+        <i class="ph ph-caret-down" style="font-size: 0.75rem; opacity: 0.5;"></i>
+        <div class="account-menu" id="account-menu" onclick="event.stopPropagation()">
+            <div class="account-menu-header">Email Accounts</div>
+            <div id="account-list">
+                <div class="account-menu-empty">Loading…</div>
+            </div>
+            <div class="account-menu-add-group">
+                <a href="#" class="account-menu-add" id="add-account-btn" onclick="connectGmail(event)">+ Add Gmail Account</a>
+                <a href="#" class="account-menu-add account-menu-add-outlook" id="add-outlook-btn" onclick="connectOutlook(event)">+ Add Outlook Account</a>
+            </div>
+            <div class="account-menu-divider"></div>
+            <a href="/logout" class="account-menu-signout">Sign out</a>
+        </div>
+    </div>
 </div>
 {% endblock %}
 
@@ -22,8 +36,9 @@
                 <span class="agent-icon"><i class="ph-duotone ph-envelope"></i></span>
                 <div class="agent-info">
                     <span class="agent-name">Email</span>
-                    <span class="agent-desc">Search & summarize emails</span>
+                    <span class="agent-desc">Unified inbox · your accounts</span>
                 </div>
+                <span class="agent-badge" id="email-badge" style="display:none"></span>
             </button>
             <button class="agent-item" data-agent="calendar_agent" onclick="switchAgent(this)">
                 <span class="agent-icon"><i class="ph-duotone ph-calendar-dots"></i></span>
@@ -35,7 +50,7 @@
             <button class="agent-item" data-agent="brightspace_agent" onclick="switchAgent(this)">
                 <span class="agent-icon"><i class="ph-duotone ph-book-open-text"></i></span>
                 <div class="agent-info">
-                    <span class="agent-name">Brightspace</span>
+                    <span class="agent-name" id="lms-agent-label">LMS</span>
                     <span class="agent-desc">Courses & assignments</span>
                 </div>
             </button>
@@ -200,11 +215,11 @@
 
         <div class="email-modal-reply">
             <div class="email-modal-reply-header">
-                Reply <button class="email-modal-draft-btn" onclick="draftReply()">AI Draft</button>
+                Reply <button class="email-modal-draft-btn" onclick="draftReplyLegacy()">AI Draft</button>
             </div>
             <textarea id="email-reply-body" placeholder="Type your reply or click AI Draft..."></textarea>
             <div class="email-modal-actions">
-                <button class="email-send-btn" onclick="sendReply()">Send Reply</button>
+                <button class="email-send-btn" onclick="sendReplyLegacy()">Send Reply</button>
                 <span class="email-send-status" id="email-send-status"></span>
             </div>
         </div>
@@ -235,6 +250,60 @@
         <div id="cal-event-save-status" style="font-size:12px;color:#6a6a9a;margin-top:8px;text-align:right;"></div>
     </div>
 </div>
+
+<!-- Email view / reply modal — opens when an inbox row is clicked.
+     The body iframe is sandboxed to neutralize tracking pixels + scripts. -->
+<div class="email-modal-overlay" id="email-modal-overlay" onclick="closeEmailModal()">
+    <div class="email-modal" onclick="event.stopPropagation()">
+        <div class="email-modal-header">
+            <div class="email-modal-meta">
+                <div class="email-modal-subject" id="modal-subject"></div>
+                <div class="email-modal-from" id="modal-from"></div>
+                <div class="email-modal-date" id="modal-date"></div>
+            </div>
+            <button class="email-modal-close" onclick="closeEmailModal()">&#10005;</button>
+        </div>
+        <div class="email-modal-body" id="modal-body">Loading…</div>
+        <div class="email-modal-reply">
+            <div class="email-reply-toolbar">
+                <span class="email-reply-label">Reply</span>
+                <button class="email-draft-btn" id="draft-btn" onclick="draftReply()">&#10024; Draft with AI</button>
+            </div>
+            <textarea class="email-reply-textarea" id="reply-textarea" placeholder="Write your reply…"></textarea>
+            <div class="email-reply-actions">
+                <button class="email-send-btn" id="send-btn" onclick="sendReply()">Send</button>
+                <span class="email-send-status" id="send-status"></span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- SMS MFA modal — shown when /api/portal/mfa-status?student_email=<me> reports
+     an SMS-code MFA pending, after a Microsoft-OAuth login where the headless
+     Okta capture hit "Verify with your phone".  Submitting the code POSTs to
+     /api/portal/sms-code which forwards to the agent service to fill the code
+     into the persisted headless page and complete portal capture. -->
+<div id="sms-mfa-overlay" style="display:none;position:fixed;inset:0;background:rgba(8,5,20,0.78);z-index:9000;align-items:center;justify-content:center;">
+    <div style="background:#161028;border:1px solid #2a2a4a;border-radius:12px;padding:26px 28px;max-width:420px;width:92%;color:#e8e8f4;font-family:Inter,system-ui,sans-serif;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+            <i class="ph ph-shield-check" style="font-size:22px;color:#9b87f5;"></i>
+            <h3 style="margin:0;font-size:16px;font-weight:600;">University Sign-in: SMS Code</h3>
+        </div>
+        <p id="sms-mfa-message" style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#a8a8c8;">
+            A code has been sent to your phone. Enter it below to complete University of Tampa sign-in so Dio can sync your inbox and courses.
+        </p>
+        <input id="sms-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="10" placeholder="123456"
+               style="width:100%;box-sizing:border-box;background:#0d0820;border:1px solid #2a2a4a;border-radius:8px;color:#fff;padding:11px 14px;font-size:18px;letter-spacing:6px;text-align:center;font-family:'JetBrains Mono',monospace;">
+        <div id="sms-mfa-error" style="display:none;font-size:12px;color:#ff6b6b;margin-top:8px;"></div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;">
+            <button id="sms-mfa-cancel" type="button"
+                    style="background:none;border:1px solid #2a2a4a;color:#888;padding:8px 16px;border-radius:6px;cursor:pointer;font-size:13px;">Cancel</button>
+            <button id="sms-mfa-submit" type="button"
+                    style="background:#7c5cff;border:none;color:#fff;padding:8px 20px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:500;">Verify</button>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -257,6 +326,369 @@ let currentAgent = 'email_agent';
 let conversations = {};  // per-agent conversation IDs
 let threadCache = {};    // per-agent HTML cache — preserves chat when switching
 const studentName = '{{ student.name.split()[0] }}';
+const studentEmail = '{{ student.email }}';
+
+// ════════════════════════════════════════════════════════════════════════════
+// Email UI — ported from cao-agent-platform.
+// Phase 1 (visual shell): open/close modal, account-menu toggle, stubbed
+// connect/draft/send buttons.  Backend wiring lands in Phases 2-7.
+// ════════════════════════════════════════════════════════════════════════════
+
+let _currentEmail = null;     // {accountId, uid, subject, from, date, body, ...}
+const _emailStore = {};       // id → email data (sidesteps onclick attr encoding)
+let _emailStoreCounter = 0;
+
+function toggleAccountMenu() {
+    const m = document.getElementById('account-menu');
+    if (!m) return;
+    m.classList.toggle('open');
+    if (m.classList.contains('open')) loadAccountMenu();
+}
+
+document.addEventListener('click', (e) => {
+    const acct = document.getElementById('topbar-account');
+    const menu = document.getElementById('account-menu');
+    if (!acct || !menu) return;
+    if (!acct.contains(e.target)) menu.classList.remove('open');
+});
+
+async function loadAccountMenu() {
+    // Phase 6 will hit /api/email/accounts. For now, render a single
+    // placeholder showing the student's primary identity so the dropdown
+    // isn't blank when opened.
+    const list = document.getElementById('account-list');
+    if (!list) return;
+    list.innerHTML = `
+        <div class="account-menu-item account-menu-item-connected">
+            <div class="account-menu-item-icon">&#9993;</div>
+            <div class="account-menu-item-info">
+                <div class="account-menu-item-label">${studentName}</div>
+                <div class="account-menu-item-email">${studentEmail}</div>
+            </div>
+            <span class="account-menu-item-status connected">connected</span>
+        </div>
+    `;
+}
+
+function connectGmail(e)  { e.preventDefault(); window.location.href = '/auth/login/gmail.com';  }
+function connectOutlook(e){ e.preventDefault(); window.location.href = '/auth/login/outlook.com'; }
+
+// ── Email modal ─────────────────────────────────────────────────────────────
+
+function openEmailById(id) {
+    const data = _emailStore[id];
+    if (!data) return;
+    openEmailModal(data);
+    // cao-platform parity: opening an email = it's handled.  Fade the row out
+    // and persist the dismissal so it stays gone after refresh.
+    _dismissEmailRow(id, data);
+}
+
+async function _dismissEmailRow(id, data) {
+    // Fade + collapse the row in place so the rest of the briefing stays put.
+    const row = document.querySelector('.email-row[onclick*="' + id + '"]');
+    if (row) {
+        row.style.transition = 'opacity 0.25s ease, max-height 0.35s ease, margin 0.35s ease, padding 0.35s ease, border 0.35s ease';
+        row.style.opacity = '0';
+        row.style.maxHeight = '0';
+        row.style.marginTop = '0';
+        row.style.marginBottom = '0';
+        row.style.paddingTop = '0';
+        row.style.paddingBottom = '0';
+        row.style.borderWidth = '0';
+        row.style.overflow = 'hidden';
+        setTimeout(() => {
+            row.remove();
+            _refreshTierCountsAndCleanEmpty();
+            // Also bump the cached email_agent thread so the briefing stays
+            // pruned if the user switches agents and back.
+            threadCache['email_agent'] = document.getElementById('chat-thread').innerHTML;
+        }, 380);
+    }
+    // Persist to backend so the next /api/email/inbox doesn't return it.
+    if (data && data.uid) {
+        try {
+            await fetch('/api/email/' + encodeURIComponent(data.uid) + '/dismiss', { method: 'POST' });
+            pollEmailBadge();
+        } catch (_) { /* silent */ }
+    }
+    delete _emailStore[id];
+}
+
+// Update the per-tier "X" count chips and remove empty tiers entirely so the
+// briefing shrinks gracefully as the student works through it.
+function _refreshTierCountsAndCleanEmpty() {
+    document.querySelectorAll('.email-tier').forEach((tier) => {
+        const remaining = tier.querySelectorAll('.email-row').length;
+        const countEl = tier.querySelector('.email-tier-count');
+        if (countEl) countEl.textContent = String(remaining);
+        if (remaining === 0) tier.remove();
+    });
+    // If every tier is gone, swap in an "all clear" empty state.
+    const msg = document.getElementById('ceo-briefing-msg');
+    if (msg && msg.querySelectorAll('.email-tier').length === 0) {
+        const body = msg.querySelector('.msg-body');
+        if (body && !body.querySelector('.email-empty-hint')) {
+            const summary = body.querySelector('.email-briefing-summary');
+            if (summary) summary.remove();
+            const chips = body.querySelector('.email-account-chips');
+            if (chips) chips.remove();
+            body.insertAdjacentHTML('beforeend',
+                '<p>Inbox zero — you’re all caught up.</p>' +
+                '<p class="email-empty-hint">New emails will land here as your accounts sync.</p>'
+            );
+        }
+    }
+}
+
+function openEmailModal(emailData) {
+    _currentEmail = emailData;
+    document.getElementById('modal-subject').textContent = emailData.subject || '(no subject)';
+    document.getElementById('modal-from').textContent = emailData.fromName || emailData.from || '';
+    document.getElementById('modal-date').textContent =
+        emailData.receivedAt ? new Date(emailData.receivedAt).toLocaleString() : '';
+    // Show snippet first while we fetch the full body — feels instant.
+    _renderEmailBody(emailData.snippet || emailData.summary || 'Loading…', null);
+    document.getElementById('reply-textarea').value = '';
+    document.getElementById('send-status').textContent = '';
+    document.getElementById('send-status').className = 'email-send-status';
+    document.getElementById('email-modal-overlay').classList.add('open');
+
+    // Fetch the full body. Use uid (which is message_id from _row) as the path key.
+    if (emailData.uid) {
+        _fetchAndRenderFullBody(emailData.uid);
+    }
+}
+
+// Render either an HTML body inside a sandboxed iframe (preferred — preserves
+// formatting, neutralizes scripts and tracking pixels) or fall back to escaped
+// plaintext with line breaks.
+function _renderEmailBody(text, html) {
+    const container = document.getElementById('modal-body');
+    if (!container) return;
+    if (html && html.trim().length > 0) {
+        // sandbox="" with no allow-* tokens → no scripts, no top-nav, no forms,
+        // no same-origin (which kills tracking pixels that need credentials).
+        container.innerHTML =
+            '<iframe class="email-body-iframe" sandbox="" srcdoc="' +
+            html.replace(/&/g, '&amp;').replace(/"/g, '&quot;') +
+            '"></iframe>';
+        // Auto-resize the iframe to its content height once it loads.
+        const iframe = container.querySelector('iframe.email-body-iframe');
+        if (iframe) {
+            iframe.addEventListener('load', () => {
+                try {
+                    const h = iframe.contentDocument?.body?.scrollHeight;
+                    if (h && h > 100) iframe.style.height = Math.min(h + 30, 800) + 'px';
+                } catch (_) { /* sandboxed — no-op */ }
+            });
+        }
+    } else {
+        // Plaintext path — escape and preserve line breaks.
+        const escaped = (text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        container.innerHTML = '<div class="email-body-text">' + escaped.replace(/\n/g, '<br>') + '</div>';
+    }
+}
+
+async function _fetchAndRenderFullBody(messageId) {
+    try {
+        const r = await fetch('/api/email/message/' + encodeURIComponent(messageId));
+        if (!r.ok) return;  // leave snippet on screen
+        const data = await r.json();
+        // Merge richer fields back onto the in-memory row so draft/send have them.
+        if (_currentEmail) {
+            _currentEmail.bodyText = data.bodyText;
+            _currentEmail.bodyHtml = data.bodyHtml;
+            _currentEmail.body = data.bodyText;
+            _currentEmail.messageId = data.messageId;
+        }
+        _renderEmailBody(data.bodyText, data.bodyHtml);
+    } catch (_) { /* silent — snippet stays */ }
+}
+
+function closeEmailModal() {
+    document.getElementById('email-modal-overlay').classList.remove('open');
+    _currentEmail = null;
+}
+
+async function draftReply() {
+    // Phase 4 will hit /api/email/draft-reply. Stub for now.
+    const ta = document.getElementById('reply-textarea');
+    const btn = document.getElementById('draft-btn');
+    if (!_currentEmail) return;
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = '✨ Drafting…';
+    try {
+        const resp = await fetch('/api/email/draft-reply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                student_email: studentEmail,
+                subject: _currentEmail.subject,
+                from: _currentEmail.from,
+                body: _currentEmail.body || _currentEmail.snippet || '',
+            }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.draft) {
+            ta.value = data.draft;
+            ta.focus();
+        } else {
+            const detail = data.detail || data.error || ('HTTP ' + resp.status);
+            ta.value = ta.value || ('[Could not draft reply: ' + detail + ']');
+        }
+    } catch (e) {
+        ta.value = ta.value || ('[Network error drafting: ' + (e?.message || e) + ']');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+    }
+}
+
+async function sendReply() {
+    // Phase 5 will hit /api/email/send-reply via Graph/Gmail. Stub for now.
+    const ta = document.getElementById('reply-textarea');
+    const btn = document.getElementById('send-btn');
+    const status = document.getElementById('send-status');
+    const text = (ta.value || '').trim();
+    if (!_currentEmail) return;
+    if (!text) { status.textContent = 'Reply is empty.'; status.className = 'email-send-status error'; return; }
+    btn.disabled = true;
+    status.textContent = 'Sending…';
+    status.className = 'email-send-status';
+    try {
+        const resp = await fetch('/api/email/send-reply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                student_email: studentEmail,
+                account_id: _currentEmail.accountId,
+                uid: _currentEmail.uid,
+                to: _currentEmail.from,
+                subject: _currentEmail.subject?.startsWith('Re:') ? _currentEmail.subject : `Re: ${_currentEmail.subject || ''}`,
+                thread_id: _currentEmail.threadId,
+                message_id: _currentEmail.messageId,
+                reply_body: text,
+                provider: _currentEmail.provider || 'outlook',
+            }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.ok) {
+            status.textContent = 'Sent ✓';
+            status.className = 'email-send-status success';
+            setTimeout(closeEmailModal, 800);
+        } else if (resp.status === 401 || data.error === 'reauth_required') {
+            status.textContent = 'Re-authentication required.';
+            status.className = 'email-send-status error';
+        } else {
+            status.textContent = data.detail || data.error || 'Send failed.';
+            status.className = 'email-send-status error';
+        }
+    } catch (e) {
+        status.textContent = 'Network error.';
+        status.className = 'email-send-status error';
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ---- SMS MFA modal: poll mfa-status; if pending, show modal so the student
+// can enter the code Okta texted them. ----
+async function checkMfaStatus() {
+    try {
+        const r = await fetch(`/api/portal/mfa-status?student_email=${encodeURIComponent(studentEmail)}`);
+        if (!r.ok) return;
+        const data = await r.json();
+        if (data.mfa_pending && data.mfa_type === 'sms_code') {
+            showSmsMfaModal(data.message, data.university_domain);
+        }
+    } catch (_) { /* silent */ }
+}
+
+function showSmsMfaModal(message, universityDomain) {
+    const overlay = document.getElementById('sms-mfa-overlay');
+    if (!overlay) return;
+    if (message) document.getElementById('sms-mfa-message').textContent = message;
+    overlay.dataset.universityDomain = universityDomain || '';
+    overlay.style.display = 'flex';
+    const codeInput = document.getElementById('sms-mfa-code');
+    codeInput.value = '';
+    document.getElementById('sms-mfa-error').style.display = 'none';
+    setTimeout(() => codeInput.focus(), 50);
+}
+
+function hideSmsMfaModal() {
+    const overlay = document.getElementById('sms-mfa-overlay');
+    if (overlay) overlay.style.display = 'none';
+}
+
+async function submitSmsMfaCode() {
+    const overlay = document.getElementById('sms-mfa-overlay');
+    const codeInput = document.getElementById('sms-mfa-code');
+    const errorBox = document.getElementById('sms-mfa-error');
+    const submitBtn = document.getElementById('sms-mfa-submit');
+    const code = (codeInput.value || '').trim();
+
+    if (!/^\d{4,10}$/.test(code)) {
+        errorBox.textContent = 'Enter the numeric code from your text message.';
+        errorBox.style.display = 'block';
+        return;
+    }
+    errorBox.style.display = 'none';
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Verifying…';
+
+    try {
+        const resp = await fetch('/api/portal/sms-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                student_email: studentEmail,
+                university_domain: overlay.dataset.universityDomain || '',
+                code,
+            }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.success) {
+            hideSmsMfaModal();
+            // Capture succeeded — let the dashboard reflect the freshly synced state.
+            window.location.reload();
+            return;
+        }
+        if (data.mfa_still_pending) {
+            errorBox.textContent = data.message || 'Code rejected. Please try again.';
+            errorBox.style.display = 'block';
+            return;
+        }
+        errorBox.textContent = data.detail || data.error || 'Could not complete sign-in. Please try again.';
+        errorBox.style.display = 'block';
+    } catch (e) {
+        errorBox.textContent = 'Network error — please try again.';
+        errorBox.style.display = 'block';
+    } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Verify';
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const submitBtn = document.getElementById('sms-mfa-submit');
+    const cancelBtn = document.getElementById('sms-mfa-cancel');
+    const codeInput = document.getElementById('sms-mfa-code');
+    if (submitBtn) submitBtn.addEventListener('click', submitSmsMfaCode);
+    if (cancelBtn) cancelBtn.addEventListener('click', hideSmsMfaModal);
+    if (codeInput) codeInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); submitSmsMfaCode(); }
+    });
+    checkMfaStatus();
+    // Re-poll every 8s while the modal isn't open — covers the case where the
+    // headless capture takes a moment to publish mfa_pending after OAuth callback.
+    setInterval(() => {
+        const overlay = document.getElementById('sms-mfa-overlay');
+        if (overlay && overlay.style.display !== 'flex') checkMfaStatus();
+    }, 8000);
+});
 
 function switchAgent(btn) {
     document.querySelectorAll('.agent-item').forEach(b => b.classList.remove('active'));
@@ -278,7 +710,7 @@ function switchAgent(btn) {
 
     // Toggle between views: chat, calendar, brightspace
     const calView = document.getElementById('cal-view');
-    const brightspaceView = document.getElementById('canvas-view');
+    const brightspaceView = document.getElementById('brightspace-view');
     const chatThread = document.getElementById('chat-thread');
     const chatForm = document.getElementById('chat-form');
 
@@ -311,9 +743,9 @@ function switchAgent(btn) {
         thread.innerHTML = threadCache[agentId];
         thread.scrollTop = thread.scrollHeight;
     } else if (agentId === 'email_agent') {
-        // Email agent always loads from server-side cached briefing
+        // Email agent: stream the tiered CEO briefing from /api/email/inbox/stream
         thread.innerHTML = '';
-        loadCachedBriefing();
+        renderCEOBriefing();
     } else if (agent.greeting) {
         thread.innerHTML = `
             <div class="msg msg-agent">
@@ -329,22 +761,181 @@ function switchAgent(btn) {
     document.getElementById('chat-input').focus();
 }
 
-async function loadCachedBriefing() {
-    if (currentAgent !== 'email_agent') return;
-    try {
-        const resp = await fetch('/api/briefing');
-        if (!resp.ok) throw new Error('no briefing');
-        const data = await resp.json();
-        if (data.briefing && currentAgent === 'email_agent') {
-            appendMessage('agent', data.briefing);
-            threadCache['email_agent'] = document.getElementById('chat-thread').innerHTML;
-            return;
-        }
-    } catch (e) { /* no cache yet */ }
-    // No cache — worker will generate it after first mining run
-    if (currentAgent === 'email_agent') {
-        appendMessage('agent', 'Your briefing will be ready after your inbox syncs. Ask me anything in the meantime.');
+// ────────────────────────────────────────────────────────────────────────────
+// CEO Briefing — tiered inbox view streamed from /api/email/inbox/stream.
+// Replaces the old text-blob /api/briefing.  Renders progress bar → urgent /
+// high / normal sections of clickable rows that open the email modal.
+// ────────────────────────────────────────────────────────────────────────────
+
+function _briefingProgressHtml() {
+    return `
+        <div class="msg msg-agent" id="ceo-briefing-msg">
+            <div class="msg-avatar">${phIcon('envelope')}</div>
+            <div class="msg-body msg-body-md">
+                <span class="msg-sender">Email Agent</span>
+                <div class="email-progress" id="email-progress">
+                    <div class="email-progress-label" id="email-progress-label">Loading your inbox…</div>
+                    <div class="email-progress-bar">
+                        <div class="email-progress-fill" id="email-progress-fill" style="width:5%"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function _accountChipsHtml(byAccount) {
+    const entries = Object.entries(byAccount || {});
+    if (entries.length === 0) return '';
+    return `<div class="email-account-chips">` +
+        entries.map(([acct, count]) =>
+            `<span class="email-account-chip" title="${escapeHtml(acct)}">
+                <i class="ph-duotone ph-envelope-simple"></i>
+                ${escapeHtml(acct)} · ${count}
+            </span>`
+        ).join('') + `</div>`;
+}
+
+function _emailRowHtml(e, num) {
+    // Stable per-row id used by the in-page email store — accountId+uid is
+    // unique across providers and survives re-renders.
+    const id = `e_${(e.accountId || 'x').replace(/[^a-z0-9]/gi,'_')}_${e.uid}`;
+    _emailStore[id] = e;
+    const dt = e.receivedAt ? new Date(e.receivedAt) : null;
+    const dateStr = dt && !isNaN(dt) ? dt.toLocaleString(undefined, {
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+    }) : '';
+    const action = e.actionNeeded
+        ? `<div class="email-row-action"><i class="ph ph-arrow-right"></i> ${escapeHtml(e.actionNeeded)}</div>`
+        : '';
+    return `
+        <div class="email-row email-row-clickable email-row-${e.urgency}" onclick="openEmailById('${id}')">
+            <div class="email-row-num">${num}</div>
+            <div class="email-row-main">
+                <div class="email-row-subject">${escapeHtml(e.subject || '(no subject)')}</div>
+                <div class="email-row-from">${escapeHtml(e.fromName || e.from || '')}</div>
+                <div class="email-row-snippet">${escapeHtml((e.summary || e.snippet || '').slice(0, 180))}</div>
+                ${action}
+            </div>
+            <div class="email-row-meta">
+                <span class="email-row-date">${dateStr}</span>
+                ${e.isRead ? '' : '<span class="email-row-unread-dot"></span>'}
+            </div>
+        </div>
+    `;
+}
+
+function _briefingTierHtml(title, klass, emails, startNum) {
+    if (!emails || emails.length === 0) return '';
+    let html = `<div class="email-tier email-tier-${klass}">
+        <div class="email-tier-header">
+            <span class="email-tier-title">${title}</span>
+            <span class="email-tier-count">${emails.length}</span>
+        </div>
+        <div class="email-tier-rows">`;
+    emails.forEach((e, i) => { html += _emailRowHtml(e, startNum + i); });
+    html += `</div></div>`;
+    return html;
+}
+
+function _renderBriefingComplete(payload) {
+    const msg = document.getElementById('ceo-briefing-msg');
+    if (!msg) return;
+    const body = msg.querySelector('.msg-body');
+    const total = (payload.urgent?.length || 0) + (payload.high?.length || 0) + (payload.normal?.length || 0);
+    if (total === 0) {
+        body.innerHTML = `
+            <span class="msg-sender">Email Agent</span>
+            <p>Your inbox is empty — nothing to triage right now.</p>
+            <p class="email-empty-hint">Once your university account syncs, urgent and important emails will appear here.</p>
+        `;
+        threadCache['email_agent'] = document.getElementById('chat-thread').innerHTML;
+        return;
     }
+    let html = `<span class="msg-sender">Email Agent</span>`;
+    html += `<div class="email-briefing-summary">
+        ${payload.urgentCount} urgent · ${payload.highCount} important · ${payload.normalCount} normal
+    </div>`;
+    html += _accountChipsHtml(payload.byAccount);
+    let n = 1;
+    html += _briefingTierHtml('Urgent — needs action today', 'urgent', payload.urgent, n);
+    n += (payload.urgent || []).length;
+    html += _briefingTierHtml('Important', 'high', payload.high, n);
+    n += (payload.high || []).length;
+    html += _briefingTierHtml('Normal', 'normal', payload.normal, n);
+    body.innerHTML = html;
+    threadCache['email_agent'] = document.getElementById('chat-thread').innerHTML;
+}
+
+function renderCEOBriefing() {
+    if (currentAgent !== 'email_agent') return;
+    const thread = document.getElementById('chat-thread');
+    thread.innerHTML = _briefingProgressHtml();
+    thread.scrollTop = thread.scrollHeight;
+
+    let es;
+    try {
+        es = new EventSource('/api/email/inbox/stream');
+    } catch (err) {
+        _renderBriefingError('Could not connect to inbox stream.');
+        return;
+    }
+
+    es.addEventListener('progress', (ev) => {
+        try {
+            const d = JSON.parse(ev.data);
+            const fill = document.getElementById('email-progress-fill');
+            const label = document.getElementById('email-progress-label');
+            if (fill) fill.style.width = (d.pct || 0) + '%';
+            if (label) label.textContent = d.label || '';
+        } catch (_) {}
+    });
+    es.addEventListener('complete', (ev) => {
+        try {
+            const d = JSON.parse(ev.data);
+            _renderBriefingComplete(d);
+            updateEmailBadge(d.urgentCount + d.highCount);
+        } catch (_) {}
+        es.close();
+    });
+    es.onerror = () => {
+        // SSE failure — fall back to a single GET so the user still sees something.
+        es.close();
+        fetch('/api/email/inbox')
+            .then(r => r.ok ? r.json() : Promise.reject(r))
+            .then(d => { _renderBriefingComplete(d); updateEmailBadge(d.urgentCount + d.highCount); })
+            .catch(() => _renderBriefingError('Could not load your inbox.'));
+    };
+}
+
+function _renderBriefingError(text) {
+    const msg = document.getElementById('ceo-briefing-msg');
+    if (!msg) return;
+    msg.querySelector('.msg-body').innerHTML = `
+        <span class="msg-sender">Email Agent</span>
+        <p>${escapeHtml(text)}</p>
+        <p class="email-empty-hint">Your accounts may still be syncing — try again in a moment.</p>
+    `;
+}
+
+function updateEmailBadge(count) {
+    const badge = document.getElementById('email-badge');
+    if (!badge) return;
+    if (count && count > 0) {
+        badge.textContent = count > 99 ? '99+' : String(count);
+        badge.style.display = '';
+    } else {
+        badge.style.display = 'none';
+    }
+}
+
+async function pollEmailBadge() {
+    try {
+        const r = await fetch('/api/email/inbox');
+        if (!r.ok) return;
+        const d = await r.json();
+        updateEmailBadge((d.urgentCount || 0) + (d.highCount || 0));
+    } catch (_) { /* silent */ }
 }
 
 async function requestBriefing(agentId, prompt) {
@@ -565,9 +1156,38 @@ async function sendMessage(e) {
 // Initialize Lucide icons
 
 
-// Auto-brief on page load — try cached briefing first (instant), fall back to Claude
+// Auto-brief on page load — render the streaming CEO briefing for the email agent
 document.getElementById('chat-input').focus();
-loadCachedBriefing();
+if (currentAgent === 'email_agent') renderCEOBriefing();
+// Poll the unread badge in the sidebar regardless of which agent is active.
+pollEmailBadge();
+setInterval(pollEmailBadge, 60000);
+
+// ── LMS detection ───────────────────────────────────────────────────────────
+// Re-label the "Brightspace" sidebar agent based on the student's actual LMS
+// (Canvas for UT, Brightspace for NYU, Webcourses for UCF, etc.). The backend
+// resolves this from Student.university_domain via app/lms_config.py.
+let _lmsInfo = null;
+async function loadLmsInfo() {
+    try {
+        const r = await fetch('/api/lms/info');
+        if (!r.ok) return;
+        const info = await r.json();
+        _lmsInfo = info;
+        const label = info.label || 'LMS';
+        const labelEl = document.getElementById('lms-agent-label');
+        if (labelEl) labelEl.textContent = label;
+        if (AGENTS.brightspace_agent) {
+            AGENTS.brightspace_agent.name = label;
+            AGENTS.brightspace_agent.hint =
+                'Ask about your ' + label + ' courses, grades, assignments...';
+            AGENTS.brightspace_agent.greeting =
+                "I can look up your " + label +
+                " courses, assignments, and grades. What are you working on?";
+        }
+    } catch (_) { /* silent — keep the generic "LMS" label */ }
+}
+loadLmsInfo();
 
 // --- Alerts ---
 const PRIORITY_ICONS = { critical: 'warning-octagon', high: 'warning', normal: 'info', low: 'circle' };
@@ -814,15 +1434,20 @@ async function openEmail(gmailId) {
         }
 
         // Auto-draft reply immediately using the email body for context
-        draftReply(data.subject, data.from, data.body_text || data.snippet || '');
+        draftReplyLegacy(data.subject, data.from, data.body_text || data.snippet || '');
     } catch (e) {
         document.getElementById('email-modal-body').textContent = 'Error: ' + e.message;
     }
 }
 
 function closeEmailModal() {
-    document.getElementById('email-modal').style.display = 'none';
+    // Close both the legacy Gmail modal and the new cao-style overlay.
+    const legacy = document.getElementById('email-modal');
+    if (legacy) legacy.style.display = 'none';
+    const overlay = document.getElementById('email-modal-overlay');
+    if (overlay) overlay.classList.remove('open');
     currentEmailId = null;
+    _currentEmail = null;
 }
 
 // --- Calendar Event Modal ---
@@ -913,7 +1538,7 @@ function formatBytes(bytes) {
     return (bytes/1024/1024).toFixed(1) + ' MB';
 }
 
-async function draftReply(subjectArg, fromArg, bodyArg) {
+async function draftReplyLegacy(subjectArg, fromArg, bodyArg) {
     if (!currentEmailId) return;
     const textarea = document.getElementById('email-reply-body');
     const subject = subjectArg || document.getElementById('email-modal-subject').textContent;
@@ -947,7 +1572,7 @@ async function draftReply(subjectArg, fromArg, bodyArg) {
     }
 }
 
-async function sendReply() {
+async function sendReplyLegacy() {
     if (!currentEmailId) return;
     const body = document.getElementById('email-reply-body').value.trim();
     if (!body) {
@@ -1167,8 +1792,87 @@ async function brightspaceOpenCourse(lmsId) {
         const resp = await fetch(`/api/brightspace/course/${encodeURIComponent(lmsId)}`);
         const data = await resp.json();
         tree.innerHTML = brightspaceRenderTree(data);
+        // Pull the Qwen-extracted concepts cloud + per-material summaries
+        // and render alongside the assignment tree.
+        brightspaceLoadKnowledge(lmsId);
     } catch (e) {
         tree.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load course detail.</div>';
+    }
+}
+
+async function brightspaceLoadKnowledge(lmsId) {
+    let panel = document.getElementById('brightspace-knowledge');
+    if (!panel) {
+        // Inject a knowledge panel above the resource panel on first call.
+        const workspace = document.getElementById('brightspace-workspace');
+        if (!workspace) return;
+        panel = document.createElement('div');
+        panel.id = 'brightspace-knowledge';
+        panel.className = 'brightspace-knowledge';
+        workspace.insertBefore(panel, workspace.firstChild);
+    }
+    panel.innerHTML = `
+        <div class="bk-header">
+            <span class="bk-title">Knowledge</span>
+            <button class="bk-extract-btn" onclick="brightspaceExtract('${lmsId}')">Build understanding</button>
+        </div>
+        <div class="bk-body"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>
+    `;
+    try {
+        const r = await fetch(`/api/lms/course/${encodeURIComponent(lmsId)}/concepts`);
+        if (!r.ok) throw new Error('no data');
+        const data = await r.json();
+        const body = panel.querySelector('.bk-body');
+        if (!data.concepts?.length && !data.materials?.length) {
+            body.innerHTML = `<div class="bk-empty">No semantic understanding yet — click <strong>Build understanding</strong> to fetch each material, parse it, and extract concepts via Qwen 3.6.</div>`;
+            return;
+        }
+        let html = '';
+        if (data.concepts?.length) {
+            html += `<div class="bk-section-label">Concepts (${data.counts.concepts})</div>`;
+            html += `<div class="bk-concept-cloud">`;
+            data.concepts.forEach(c => {
+                const w = Math.min(1.5, 0.85 + (c.mentions || 1) * 0.08);
+                html += `<span class="bk-chip" title="${esc(c.description || '')}" style="font-size:${w}em">${esc(c.name)}<span class="bk-chip-count">${c.mentions || 1}</span></span>`;
+            });
+            html += `</div>`;
+        }
+        if (data.materials?.length) {
+            html += `<div class="bk-section-label">Material summaries (${data.counts.materials_processed})</div>`;
+            html += `<div class="bk-materials">`;
+            data.materials.forEach(m => {
+                html += `<div class="bk-material">
+                    <div class="bk-material-head">
+                        <span class="bk-kind bk-kind-${esc(m.kind || 'other')}">${esc(m.kind || 'other')}</span>
+                        ${m.url ? `<a href="${esc(m.url)}" target="_blank" class="bk-material-title">${esc(m.title || '(untitled)')}</a>` : `<span class="bk-material-title">${esc(m.title || '(untitled)')}</span>`}
+                    </div>
+                    <div class="bk-material-summary">${esc(m.summary || '')}</div>
+                    ${m.objectives?.length ? `<div class="bk-objectives">${m.objectives.map(o => `<span class="bk-obj">${esc(o)}</span>`).join('')}</div>` : ''}
+                </div>`;
+            });
+            html += `</div>`;
+        }
+        body.innerHTML = html;
+    } catch (e) {
+        const body = panel.querySelector('.bk-body');
+        if (body) body.innerHTML = `<div class="bk-empty">Could not load knowledge graph.</div>`;
+    }
+}
+
+async function brightspaceExtract(lmsId) {
+    const btn = event.target;
+    btn.disabled = true;
+    btn.textContent = 'Extracting…';
+    try {
+        const r = await fetch(`/api/lms/extract?course_lms_id=${encodeURIComponent(lmsId)}&limit=30`, { method: 'POST' });
+        if (!r.ok) throw new Error('extract failed');
+        btn.textContent = 'Working in background — refresh in ~5 min';
+        // Auto-poll the concepts endpoint every 30s so the panel grows live.
+        const poll = setInterval(() => brightspaceLoadKnowledge(lmsId), 30000);
+        setTimeout(() => clearInterval(poll), 600000);  // 10 min cap
+    } catch (e) {
+        btn.textContent = 'Failed — try again';
+        btn.disabled = false;
     }
 }
 

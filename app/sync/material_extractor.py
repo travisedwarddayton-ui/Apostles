@@ -1,0 +1,457 @@
+"""Course-material extractor + semantic-understanding worker.
+
+For every :LMSResource node (and any :LMSAssignment with a description) that
+hasn't been processed yet:
+
+  1. Fetch the URL using the student's PortalSession cookies.
+  2. Parse the response based on Content-Type → plaintext.
+  3. Chunk the plaintext (~1500 chars / ~50-char overlap).
+  4. Embed each chunk via the existing /api/embed Jina pipeline → :LMSChunk.
+  5. Run Qwen 3.6 27B for summary + concepts + prerequisites + objectives.
+  6. Upsert :LMSConcept nodes (deduped per-course by lowercased name) and
+     wire MENTIONS edges from the Material to each Concept, plus COVERS
+     from the parent Course.
+  7. Mark the material `processed_at` so subsequent runs are idempotent.
+
+This is the heart of the platform's value prop — turning a raw resource
+URL into a queryable, semantically-linked node in the student's knowledge
+graph.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from datetime import datetime, timezone
+from io import BytesIO
+from typing import Any
+
+import httpx
+
+from app.neo4j_driver import get_neo4j
+from app.qwen import QwenError, understand_material
+
+logger = logging.getLogger(__name__)
+
+CHUNK_SIZE = 1500           # ~375 tokens at 4 chars/token
+CHUNK_OVERLAP = 150
+MAX_FETCH_BYTES = 8 * 1024 * 1024  # 8 MB hard cap per resource
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Dio/material-extractor"
+)
+
+
+# ---------------------------------------------------------------------------
+# Cookie loading — reuse the captured PortalSession for the resource's host
+# ---------------------------------------------------------------------------
+
+def _cookies_for(student_email: str, host: str) -> dict[str, str]:
+    """Return a name→value cookie dict keyed by the host most likely to serve
+    the resource.  Falls back to any session for the student."""
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            """
+            MATCH (ps:PortalSession {student_email: $email})
+            WHERE ps.status = 'active'
+              AND (ps.university_domain = $host OR $host ENDS WITH ps.university_domain)
+            RETURN ps.cookies_json AS cookies LIMIT 1
+            """,
+            email=student_email, host=host,
+        ).single()
+        if not r:
+            r = s.run(
+                """
+                MATCH (ps:PortalSession {student_email: $email})
+                WHERE ps.status = 'active'
+                RETURN ps.cookies_json AS cookies LIMIT 1
+                """,
+                email=student_email,
+            ).single()
+    if not r:
+        return {}
+    try:
+        raw = json.loads(r["cookies"])
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    out: dict[str, str] = {}
+    if isinstance(raw, list):
+        for c in raw:
+            name, value = c.get("name"), c.get("value")
+            if name and value:
+                out[name] = value
+    elif isinstance(raw, dict):
+        out = {k: v for k, v in raw.items() if isinstance(v, str)}
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Fetching + parsing
+# ---------------------------------------------------------------------------
+
+def _canvas_force_download(url: str) -> str:
+    """Canvas file URLs ending in `?wrap=1` show a preview HTML wrapper.
+    Replace with `?download=1&download_frd=1` to get the real file bytes."""
+    if "instructure.com" in url and "/files/" in url:
+        if "?" in url:
+            base, _, _ = url.partition("?")
+            return base + "?download=1&download_frd=1"
+        return url + "?download=1&download_frd=1"
+    return url
+
+
+async def _fetch(url: str, cookies: dict[str, str]) -> tuple[bytes, str]:
+    """Fetch the URL with the given cookies. Returns (body_bytes, content_type)."""
+    download_url = _canvas_force_download(url)
+    async with httpx.AsyncClient(
+        cookies=cookies,
+        follow_redirects=True,
+        timeout=45.0,
+        headers={"User-Agent": USER_AGENT},
+    ) as client:
+        r = await client.get(download_url)
+        r.raise_for_status()
+        ct = (r.headers.get("content-type") or "").split(";")[0].lower().strip()
+        body = r.content[:MAX_FETCH_BYTES]
+    return body, ct
+
+
+def _parse_pdf(body: bytes) -> str:
+    from pypdf import PdfReader
+    reader = PdfReader(BytesIO(body))
+    parts: list[str] = []
+    for page in reader.pages:
+        try:
+            parts.append(page.extract_text() or "")
+        except Exception as e:
+            logger.debug("pdf page extract error: %s", e)
+    return "\n\n".join(p for p in parts if p)
+
+
+def _parse_docx(body: bytes) -> str:
+    from docx import Document
+    doc = Document(BytesIO(body))
+    return "\n".join(p.text for p in doc.paragraphs if p.text)
+
+
+def _parse_html(body: bytes) -> str:
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(body, "html.parser")
+    for tag in soup(["script", "style", "noscript", "header", "footer", "nav"]):
+        tag.decompose()
+    text = soup.get_text("\n", strip=True)
+    return re.sub(r"\n{3,}", "\n\n", text)
+
+
+def _bytes_to_text(body: bytes, content_type: str, url: str) -> str:
+    ct = content_type or ""
+    if "pdf" in ct or url.lower().endswith(".pdf"):
+        return _parse_pdf(body)
+    if "wordprocessingml" in ct or url.lower().endswith(".docx"):
+        return _parse_docx(body)
+    if "html" in ct or "<html" in body[:200].decode("utf-8", errors="ignore").lower():
+        return _parse_html(body)
+    if "text/" in ct or "application/json" in ct:
+        try:
+            return body.decode("utf-8", errors="ignore")
+        except Exception:
+            return ""
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Chunking
+# ---------------------------------------------------------------------------
+
+def _chunk(text: str, *, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
+    text = text.strip()
+    if not text:
+        return []
+    chunks: list[str] = []
+    i = 0
+    while i < len(text):
+        chunks.append(text[i:i + size])
+        i += size - overlap
+    return chunks
+
+
+# ---------------------------------------------------------------------------
+# Embedding — call the existing FastAPI /api/embed pipeline
+# ---------------------------------------------------------------------------
+
+async def _embed_batch(texts: list[str], fastapi_url: str) -> list[list[float]]:
+    if not texts:
+        return []
+    async with httpx.AsyncClient(timeout=60) as client:
+        r = await client.post(f"{fastapi_url}/api/embed", json={"texts": texts})
+        r.raise_for_status()
+        data = r.json()
+    return data.get("embeddings", [])
+
+
+# ---------------------------------------------------------------------------
+# Graph writes
+# ---------------------------------------------------------------------------
+
+def _write_chunks(material_id: str, chunks: list[dict[str, Any]]) -> None:
+    if not chunks:
+        return
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run(
+            """
+            MATCH (m {resource_id: $material_id})
+            UNWIND $chunks AS c
+            CREATE (k:LMSChunk {
+                id: c.id, material_id: $material_id, position: c.position,
+                text: c.text, embedding: c.embedding, created_at: $now
+            })
+            CREATE (m)-[:HAS_CHUNK]->(k)
+            """,
+            material_id=material_id, chunks=chunks,
+            now=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+def _write_concepts(*, course_lms_id: str, material_id: str,
+                    student_email: str, summary: str,
+                    concepts: list[dict[str, Any]],
+                    prerequisites: list[str],
+                    learning_objectives: list[str],
+                    material_kind: str) -> None:
+    """Upsert :LMSConcept per (student_email, course_lms_id, lower(name)).
+    Wires MENTIONS from the material and COVERS from the course."""
+    driver = get_neo4j()
+    with driver.session() as s:
+        # Stamp the material itself with its summary + kind for fast retrieval.
+        s.run(
+            """
+            MATCH (m {resource_id: $material_id})
+            SET m.summary = $summary,
+                m.material_kind = $material_kind,
+                m.prerequisites = $prerequisites,
+                m.learning_objectives = $learning_objectives,
+                m.processed_at = $now
+            """,
+            material_id=material_id, summary=summary,
+            material_kind=material_kind,
+            prerequisites=prerequisites,
+            learning_objectives=learning_objectives,
+            now=datetime.now(timezone.utc).isoformat(),
+        )
+        # Per-concept upsert + edges.  Course-scoped dedup keeps the graph
+        # tight while still letting the same concept exist independently in
+        # different courses (e.g. "Linear Regression" in stats vs ML).
+        for c in concepts:
+            name = (c.get("name") or "").strip()
+            if not name:
+                continue
+            s.run(
+                """
+                MATCH (course:LMSCourse {student_email: $email, lms_id: $course_lms_id})
+                MERGE (k:LMSConcept {
+                    student_email: $email,
+                    course_lms_id: $course_lms_id,
+                    name_key: toLower($name)
+                })
+                ON CREATE SET k.name = $name, k.description = $description,
+                              k.created_at = $now, k.mention_count = 0
+                ON MATCH  SET k.description = coalesce(k.description, $description)
+                SET k.mention_count = k.mention_count + 1,
+                    k.last_seen_at = $now
+                MERGE (course)-[:COVERS]->(k)
+                WITH k
+                MATCH (m {resource_id: $material_id})
+                MERGE (m)-[:MENTIONS]->(k)
+                """,
+                email=student_email, course_lms_id=course_lms_id,
+                material_id=material_id,
+                name=name, description=c.get("description") or "",
+                now=datetime.now(timezone.utc).isoformat(),
+            )
+
+
+def _mark_failed(material_id: str, reason: str) -> None:
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run(
+            "MATCH (m {resource_id: $material_id}) "
+            "SET m.processed_at = $now, m.process_error = $reason",
+            material_id=material_id, reason=reason[:500],
+            now=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Per-resource pipeline
+# ---------------------------------------------------------------------------
+
+def _resource_host(url: str) -> str:
+    m = re.match(r"https?://([^/]+)/", url)
+    return m.group(1) if m else ""
+
+
+async def process_resource(*, material: dict, fastapi_url: str) -> dict:
+    """Run the full pipeline for one :LMSResource node. Returns a stat dict."""
+    material_id = material["id"]
+    url = material.get("url") or ""
+    title = material.get("title") or ""
+    course_title = material.get("course_title") or ""
+    course_lms_id = material.get("course_lms_id") or ""
+    student_email = material.get("student_email") or ""
+    if not url or not student_email or not course_lms_id:
+        _mark_failed(material_id, "missing_url_or_metadata")
+        return {"id": material_id, "status": "skipped", "reason": "missing_metadata"}
+
+    cookies = _cookies_for(student_email, _resource_host(url))
+    try:
+        body, ct = await _fetch(url, cookies)
+    except httpx.HTTPError as e:
+        _mark_failed(material_id, f"fetch_failed: {e}")
+        return {"id": material_id, "status": "fetch_failed", "reason": str(e)[:200]}
+
+    text = _bytes_to_text(body, ct, url)
+    if len(text.strip()) < 100:
+        _mark_failed(material_id, f"empty_or_too_short ({len(text)} chars)")
+        return {"id": material_id, "status": "no_content", "chars": len(text)}
+
+    # Chunk + embed for retrieval
+    chunks = _chunk(text)
+    embeddings = await _embed_batch(chunks, fastapi_url)
+    chunk_records = [
+        {"id": f"{material_id}_chunk_{i}", "position": i,
+         "text": chunks[i], "embedding": embeddings[i] if i < len(embeddings) else None}
+        for i in range(len(chunks))
+    ]
+    _write_chunks(material_id, chunk_records)
+
+    # Qwen pass — summary + concepts + prerequisites + objectives
+    try:
+        bundle = await understand_material(
+            course_title=course_title, material_title=title, content=text,
+        )
+    except QwenError as e:
+        _mark_failed(material_id, f"qwen_failed: {e}")
+        return {"id": material_id, "status": "qwen_failed", "reason": str(e)[:200]}
+
+    _write_concepts(
+        course_lms_id=course_lms_id, material_id=material_id,
+        student_email=student_email,
+        summary=bundle.get("summary") or "",
+        concepts=bundle.get("concepts") or [],
+        prerequisites=bundle.get("prerequisites") or [],
+        learning_objectives=bundle.get("learning_objectives") or [],
+        material_kind=bundle.get("material_kind") or "other",
+    )
+    return {
+        "id": material_id, "status": "ok",
+        "chars": len(text), "chunks": len(chunks),
+        "concepts": len(bundle.get("concepts") or []),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Sweeper — find unprocessed resources and run them N at a time
+# ---------------------------------------------------------------------------
+
+def _list_unprocessed(student_email: str | None = None,
+                      course_lms_id: str | None = None,
+                      limit: int = 50) -> list[dict]:
+    """Return :LMSResource AND :LMSAssignment nodes that haven't been
+    semantically processed yet.  Assignments use html_url (the Canvas
+    assignment page) as their fetchable URL.
+
+    Each row carries a `node_label` so the per-resource pipeline knows
+    what kind of node to MATCH/SET on.
+    """
+    driver = get_neo4j()
+    rows: list[dict] = []
+
+    # Pass 1 — :LMSResource (PDFs, files, links)
+    res_where: list[str] = [
+        "(r.processed_at IS NULL)",
+        "r.url IS NOT NULL AND r.url <> ''",
+        "(r.resource_type IS NULL OR NOT r.resource_type IN ['video'])",
+    ]
+    if student_email:
+        res_where.append("r.student_email = $email")
+    res_cypher = f"""
+        MATCH (course:LMSCourse)-[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(r:LMSResource)
+        WHERE {' AND '.join(res_where)}
+        {'AND course.lms_id = $course_lms_id' if course_lms_id else ''}
+        RETURN 'LMSResource' AS node_label,
+               r.resource_id AS id, r.url AS url, r.title AS title,
+               r.resource_type AS resource_type,
+               r.student_email AS student_email,
+               course.lms_id AS course_lms_id, course.title AS course_title
+        LIMIT $limit
+    """
+    # Pass 2 — :LMSAssignment (Canvas assignment description pages)
+    asg_where: list[str] = [
+        "(a.processed_at IS NULL)",
+        "a.html_url IS NOT NULL AND a.html_url <> ''",
+    ]
+    if student_email:
+        asg_where.append("a.student_email = $email")
+    asg_cypher = f"""
+        MATCH (course:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        WHERE {' AND '.join(asg_where)}
+        {'AND course.lms_id = $course_lms_id' if course_lms_id else ''}
+        RETURN 'LMSAssignment' AS node_label,
+               a.lms_id AS id, a.html_url AS url, a.title AS title,
+               'assignment' AS resource_type,
+               a.student_email AS student_email,
+               course.lms_id AS course_lms_id, course.title AS course_title
+        LIMIT $limit
+    """
+    params: dict[str, Any] = {"limit": limit}
+    if student_email:
+        params["email"] = student_email
+    if course_lms_id:
+        params["course_lms_id"] = course_lms_id
+    with driver.session() as s:
+        rows.extend(dict(r) for r in s.run(res_cypher, **params))
+        rows.extend(dict(r) for r in s.run(asg_cypher, **params))
+    return rows[:limit]
+
+
+async def run_sweep(*, student_email: str | None = None,
+                    course_lms_id: str | None = None,
+                    limit: int = 50, concurrency: int = 4,
+                    fastapi_url: str = "http://localhost:8000") -> dict:
+    """Process up to `limit` unprocessed resources, `concurrency` at a time."""
+    pending = _list_unprocessed(student_email, course_lms_id, limit)
+    if not pending:
+        return {"processed": 0, "results": []}
+
+    sem = asyncio.Semaphore(concurrency)
+
+    async def _go(material: dict) -> dict:
+        async with sem:
+            try:
+                return await process_resource(material=material, fastapi_url=fastapi_url)
+            except Exception as e:
+                logger.exception("extractor crashed on %s", material.get("id"))
+                _mark_failed(material["id"], f"crash: {e}")
+                return {"id": material["id"], "status": "crash", "reason": str(e)[:200]}
+
+    results = await asyncio.gather(*(_go(m) for m in pending))
+    return {
+        "processed": len([r for r in results if r["status"] == "ok"]),
+        "total_attempted": len(results),
+        "results": results,
+    }
+
+
+if __name__ == "__main__":
+    import sys
+    student_email = sys.argv[1] if len(sys.argv) > 1 else None
+    limit = int(sys.argv[2]) if len(sys.argv) > 2 else 20
+    out = asyncio.run(run_sweep(
+        student_email=student_email, limit=limit,
+        fastapi_url="http://localhost:8000",
+    ))
+    print(json.dumps(out, indent=2))

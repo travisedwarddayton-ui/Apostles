@@ -28,6 +28,12 @@ class PortalConfirmRequest(BaseModel):
     student_email: str
 
 
+class PortalSmsCodeRequest(BaseModel):
+    student_email: str
+    university_domain: str
+    code: str
+
+
 @router.post("/portal/login")
 async def portal_login(request: Request, body: PortalLoginRequest):
     """Log into a university portal via headless browser, capture cookies."""
@@ -196,4 +202,165 @@ async def portal_confirm(request: Request, body: PortalConfirmRequest):
         "student_email": body.student_email,
         "university_domain": body.university_domain,
         "portals_captured": confirm_result.get("portals_captured", 0),
+    }
+
+
+@router.get("/portal/finalize-status")
+async def portal_finalize_status(student_email: str):
+    """
+    Polled by /auth/finalizing every 1.5s after OAuth callback. Combines
+    Student.capture_started_at, .capture_ready_at, .capture_failed_at, .mfa_pending,
+    and the existence of an active :PortalSession into a single state field the
+    page can branch on.
+    """
+    driver = get_neo4j()
+    with driver.session() as s:
+        rec = s.run(
+            """
+            MATCH (st:Student {email: $email})
+            OPTIONAL MATCH (ps:PortalSession {student_email: $email})
+              WHERE ps.status = 'active'
+            RETURN st.mfa_pending AS mfa_pending,
+                   st.mfa_type AS mfa_type,
+                   st.mfa_university_domain AS mfa_domain,
+                   st.mfa_message AS mfa_message,
+                   st.capture_started_at AS started_at,
+                   st.capture_ready_at AS ready_at,
+                   st.capture_failed_at AS failed_at,
+                   st.capture_failure_reason AS failure_reason,
+                   count(ps) AS active_sessions
+            """,
+            email=student_email,
+        ).single()
+
+    if not rec:
+        return {"state": "pending"}
+
+    # 1. Active MFA prompt always wins.
+    if rec["mfa_pending"]:
+        return {
+            "state": "mfa_required",
+            "mfa_type": rec["mfa_type"] or "sms_code",
+            "university_domain": rec["mfa_domain"],
+            "message": rec["mfa_message"],
+        }
+
+    started_at = rec["started_at"]
+    ready_at = rec["ready_at"]
+    failed_at = rec["failed_at"]
+    active_sessions = rec["active_sessions"] or 0
+
+    # 2. A capture is in flight (started AND no terminal stamp yet) → wait.
+    if started_at and not ready_at and not failed_at:
+        return {"state": "pending"}
+
+    # 3. The most-recent capture finished cleanly, OR no capture is in flight
+    #    and the student has a pre-existing active PortalSession.
+    if ready_at or (not started_at and active_sessions > 0):
+        return {"state": "ready"}
+
+    # 4. Most-recent capture failed.
+    if failed_at:
+        return {
+            "state": "failed",
+            "reason": rec["failure_reason"] or "Sign-in could not be completed.",
+        }
+
+    return {"state": "pending"}
+
+
+@router.get("/portal/mfa-status")
+async def portal_mfa_status(student_email: str):
+    """
+    Returns the student's pending MFA state (set by _capture_portal_session
+    when /session/login returns mfa_pending).  Dashboard polls this on load
+    and decides whether to render the SMS-code modal.
+    """
+    driver = get_neo4j()
+    with driver.session() as s:
+        rec = s.run(
+            """
+            MATCH (st:Student {email: $email})
+            RETURN st.mfa_pending AS pending, st.mfa_type AS type,
+                   st.mfa_university_domain AS domain, st.mfa_message AS message,
+                   st.mfa_pending_at AS pending_at
+            """,
+            email=student_email,
+        ).single()
+
+    if not rec or not rec["pending"]:
+        return {"mfa_pending": False}
+
+    return {
+        "mfa_pending": True,
+        "mfa_type": rec["type"],
+        "university_domain": rec["domain"],
+        "message": rec["message"],
+        "pending_at": rec["pending_at"],
+    }
+
+
+@router.post("/portal/sms-code")
+async def portal_sms_code(request: Request, body: PortalSmsCodeRequest):
+    """
+    Forward an SMS MFA code from the dashboard to the agent service so it can
+    fill the code into the headless browser and complete portal capture.
+    """
+    try:
+        # 200s — submitOktaSmsCode + captureAndPersistPortals across 4 UT
+        # portals can legitimately take 90+ seconds end-to-end.
+        async with httpx.AsyncClient(timeout=200.0) as client:
+            resp = await client.post(
+                f"{settings.agent_service_url}/session/sms-code",
+                json={
+                    "student_email": body.student_email,
+                    "university_domain": body.university_domain,
+                    "code": body.code,
+                },
+            )
+    except httpx.ConnectError:
+        raise HTTPException(503, "Agent service unavailable.")
+    except httpx.ReadTimeout:
+        raise HTTPException(504, "MFA submission timed out.")
+
+    if resp.status_code >= 500:
+        raise HTTPException(resp.status_code, "Agent service error completing MFA.")
+
+    result = resp.json()
+
+    if result.get("mfa_still_pending"):
+        return {
+            "success": False,
+            "mfa_still_pending": True,
+            "message": result.get("message", "Code was not accepted. Please try again."),
+        }
+
+    if not result.get("success"):
+        raise HTTPException(
+            resp.status_code if resp.status_code != 200 else 400,
+            result.get("error", "Could not complete SMS MFA."),
+        )
+
+    # Capture succeeded — clear the pending flag and mark capture ready.
+    now = datetime.now(timezone.utc).isoformat()
+    driver = get_neo4j()
+    with driver.session() as s:
+        s.run(
+            """
+            MATCH (st:Student {email: $email})
+            REMOVE st.mfa_pending, st.mfa_type, st.mfa_university_domain,
+                   st.mfa_message, st.mfa_pending_at
+            SET st.last_login = $now, st.updated_at = $now,
+                st.capture_ready_at = $now
+            """,
+            email=body.student_email,
+            now=now,
+        )
+
+    return {
+        "success": True,
+        "student_email": body.student_email,
+        "university_domain": body.university_domain,
+        "portals_captured": result.get("portals_captured", 0),
+        "ttl_minutes": result.get("ttl_minutes", 480),
     }

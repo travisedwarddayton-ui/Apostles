@@ -9,7 +9,7 @@ from app.config import settings
 AUTHORITY = "https://login.microsoftonline.com/common"
 AUTHORIZE_URL = f"{AUTHORITY}/oauth2/v2.0/authorize"
 TOKEN_URL = f"{AUTHORITY}/oauth2/v2.0/token"
-SCOPES = "openid profile email Mail.Read Calendars.Read User.Read offline_access"
+SCOPES = "openid profile email User.Read offline_access"
 
 
 def get_auth_url(state: str) -> str:

@@ -97,7 +97,8 @@ async def brightspace_crawl(request: Request):
 
 
 def _require_student(request: Request) -> str:
-    email = request.session.get("student_email")
+    # Browser → session cookie. Tooling (worker, curl) → X-Student-Email header.
+    email = request.session.get("student_email") or request.headers.get("X-Student-Email")
     if not email:
         raise HTTPException(401, "Not authenticated")
     return email

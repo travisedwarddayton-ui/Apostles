@@ -35,12 +35,78 @@ services:
       NEO4J_PASSWORD: dio_dev_2026
       FASTAPI_URL: http://web:8000
       AGENT_PORT: "3100"
-      OPENCLAW_CDP_URL: http://host.docker.internal:18800
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      OPENCLAW_CDP_URL: http://chromium:9222
+      OPENCLAW_GATEWAY_URL: http://openclaw:18789
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:-pac-dev-openclaw-2026}
     depends_on:
       neo4j:
         condition: service_healthy
+      openclaw:
+        condition: service_healthy
+      chromium:
+        condition: service_healthy
+    restart: unless-stopped
+
+  openclaw:
+    image: openclaw:local
+    container_name: pac-openclaw
+    user: node
+    working_dir: /app
+    # Pre-seed gateway.mode=local then start the gateway. The mode flag is
+    # required by OpenClaw 2026.2+; we configure it idempotently on every boot
+    # so the volume can be wiped without manual setup.
+    entrypoint:
+      - "/bin/sh"
+      - "-c"
+      - |
+        node dist/index.js config set gateway.mode local --json >/dev/null 2>&1 || true
+        node dist/index.js config set gateway.bind lan --json >/dev/null 2>&1 || true
+        node dist/index.js config set gateway.port 18789 --json >/dev/null 2>&1 || true
+        exec node dist/index.js gateway --bind lan --port 18789 --allow-unconfigured
+    command: []
+    environment:
+      HOME: /home/node
+      TERM: xterm-256color
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:-pac-dev-openclaw-2026}
+    volumes:
+      - openclaw_state:/home/node/.openclaw
+    expose:
+      - "18789"
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "node -e \"require('http').get('http://127.0.0.1:18789/', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))\""
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    restart: unless-stopped
+
+  # Headless Chromium with CDP exposed for pac's puppeteer-core agent tools.
+  # OpenClaw orchestrates skills/sessions via its gateway; this container is the
+  # raw browser instance the agents drive over Chrome DevTools Protocol.
+  # Separation of concerns: orchestration ≠ browser process.
+  chromium:
+    image: chromedp/headless-shell:latest
+    container_name: pac-chromium
+    # Image's entrypoint already wires chromium → socat → :9222 by default.
+    # Don't override --remote-debugging-port; pass only the args we want layered on.
+    command:
+      - "--no-sandbox"
+      - "--disable-gpu"
+      - "--disable-dev-shm-usage"
+      - "--disable-extensions"
+      - "--disable-background-networking"
+    expose:
+      - "9222"
+    shm_size: "2gb"
+    healthcheck:
+      # Image has bash but no curl/wget. /dev/tcp built-in confirms CDP is listening.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9222' 2>/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
     restart: unless-stopped
 
   neo4j:
@@ -67,3 +133,4 @@ services:
 
 volumes:
   neo4jdata:
+  openclaw_state:

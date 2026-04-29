@@ -41,8 +41,13 @@ pandas==2.2.0
 # Browser automation (syllabus scraping)
 playwright==1.49.0
 
-# PDF parsing (syllabus extraction)
+# PDF parsing (syllabus + course materials)
 pdfplumber==0.11.0
+pypdf==5.1.0
+
+# DOCX + HTML parsing (course materials)
+python-docx==1.1.2
+beautifulsoup4==4.12.3
 
 # SSE streaming (for future chat streaming)
 sse-starlette==2.1.0

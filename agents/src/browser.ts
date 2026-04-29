@@ -4,12 +4,16 @@
  * Two separate browser instances:
  *
  * 1. getBrowser() / getPage() — used by agent tools (openclaw.ts).
- *    Tries to connect to an existing Brave/Chrome via CDP (OpenClaw) first.
- *    Falls back to launching headless Chromium in the container if CDP is unavailable.
+ *    Connects to OpenClaw via CDP. OpenClaw is the framework for ALL agent-driven
+ *    portal integrations (email, LMS, SIS). No fallback to in-container Chromium —
+ *    if OpenClaw is unreachable, agents must fail loudly so the operator can
+ *    restart the openclaw container instead of silently degrading.
  *
  * 2. getLoginBrowser() — dedicated headless Chromium instance for server-side
  *    login automation (university portal SSO capture).  Always headless, never CDP.
  *    Isolated from agent browser activity so login pages don't interfere with agent tools.
+ *    This is server-side login orchestration, not an agent tool, so it stays
+ *    on direct puppeteer-launched Chromium.
  *
  * Chrome CDP security rejects non-IP, non-localhost Host headers.
  * We DNS-resolve the CDP hostname to an IP before connecting.
@@ -39,14 +43,16 @@ async function resolveCdpUrl(raw: string): Promise<string> {
       url.hostname = address
       return url.toString()
     }
-  } catch {
-    // DNS failure — return original and let puppeteer surface the error
+  } catch (err) {
+    throw new Error(
+      `OPENCLAW_CDP_URL is set but invalid (${raw}): ${err instanceof Error ? err.message : String(err)}`,
+    )
   }
   return raw
 }
 
 // ---------------------------------------------------------------------------
-// Agent browser (CDP → headless fallback)
+// Agent browser — REQUIRES OpenClaw. No silent fallback.
 // ---------------------------------------------------------------------------
 
 let _agentBrowser: Browser | null = null
@@ -54,23 +60,40 @@ let _agentBrowser: Browser | null = null
 export async function getBrowser(): Promise<Browser> {
   if (_agentBrowser?.connected) return _agentBrowser
 
-  if (CDP_URL_RAW) {
-    try {
-      const cdpUrl = await resolveCdpUrl(CDP_URL_RAW)
-      _agentBrowser = await puppeteer.connect({ browserURL: cdpUrl, defaultViewport: null })
-      _agentBrowser.on('disconnected', () => { _agentBrowser = null })
-      return _agentBrowser
-    } catch {
-      // CDP unavailable — fall through to headless
-    }
+  if (!CDP_URL_RAW) {
+    throw new Error(
+      'OPENCLAW_CDP_URL is not set. The agent browser requires OpenClaw — ' +
+      'set OPENCLAW_CDP_URL (e.g. http://openclaw:18800) and ensure the ' +
+      'openclaw service is healthy.',
+    )
   }
 
-  _agentBrowser = await puppeteer.launch({
-    executablePath: CHROMIUM_PATH,
-    args: HEADLESS_ARGS,
-    headless: true,
+  let cdpUrl: string
+  try {
+    cdpUrl = await resolveCdpUrl(CDP_URL_RAW)
+  } catch (err) {
+    throw new Error(
+      `Cannot resolve OpenClaw CDP URL (${CDP_URL_RAW}): ` +
+      `${err instanceof Error ? err.message : String(err)}`,
+    )
+  }
+
+  try {
+    _agentBrowser = await puppeteer.connect({ browserURL: cdpUrl, defaultViewport: null })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw new Error(
+      `OpenClaw browser unavailable at ${cdpUrl} — agent operations cannot proceed. ` +
+      `Underlying error: ${msg}. ` +
+      `Check the openclaw container: 'docker compose logs openclaw' and ` +
+      `'docker compose ps openclaw'.`,
+    )
+  }
+
+  _agentBrowser.on('disconnected', () => {
+    console.warn('[browser] OpenClaw CDP disconnected — agent will reconnect on next call')
+    _agentBrowser = null
   })
-  _agentBrowser.on('disconnected', () => { _agentBrowser = null })
   return _agentBrowser
 }
 
@@ -82,7 +105,7 @@ export async function getPage(): Promise<Page> {
 }
 
 // ---------------------------------------------------------------------------
-// Login browser (always headless — isolated from agent tools)
+// Login browser — always headless (server-side SSO orchestration).
 // ---------------------------------------------------------------------------
 
 let _loginBrowser: Browser | null = null

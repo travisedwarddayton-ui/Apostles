@@ -31,6 +31,8 @@ Deduplicates by message_id — safe to call repeatedly.`,
       from_name: z.string().optional(),
       date: z.string().optional(),
       body: z.string(),
+      body_html: z.string().optional()
+        .describe('Raw HTML body (from browser_get_email_body). Stored on the node so the dashboard can re-render it inside a sandboxed iframe.'),
       snippet: z.string().optional(),
       is_read: z.boolean().optional(),
       attachments: z.array(z.object({
@@ -57,44 +59,49 @@ Deduplicates by message_id — safe to call repeatedly.`,
         embeddings = data.embeddings || []
       }
 
-      // Check existing message_ids
-      const messageIds = emails.map((e) => e.message_id)
-      const existResult = await runNeo4j(
-        `MATCH (pe:PortalEmail {student_email: $email}) WHERE pe.message_id IN $ids RETURN pe.message_id AS mid`,
-        { email: student_email, ids: messageIds },
-      )
-      const existingIds = new Set(existResult.records.map((r: any) => r.get('mid') as string))
-      const newEmails = emails.filter((e) => !existingIds.has(e.message_id))
-      if (newEmails.length === 0) return { data: JSON.stringify({ stored: 0, skipped: emails.length, message: 'All emails already stored.' }) }
-
-      // Create PortalEmail nodes
-      for (const [i, email] of newEmails.entries()) {
-        const origIdx = emails.indexOf(email)
-        const nodeId = crypto.randomUUID()
-        await runNeo4j(
+      // Upsert each email — MERGE on (student_email, message_id) so re-running
+      // with body_html populated will update an already-stored row.
+      let inserted = 0
+      let updated = 0
+      for (const [origIdx, email] of emails.entries()) {
+        const result = await runNeo4j(
           `MERGE (st:Student {email: $student_email})
-           CREATE (pe:PortalEmail {
-             id: $id, student_email: $student_email, portal_domain: $portal_domain,
-             message_id: $message_id, subject: $subject, from_addr: $from_addr,
-             from_name: $from_name, date: $date, body: $body,
-             snippet: $snippet, is_read: $is_read, embedding: $embedding,
-             synced_at: $now
-           })
-           CREATE (st)-[:HAS_PORTAL_EMAIL]->(pe)`,
+           MERGE (pe:PortalEmail {student_email: $student_email, message_id: $message_id})
+           ON CREATE SET
+             pe.id = $id,
+             pe.portal_domain = $portal_domain,
+             pe.subject = $subject, pe.from_addr = $from_addr,
+             pe.from_name = $from_name, pe.date = $date,
+             pe.body = $body, pe.body_html = $body_html,
+             pe.snippet = $snippet, pe.is_read = $is_read,
+             pe.embedding = $embedding, pe.synced_at = $now,
+             pe._created = true
+           ON MATCH SET
+             pe.body = CASE WHEN size($body) > size(coalesce(pe.body, '')) THEN $body ELSE pe.body END,
+             pe.body_html = CASE WHEN $body_html IS NOT NULL AND size($body_html) > size(coalesce(pe.body_html, '')) THEN $body_html ELSE pe.body_html END,
+             pe.snippet = coalesce(pe.snippet, $snippet),
+             pe.is_read = coalesce($is_read, pe.is_read),
+             pe.synced_at = $now,
+             pe._created = false
+           MERGE (st)-[:HAS_PORTAL_EMAIL]->(pe)
+           RETURN pe._created AS created`,
           {
-            id: nodeId, student_email, portal_domain,
+            id: crypto.randomUUID(), student_email, portal_domain,
             message_id: email.message_id, subject: email.subject,
             from_addr: email.from_addr, from_name: email.from_name || '',
             date: email.date || null, body: email.body,
+            body_html: email.body_html || null,
             snippet: email.snippet || email.body.slice(0, 500),
             is_read: email.is_read ?? true,
             embedding: embeddings[origIdx] || null,
             now: new Date().toISOString(),
           },
         )
+        const created = result.records[0]?.get('created') as boolean | undefined
+        if (created) inserted++; else updated++
       }
 
-      return { data: JSON.stringify({ stored: newEmails.length, skipped: emails.length - newEmails.length, total: emails.length }) }
+      return { data: JSON.stringify({ stored: inserted, updated, total: emails.length }) }
     } catch (err: unknown) {
       return { data: `Email store error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
     }

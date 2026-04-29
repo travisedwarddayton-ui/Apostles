@@ -1,0 +1,177 @@
+"""Local Qwen 3.6 27B client.
+
+Talks to the workbench's OpenAI-compatible HTTP server (default:
+http://172.17.0.1:8088/v1, where 172.17.0.1 is the Docker host gateway from
+inside our container network). Override with QWEN_URL.
+
+Used by the material extractor to generate per-resource summaries, concept
+lists, and prerequisite hints — the semantic-understanding layer on top of
+the LMS crawl.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from typing import Any
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+QWEN_URL = os.environ.get("QWEN_URL", "http://172.17.0.1:8088/v1")
+QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen3.6-27b")
+QWEN_TIMEOUT = float(os.environ.get("QWEN_TIMEOUT", "120"))
+
+
+class QwenError(RuntimeError):
+    pass
+
+
+async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
+               temperature: float = 0.2, json_only: bool = False) -> str:
+    """Single chat-completion call.  Returns the assistant string."""
+    payload: dict[str, Any] = {
+        "model": QWEN_MODEL,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    if json_only:
+        payload["response_format"] = {"type": "json_object"}
+
+    try:
+        async with httpx.AsyncClient(timeout=QWEN_TIMEOUT) as client:
+            r = await client.post(f"{QWEN_URL}/chat/completions", json=payload)
+            r.raise_for_status()
+            data = r.json()
+    except httpx.HTTPError as e:
+        raise QwenError(f"Qwen HTTP error: {e}") from e
+    except json.JSONDecodeError as e:
+        raise QwenError(f"Qwen non-JSON response: {e}") from e
+
+    try:
+        return data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError) as e:
+        raise QwenError(f"Qwen unexpected response shape: {data}") from e
+
+
+# Qwen 3.6 is a reasoning model — it often prepends "*Here's a thinking
+# process:" or wraps content in <think>...</think> blocks before emitting
+# the JSON object.  Strip both, then locate the outermost balanced { ... }.
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
+def _all_balanced_json_objects(text: str) -> list[str]:
+    """Return every balanced top-level {...} block in `text`, in order.
+    Brace-counts and respects strings + escapes.  Used to pick the LAST
+    block — Qwen often echoes the schema (template `{}`) before its real
+    answer, so the last block is what we want."""
+    text = _THINK_BLOCK.sub("", text)
+    blocks: list[str] = []
+    i = 0
+    while i < len(text):
+        if text[i] != "{":
+            i += 1
+            continue
+        depth = 0
+        in_string = False
+        escape = False
+        for j in range(i, len(text)):
+            ch = text[j]
+            if escape:
+                escape = False
+                continue
+            if ch == "\\" and in_string:
+                escape = True
+                continue
+            if ch == '"':
+                in_string = not in_string
+                continue
+            if in_string:
+                continue
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    blocks.append(text[i:j + 1])
+                    i = j + 1
+                    break
+        else:
+            # Unterminated — bail out
+            break
+    return blocks
+
+
+async def chat_json(messages: list[dict[str, str]], *,
+                    max_tokens: int = 1024, temperature: float = 0.2) -> dict:
+    """Same as chat() but returns parsed JSON.  Tolerates reasoning prefixes
+    and schema echoes — picks the LAST parseable balanced object in the
+    response, which is the actual answer."""
+    raw = await chat(messages, max_tokens=max_tokens, temperature=temperature, json_only=True)
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        pass
+    blocks = _all_balanced_json_objects(raw)
+    # Try blocks from last to first; prefer the largest valid parse.
+    for block in reversed(blocks):
+        try:
+            return json.loads(block)
+        except json.JSONDecodeError:
+            continue
+    raise QwenError(f"Qwen returned no parseable JSON block:\n{raw[:600]}")
+
+
+# ---------------------------------------------------------------------------
+# Material understanding — single Qwen call that returns the full bundle.
+# ---------------------------------------------------------------------------
+
+# Qwen 3.6 is a hybrid reasoning model.  Pass `/no_think` to disable the
+# reasoning preamble — without this the model burns ~1500 tokens "thinking"
+# before emitting its answer, blowing through max_tokens and returning a
+# truncated response.  See unsloth/Qwen3.6-27B docs.
+UNDERSTAND_SYSTEM = """/no_think
+You are a precise academic content analyst.  Read the course material
+and output ONLY a valid JSON object with the keys requested.  No
+reasoning, no preamble, no code fences — just the JSON object."""
+
+
+UNDERSTAND_USER_TEMPLATE = """Analyze this course material.  Output a single JSON object with these keys:
+
+- summary: a 3-sentence neutral summary of what this material covers
+- concepts: array of up to 10 objects, each with name (short canonical term) and description (one sentence)
+- prerequisites: array of up to 5 short terms a student should already know
+- learning_objectives: array of up to 5 short bullet objectives
+- material_kind: one of lecture, reading, assignment, syllabus, exam, reference, other
+
+Course: {course_title}
+Material title: {material_title}
+
+Content:
+---
+{content}
+---
+
+Respond with ONLY the JSON object, nothing else."""
+
+
+async def understand_material(*, course_title: str, material_title: str,
+                              content: str, max_chars: int = 12000) -> dict:
+    """Run Qwen on a material's text and return summary/concepts/etc."""
+    truncated = content[:max_chars] if len(content) > max_chars else content
+    messages = [
+        {"role": "system", "content": UNDERSTAND_SYSTEM},
+        {
+            "role": "user",
+            "content": UNDERSTAND_USER_TEMPLATE.format(
+                course_title=course_title or "(unknown)",
+                material_title=material_title or "(untitled)",
+                content=truncated,
+            ),
+        },
+    ]
+    return await chat_json(messages, max_tokens=2500, temperature=0.15)

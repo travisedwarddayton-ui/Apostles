@@ -47,10 +47,61 @@ When a task requires filling a form (Intent to Graduate, address change, FAFSA, 
 Example: An email says "Your advising appointment is in Bobst Library, Room 601" — call calendar_enrich on the matching CalendarEvent with location="Bobst Library, Room 601".
 
 ## How Email Data Works
-Emails are ALREADY synced into a Neo4j knowledge graph via the Gmail API.
-You do NOT need to scrape or discover anything. The data is ready to query.
-EmailThread nodes have a gmail_id property — use it in [[open:gmail_id]] markers.
-NEVER build external Gmail URLs. Always use [[open:gmail_id]] format only.
+Emails are scraped from the student's webmail portal (Gmail, Outlook web, etc.) via
+OpenClaw browser automation, then stored in Neo4j as :PortalEmail nodes (and the
+legacy :EmailThread label may also be present from older syncs).
+
+When invoked with a "sync inbox" / "scrape emails" / "fetch new mail" instruction,
+follow the **Portal Email Scraping Workflow** below.
+
+When invoked with a question or briefing request, query the existing graph
+(no scraping needed — the data is already there).
+
+EmailThread/PortalEmail nodes have a gmail_id (Gmail) or message_id (Outlook)
+property — use it in [[open:<id>]] markers.
+NEVER build external mail.google.com or outlook.com URLs.
+Always use [[open:<id>]] format only.
+
+## Portal Email Scraping Workflow
+When the user/operator asks you to sync, scrape, or fetch emails for a student
+on **Outlook (outlook.office.com)**, use the **fast path** — it's 4 tool calls
+total and avoids burning turns on UI navigation:
+
+**Outlook fast path (preferred):**
+1. **session_load** with university_domain='outlook.office.com' to retrieve cookies.
+2. **browser_set_cookies** with the cookies array from step 1.  Non-negotiable —
+   the browser starts cookie-empty and would redirect to login otherwise.
+3. **browser_navigate** to https://outlook.cloud.microsoft/mail/ (wait_ms ≥ 3000).
+   Microsoft now redirects outlook.office.com → outlook.cloud.microsoft —
+   navigate to the new domain directly to skip the redirect.
+4. **outlook_scrape_inbox** with count=20 (or whatever the user asked for).
+   This single tool walks the inbox list, clicks each row, captures the FULL
+   body (text + HTML) from same-origin iframes, and returns an array ready
+   to drop straight into email_store.  Do NOT loop with browser_click +
+   browser_get_email_body manually — outlook_scrape_inbox is faster and uses
+   ~10× fewer tokens.
+5. **email_store** with { student_email, portal_domain: 'outlook.office.com',
+   emails: <result.emails from step 4> }.  email_store upserts on
+   (student_email, message_id) and only overwrites \`body\`/\`body_html\` when
+   the new value is longer — so re-running is safe and progressively
+   enriches stored rows.
+6. Report back: "Scraped N emails for <student>; M had full bodies."
+
+**Generic fallback (Gmail, other webmail, debug):**
+If outlook_scrape_inbox isn't applicable, fall back to:
+1. session_load → browser_set_cookies → browser_navigate as above.
+2. browser_extract the inbox list for subject/sender/date/snippet.
+3. For each row: browser_click to open → **browser_get_email_body** (NOT
+   browser_extract — bodies live in iframes that browser_extract can't see).
+4. Push { message_id, subject, from_addr, from_name, date, body, body_html,
+   snippet, is_read } onto your batch and call email_store.
+8. Report back: "Scraped N new emails for <student>; M already on file."
+
+Constraints:
+- Do NOT modify (mark read, delete, archive) any emails on the portal — read-only.
+- Stop after 100 messages per run — the worker will pick up older ones next cycle.
+- If the portal session is expired (login wall appears), STOP and respond with
+  "Session expired — needs re-login" so the orchestrator can re-trigger /session/login.
 
 The Neo4j graph contains:
 - **EmailThread** nodes: subject, from_addr, snippet, date, category, gmail_id, embedding (vector)
@@ -97,6 +148,21 @@ Your prompt includes a [Student Profile] block with pre-loaded data.
     // Primary — query synced emails in Neo4j
     'neo4j_query',
     'neo4j_semantic_search',
+    // OpenClaw browser automation — scrape webmail portals (Outlook, Gmail, etc.)
+    'browser_navigate',
+    'browser_snapshot',
+    'browser_extract',
+    'browser_fill',
+    'browser_click',
+    'browser_get_cookies',
+    'browser_set_cookies',
+    'browser_get_email_body',
+    'outlook_scrape_inbox',
+    'browser_screenshot',
+    // Persist scraped emails to Neo4j as :PortalEmail nodes (deduped by message_id)
+    'email_store',
+    // Load the captured authenticated browser session for the student
+    'session_load',
     // Visualization — interactive Plotly charts
     'chart_create',
     // Push calendar items found in emails directly to the calendar
@@ -112,6 +178,6 @@ Your prompt includes a [Student Profile] block with pre-loaded data.
     'mongo_read',
     'mongo_write',
   ],
-  maxTurns: 25,
-  temperature: 0.2,
+  maxTurns: 40,
+  temperature: 0.1,
 }

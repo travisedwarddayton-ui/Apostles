@@ -28,6 +28,8 @@ KNOWN_PROVIDERS = {
     "yahoo.com": None,  # not supported yet
     "wgu.edu": "google",  # Google Workspace behind Mimecast gateway
     "nyu.edu": "google",  # Google Workspace behind Proofpoint gateway
+    "ut.edu": "microsoft",  # University of Tampa — Microsoft 365 (Outlook), SSO via Okta
+    "spartans.ut.edu": "microsoft",  # UT student email subdomain
 }
 
 

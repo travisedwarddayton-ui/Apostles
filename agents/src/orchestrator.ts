@@ -38,6 +38,9 @@ import {
   browserDownloadTool,
   browserScreenshotTool,
   browserGetCookiesTool,
+  browserSetCookiesTool,
+  browserGetEmailBodyTool,
+  outlookScrapeInboxTool,
   skillSaveTool,
   skillLoadTool,
   skillListTool,
@@ -86,6 +89,9 @@ toolRegistry.register(browserClickTool)
 toolRegistry.register(browserDownloadTool)
 toolRegistry.register(browserScreenshotTool)
 toolRegistry.register(browserGetCookiesTool)
+toolRegistry.register(browserSetCookiesTool)
+toolRegistry.register(browserGetEmailBodyTool)
+toolRegistry.register(outlookScrapeInboxTool)
 
 // Skill learning
 toolRegistry.register(skillSaveTool)
@@ -176,7 +182,22 @@ export async function invoke(params: {
 ${params.message}`
 
   const agent = createAgent(agentName)
-  const result = await agent.run(contextPrompt)
+  let result: { output?: string; tokenUsage?: { input_tokens: number; output_tokens: number } }
+  try {
+    result = await agent.run(contextPrompt)
+  } catch (err: unknown) {
+    const stack = err instanceof Error ? (err.stack ?? err.message) : String(err)
+    console.error(`[orchestrator] agent.run threw for ${agentName}:`, stack)
+    return {
+      response: `Agent error: ${err instanceof Error ? err.message : String(err)}`,
+      agent: agentName,
+      tokens: 0,
+    }
+  }
+
+  if (!result || !result.output) {
+    console.warn(`[orchestrator] agent.run returned empty output for ${agentName}. Raw result:`, JSON.stringify(result).slice(0, 1000))
+  }
 
   return {
     response: result.output || 'I could not generate a response.',

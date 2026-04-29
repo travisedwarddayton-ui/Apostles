@@ -1214,7 +1214,11 @@ body {
    EMAIL MODAL — read + reply inline
    ========================================================================= */
 
-.email-modal {
+/* Legacy Gmail modal — scoped to its ID so the rules don't bleed into the
+   new cao-style overlay (which uses class .email-modal nested inside an
+   .email-modal-overlay).  Without this scoping the cascade pinned the new
+   modal to the viewport edges. */
+#email-modal {
     position: fixed;
     inset: 0;
     z-index: 9999;
@@ -1222,13 +1226,13 @@ body {
     align-items: center;
     justify-content: center;
 }
-.email-modal-backdrop {
+#email-modal .email-modal-backdrop {
     position: absolute;
     inset: 0;
     background: rgba(0,0,0,0.6);
     backdrop-filter: blur(4px);
 }
-.email-modal-panel {
+#email-modal .email-modal-panel {
     position: relative;
     background: #1e1e2e;
     border: 1px solid rgba(255,255,255,0.1);
@@ -2577,3 +2581,585 @@ body {
 }
 .brightspace-connect-btn:hover { background: #3a7ec9; }
 .brightspace-connect-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   Email agent UI — ported from cao-agent-platform.
+   Provides: modal email-reader + reply UI, topbar account dropdown,
+   sidebar email badge, briefing progress bar, and clickable email rows.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Topbar account dropdown ─────────────────────────────────────────────── */
+.topbar-account {
+    margin-left: auto;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+    padding: 4px 10px;
+    border-radius: 8px;
+    transition: background 0.15s;
+}
+.topbar-account:hover { background: rgba(255, 255, 255, 0.06); }
+.account-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 300px;
+    background: #151a24;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.4);
+    z-index: 100;
+    overflow: hidden;
+}
+.account-menu.open { display: block; animation: fadeUp 0.15s ease; }
+@keyframes fadeUp {
+    from { opacity: 0; transform: translateY(-4px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+.account-menu-header {
+    padding: 12px 16px 8px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: rgba(255, 255, 255, 0.3);
+}
+.account-menu-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 16px; transition: background 0.1s;
+}
+.account-menu-item:hover { background: rgba(255, 255, 255, 0.04); }
+.account-menu-item-icon {
+    width: 32px; height: 32px; border-radius: 8px;
+    background: rgba(155, 135, 245, 0.15);
+    color: #9b87f5;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.85rem; flex-shrink: 0;
+}
+.account-menu-item-connected .account-menu-item-icon {
+    background: rgba(52, 211, 153, 0.15);
+    color: #34d399;
+}
+.account-menu-item-info { display: flex; flex-direction: column; min-width: 0; }
+.account-menu-item-label {
+    font-size: 0.82rem; font-weight: 600; color: rgba(255, 255, 255, 0.85);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.account-menu-item-email {
+    font-size: 0.72rem; color: rgba(255, 255, 255, 0.35);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.account-menu-item-biz {
+    font-size: 0.68rem; color: #9b87f5; opacity: 0.7;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.account-menu-item-status {
+    margin-left: auto; font-size: 0.65rem; font-weight: 600;
+    padding: 2px 8px; border-radius: 10px; flex-shrink: 0;
+}
+.account-menu-item-status.connected   { background: rgba(52, 211, 153, 0.15); color: #34d399; }
+.account-menu-item-status.disconnected { background: rgba(248, 113, 113, 0.15); color: #f87171; }
+.account-menu-item-disconnect {
+    background: rgba(248, 113, 113, 0.10);
+    border: 1px solid rgba(248, 113, 113, 0.25);
+    color: #f87171; cursor: pointer;
+    width: 22px; height: 22px; padding: 0; margin-left: 8px;
+    font-size: 0.78rem; line-height: 1; border-radius: 50%; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: all 0.15s;
+}
+.account-menu-item-disconnect:hover {
+    background: rgba(248, 113, 113, 0.30); border-color: #f87171; color: #fff;
+}
+.account-menu-add-group { display: flex; flex-direction: column; }
+.account-menu-add {
+    display: block; padding: 8px 16px; color: #9b87f5;
+    text-decoration: none; font-size: 0.82rem; font-weight: 600;
+    transition: background 0.1s;
+}
+.account-menu-add:hover { background: rgba(155, 135, 245, 0.08); }
+.account-menu-add-outlook { color: #4da6ff; }
+.account-menu-add-outlook:hover { background: rgba(0, 120, 212, 0.1); }
+.account-menu-divider { height: 1px; background: rgba(255, 255, 255, 0.06); margin: 4px 0; }
+.account-menu-signout {
+    display: block; padding: 10px 16px; color: rgba(255, 255, 255, 0.4);
+    text-decoration: none; font-size: 0.78rem; transition: all 0.15s;
+}
+.account-menu-signout:hover { color: #f87171; background: rgba(248, 113, 113, 0.06); }
+.account-menu-empty {
+    padding: 10px 16px; font-size: 0.8rem; color: rgba(255, 255, 255, 0.25);
+}
+
+/* ── Sidebar agent badge (unread/urgent count) ───────────────────────────── */
+.agent-badge {
+    margin-left: auto;
+    min-width: 18px; height: 18px; padding: 0 5px;
+    background: #f87171; color: white;
+    font-size: 0.65rem; font-weight: 700;
+    border-radius: 9px;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+}
+
+/* ── Inbox briefing — staged progress ────────────────────────────────────── */
+.email-progress {
+    display: flex; flex-direction: column; gap: 0.5rem;
+    width: min(420px, 100%);
+}
+.email-progress-label {
+    font-size: 0.85rem; color: rgba(255, 255, 255, 0.7);
+    font-style: italic; min-height: 1.1em;
+    transition: color 0.2s ease;
+}
+.email-progress-bar {
+    width: 100%; height: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 2px; overflow: hidden;
+}
+.email-progress-fill {
+    height: 100%; width: 2%;
+    background: linear-gradient(90deg, #f47a7a, #f0a500);
+    border-radius: 2px; transition: width 0.4s ease;
+}
+
+/* ── Clickable email rows in briefing ────────────────────────────────────── */
+.email-row-clickable {
+    cursor: pointer;
+    padding: 6px 8px; margin: 2px -8px;
+    border-radius: 8px; transition: background 0.15s;
+}
+.email-row-clickable:hover { background: rgba(255, 255, 255, 0.06); }
+
+/* ── Email modal — scoped under .email-modal-overlay so the legacy Gmail
+   #email-modal CSS at the top of this file (position:fixed; inset:0; etc.)
+   does not bleed into the new cao-ported modal. ─────────────────────────── */
+.email-modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0, 0, 0, 0.6); z-index: 9999;
+    align-items: center; justify-content: center;
+    padding: 1rem;
+}
+.email-modal-overlay.open { display: flex; }
+.email-modal-overlay .email-modal {
+    position: relative; inset: auto;       /* override any cascading position from #email-modal */
+    background: #1e1e2e;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+    width: 100%; max-width: 720px; max-height: 88vh;
+    display: flex; flex-direction: column;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+    overflow: hidden;
+}
+.email-modal-overlay .email-modal-header {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 1rem;
+    padding: 1.25rem 1.5rem 1rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    flex-shrink: 0;
+    background: rgba(124, 92, 255, 0.05);
+}
+.email-modal-overlay .email-modal-meta {
+    flex: 1; min-width: 0;
+    padding: 0;
+}
+.email-modal-overlay .email-modal-subject {
+    padding: 0;
+    font-size: 1.05rem; font-weight: 700; color: white;
+    margin-bottom: 0.4rem;
+    line-height: 1.4;
+    white-space: normal; overflow: visible; text-overflow: clip;
+    word-break: break-word;
+}
+.email-modal-overlay .email-modal-from {
+    padding: 0;
+    font-size: 0.85rem; color: rgba(255, 255, 255, 0.7);
+    margin-bottom: 0.15rem;
+}
+.email-modal-overlay .email-modal-date {
+    font-size: 0.78rem; color: rgba(255, 255, 255, 0.4);
+}
+.email-modal-overlay .email-modal-close {
+    background: none; border: none;
+    color: rgba(255, 255, 255, 0.4);
+    font-size: 1.2rem; cursor: pointer;
+    padding: 4px 10px; border-radius: 6px;
+    flex-shrink: 0;
+    transition: color 0.15s, background 0.15s;
+}
+.email-modal-overlay .email-modal-close:hover {
+    color: white; background: rgba(255, 255, 255, 0.08);
+}
+.email-modal-overlay .email-modal-body {
+    padding: 1.25rem 1.5rem;
+    font-size: 0.9rem; line-height: 1.65;
+    color: rgba(255, 255, 255, 0.85);
+    overflow-y: auto; flex: 1;
+    white-space: normal;
+    word-break: break-word;
+    background: rgba(0, 0, 0, 0.15);
+    border: 0;
+}
+.email-modal-overlay .email-modal-body iframe {
+    width: 100%; min-height: 320px; border: 0;
+    background: white; border-radius: 8px;
+}
+.email-body-iframe {
+    display: block;
+    width: 100%;
+    min-height: 320px;
+    height: 320px;
+    border: 0;
+    background: #fafafa;
+    border-radius: 10px;
+}
+.email-body-text {
+    font-size: 0.92rem;
+    line-height: 1.65;
+    color: rgba(255, 255, 255, 0.88);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.email-modal-overlay .email-modal-reply {
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 1rem 1.5rem 1.25rem;
+    flex-shrink: 0;
+    display: flex; flex-direction: column; gap: 0.7rem;
+    background: rgba(0, 0, 0, 0.2);
+}
+.email-modal-overlay .email-reply-toolbar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.85rem;
+    margin-bottom: 0;
+}
+.email-modal-overlay .email-reply-label {
+    font-size: 0.7rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.45);
+}
+.email-modal-overlay .email-draft-btn {
+    background: rgba(155, 135, 245, 0.12);
+    border: 1px solid rgba(155, 135, 245, 0.3);
+    color: #b9a8ff;
+    font-size: 0.78rem; font-weight: 600;
+    padding: 6px 14px; border-radius: 6px;
+    cursor: pointer; font-family: inherit;
+    transition: all 0.15s;
+    display: inline-flex; align-items: center; gap: 0.35rem;
+}
+.email-modal-overlay .email-draft-btn:hover {
+    background: rgba(155, 135, 245, 0.25);
+    color: white;
+}
+.email-modal-overlay .email-draft-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.email-modal-overlay .email-reply-textarea {
+    display: block;
+    width: 100%; box-sizing: border-box;
+    min-height: 110px; max-height: 220px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px; color: white;
+    font-family: inherit; font-size: 0.9rem; line-height: 1.55;
+    padding: 0.75rem 0.9rem; resize: vertical; outline: none;
+    transition: border-color 0.15s;
+}
+.email-modal-overlay .email-reply-textarea:focus {
+    border-color: rgba(155, 135, 245, 0.55);
+}
+.email-modal-overlay .email-reply-actions {
+    display: flex; align-items: center; justify-content: flex-end;
+    gap: 1rem;
+}
+.email-modal-overlay .email-send-btn {
+    background: #7c5cff; color: white; border: none;
+    border-radius: 8px; padding: 9px 26px;
+    font-size: 0.9rem; font-weight: 700; font-family: inherit;
+    cursor: pointer; transition: opacity 0.15s, background 0.15s;
+}
+.email-modal-overlay .email-send-btn:hover { background: #8b6dff; }
+.email-modal-overlay .email-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.email-modal-overlay .email-send-status {
+    font-size: 0.8rem; color: rgba(255, 255, 255, 0.55);
+}
+.email-modal-overlay .email-send-status.success { color: #34d399; }
+.email-modal-overlay .email-send-status.error   { color: #f87171; }
+
+/* ── Brightspace / LMS Knowledge panel — concept cloud + material summaries
+   from the Qwen-powered extractor. ─────────────────────────────────────── */
+.brightspace-knowledge {
+    background: rgba(124, 92, 255, 0.04);
+    border: 1px solid rgba(124, 92, 255, 0.18);
+    border-radius: 12px;
+    padding: 0.85rem 1rem 1rem;
+    margin: 0 0 1rem;
+}
+.brightspace-knowledge .bk-header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.6rem;
+    margin-bottom: 0.65rem;
+}
+.brightspace-knowledge .bk-title {
+    font-size: 0.78rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    color: #b9a8ff;
+}
+.brightspace-knowledge .bk-extract-btn {
+    background: rgba(124, 92, 255, 0.20);
+    border: 1px solid rgba(124, 92, 255, 0.45);
+    color: #d6c8ff; font-size: 0.74rem; font-weight: 600;
+    padding: 5px 12px; border-radius: 6px;
+    cursor: pointer; font-family: inherit;
+    transition: background 0.15s;
+}
+.brightspace-knowledge .bk-extract-btn:hover {
+    background: rgba(124, 92, 255, 0.35);
+}
+.brightspace-knowledge .bk-extract-btn:disabled {
+    opacity: 0.6; cursor: not-allowed;
+}
+.brightspace-knowledge .bk-empty {
+    font-size: 0.82rem; color: rgba(255, 255, 255, 0.55);
+    line-height: 1.5;
+    padding: 0.5rem 0;
+}
+.brightspace-knowledge .bk-section-label {
+    font-size: 0.68rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.4);
+    margin: 0.85rem 0 0.4rem;
+}
+.brightspace-knowledge .bk-concept-cloud {
+    display: flex; flex-wrap: wrap; gap: 6px;
+    align-items: baseline;
+}
+.brightspace-knowledge .bk-chip {
+    background: rgba(124, 92, 255, 0.10);
+    border: 1px solid rgba(124, 92, 255, 0.35);
+    color: #c9b9ff;
+    padding: 3px 9px; border-radius: 999px;
+    font-size: 0.78rem; line-height: 1.3;
+    cursor: default; white-space: nowrap;
+    transition: background 0.15s;
+}
+.brightspace-knowledge .bk-chip:hover {
+    background: rgba(124, 92, 255, 0.20);
+}
+.brightspace-knowledge .bk-chip-count {
+    margin-left: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.6);
+    padding: 0 5px; border-radius: 6px;
+    font-size: 0.62em;
+}
+.brightspace-knowledge .bk-materials {
+    display: flex; flex-direction: column; gap: 8px;
+}
+.brightspace-knowledge .bk-material {
+    background: rgba(0, 0, 0, 0.18);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 8px;
+    padding: 0.55rem 0.7rem 0.65rem;
+}
+.brightspace-knowledge .bk-material-head {
+    display: flex; align-items: center; gap: 0.5rem;
+    margin-bottom: 0.3rem;
+}
+.brightspace-knowledge .bk-kind {
+    font-size: 0.62rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    padding: 1px 7px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.55);
+}
+.brightspace-knowledge .bk-kind-lecture     { background: rgba(155, 135, 245, 0.18); color: #b9a8ff; }
+.brightspace-knowledge .bk-kind-reading     { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; }
+.brightspace-knowledge .bk-kind-assignment  { background: rgba(248, 113, 113, 0.15); color: #fca5a5; }
+.brightspace-knowledge .bk-kind-syllabus    { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
+.brightspace-knowledge .bk-kind-exam        { background: rgba(239, 68, 68, 0.18); color: #fb7185; }
+.brightspace-knowledge .bk-kind-reference   { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
+.brightspace-knowledge .bk-material-title {
+    font-size: 0.85rem; font-weight: 600;
+    color: white;
+    text-decoration: none;
+    overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; flex: 1; min-width: 0;
+}
+.brightspace-knowledge a.bk-material-title:hover { color: #b9a8ff; }
+.brightspace-knowledge .bk-material-summary {
+    font-size: 0.78rem; line-height: 1.5;
+    color: rgba(255, 255, 255, 0.7);
+    margin-bottom: 0.35rem;
+}
+.brightspace-knowledge .bk-objectives {
+    display: flex; flex-wrap: wrap; gap: 4px;
+    margin-top: 0.35rem;
+}
+.brightspace-knowledge .bk-obj {
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 1px 7px; border-radius: 4px;
+    font-size: 0.7rem; line-height: 1.4;
+}
+
+/* ── Re-auth banner (shown when an account's OAuth token expired) ────────── */
+.reauth-banner {
+    display: flex; align-items: center; gap: 0.75rem;
+    background: rgba(240, 165, 0, 0.1);
+    border: 1px solid rgba(240, 165, 0, 0.3);
+    border-radius: 10px;
+    padding: 0.75rem 1rem; margin: 0.5rem 0 1rem;
+    font-size: 0.83rem; flex-wrap: wrap;
+}
+.reauth-icon { font-size: 1.1rem; flex-shrink: 0; }
+.reauth-text { flex: 1; color: rgba(255, 255, 255, 0.85); min-width: 200px; }
+.reauth-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.reauth-link {
+    background: rgba(240, 165, 0, 0.15);
+    border: 1px solid rgba(240, 165, 0, 0.4);
+    color: #f0a500; padding: 4px 12px; border-radius: 6px;
+    text-decoration: none; font-weight: 600; font-size: 0.78rem;
+    white-space: nowrap; transition: background 0.15s;
+}
+.reauth-link:hover { background: rgba(240, 165, 0, 0.28); }
+.reauth-dismiss {
+    background: none; border: none;
+    color: rgba(255, 255, 255, 0.3); cursor: pointer;
+    font-size: 0.9rem; padding: 2px 6px; border-radius: 4px;
+    flex-shrink: 0;
+}
+.reauth-dismiss:hover { color: white; background: rgba(255, 255, 255, 0.08); }
+
+/* ── CEO briefing — summary line + account chips ─────────────────────────── */
+.email-briefing-summary {
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.7);
+    margin: 0.25rem 0 0.75rem;
+    letter-spacing: 0.01em;
+}
+.email-empty-hint {
+    font-size: 0.78rem;
+    color: rgba(255, 255, 255, 0.4);
+    margin-top: 0.25rem;
+}
+.email-account-chips {
+    display: flex; flex-wrap: wrap; gap: 0.35rem;
+    margin: 0 0 0.85rem;
+}
+.email-account-chip {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    background: rgba(124, 92, 255, 0.10);
+    border: 1px solid rgba(124, 92, 255, 0.25);
+    color: #b9a8ff;
+    font-size: 0.72rem; font-weight: 600;
+    padding: 3px 9px; border-radius: 999px;
+    white-space: nowrap;
+}
+.email-account-chip i { font-size: 0.78rem; }
+
+/* ── CEO briefing — tiered sections (urgent / high / normal) ─────────────── */
+.email-tier {
+    margin: 0 0 1.25rem;
+    border-radius: 14px;
+    padding: 0.85rem 1rem 1rem;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+}
+.email-tier-urgent { border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.06); }
+.email-tier-high   { border-color: rgba(240, 165, 0, 0.30);  background: rgba(240, 165, 0, 0.05); }
+.email-tier-normal { border-color: rgba(255, 255, 255, 0.06); }
+.email-tier-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 0.15rem 0.65rem;
+    margin-bottom: 0.55rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.email-tier-urgent .email-tier-header { border-bottom-color: rgba(248, 113, 113, 0.20); }
+.email-tier-high   .email-tier-header { border-bottom-color: rgba(240, 165, 0, 0.20); }
+.email-tier-title {
+    font-size: 0.72rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.7);
+}
+.email-tier-urgent .email-tier-title { color: #f87171; }
+.email-tier-high   .email-tier-title { color: #f0a500; }
+.email-tier-count {
+    font-size: 0.7rem; font-weight: 700;
+    color: rgba(255, 255, 255, 0.5);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 1px 8px; border-radius: 999px;
+}
+.email-tier-rows {
+    display: flex; flex-direction: column;
+    gap: 0.65rem;
+}
+
+/* ── Email row — used inside each tier ───────────────────────────────────── */
+.email-row {
+    display: grid;
+    grid-template-columns: 22px 1fr auto;
+    gap: 0.7rem;
+    padding: 0.75rem 0.85rem;
+    border-radius: 10px;
+    background: rgba(15, 10, 30, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    align-items: flex-start;
+}
+.email-row + .email-row { /* belt-and-suspenders separation if gap collapses */ }
+.email-row-clickable { cursor: pointer; }
+.email-row-clickable:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.10);
+}
+.email-row-urgent {
+    border-left: 3px solid rgba(248, 113, 113, 0.75);
+    padding-left: 0.7rem;
+}
+.email-row-high {
+    border-left: 3px solid rgba(240, 165, 0, 0.7);
+    padding-left: 0.7rem;
+}
+.email-row-num {
+    font-size: 0.7rem; font-weight: 700;
+    color: rgba(255, 255, 255, 0.35);
+    text-align: right; padding-top: 2px;
+}
+.email-row-main { min-width: 0; }
+.email-row-subject {
+    font-size: 0.86rem; font-weight: 600; color: white;
+    margin-bottom: 0.15rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.email-row-from {
+    font-size: 0.74rem; color: rgba(255, 255, 255, 0.5);
+    margin-bottom: 0.2rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.email-row-snippet {
+    font-size: 0.78rem; color: rgba(255, 255, 255, 0.6);
+    line-height: 1.45;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.email-row-action {
+    margin-top: 0.35rem;
+    font-size: 0.74rem; font-weight: 600;
+    color: #b9a8ff;
+    display: inline-flex; align-items: center; gap: 0.3rem;
+}
+.email-row-meta {
+    display: flex; flex-direction: column; align-items: flex-end;
+    gap: 0.35rem; flex-shrink: 0;
+}
+.email-row-date {
+    font-size: 0.7rem; color: rgba(255, 255, 255, 0.4);
+    white-space: nowrap;
+}
+.email-row-unread-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #7c5cff;
+    box-shadow: 0 0 0 2px rgba(124, 92, 255, 0.18);
+}
