@@ -2264,10 +2264,40 @@ function brightspaceRenderTree(data) {
 function brightspaceAssignmentRow(a) {
     const due = a.due_date ? `<span class="brightspace-asgn-due">${fmtLmsDate(a.due_date)}</span>` : '';
     const pts = a.points ? `<span class="brightspace-asgn-pts">${a.points}pts</span>` : '';
+
+    // RAG-readiness dot — green if Qwen extracted real content, amber if
+    // we synthesized from the title (still chat-able), grey if not yet.
+    let ragBadge = '';
+    if (a.has_summary && !a.synthesized) {
+        ragBadge = `<span class="brightspace-asgn-rag rag-real" title="Ready to chat — full semantic extraction"></span>`;
+    } else if (a.has_summary && a.synthesized) {
+        ragBadge = `<span class="brightspace-asgn-rag rag-synth" title="Ready to chat — synthesized from title + course context (no native description)"></span>`;
+    } else if (a.processed_at) {
+        ragBadge = `<span class="brightspace-asgn-rag rag-empty" title="Processed but had no content"></span>`;
+    } else {
+        ragBadge = `<span class="brightspace-asgn-rag rag-pending" title="Not yet processed"></span>`;
+    }
+
+    // Grade badge — surface submission_score when present.
+    let gradeBadge = '';
+    if (a.submission_score !== null && a.submission_score !== undefined && a.points) {
+        const pct = Math.round((a.submission_score / a.points) * 100);
+        const cls = pct >= 90 ? 'rag-grade-a' : pct >= 80 ? 'rag-grade-b' : pct >= 70 ? 'rag-grade-c' : 'rag-grade-low';
+        gradeBadge = `<span class="brightspace-asgn-grade ${cls}" title="${a.submission_score}/${a.points}">${pct}%</span>`;
+    }
+
+    const conceptHint = a.concept_count
+        ? `<span class="brightspace-asgn-concepts" title="${a.concept_count} concept${a.concept_count !== 1 ? 's' : ''} extracted">${a.concept_count}c</span>`
+        : '';
+
     return `
         <div class="brightspace-assignment" onclick="brightspaceOpenAssignment('${esc(a.lms_id)}', '${esc(a.title)}')">
-            <div class="brightspace-asgn-title">${esc(a.title)}</div>
-            <div class="brightspace-asgn-meta">${due}${pts}</div>
+            <div class="brightspace-asgn-row-top">
+                ${ragBadge}
+                <div class="brightspace-asgn-title">${esc(a.title)}</div>
+                ${gradeBadge}
+            </div>
+            <div class="brightspace-asgn-meta">${due}${pts}${conceptHint}</div>
         </div>
     `;
 }

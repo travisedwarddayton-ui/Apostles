@@ -166,15 +166,24 @@ async def get_course_detail(lms_id: str, request: Request):
         course = dict(r)
         course["color"] = course.get("color") or "#4A90D9"
 
+        # Pre-compute concept count per assignment via a sub-query so we can
+        # render a "RAG-ready" indicator without a per-row round-trip.
         mod_result = s.run(
             """
             MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_MODULE]->(m:LMSModule)
             OPTIONAL MATCH (m)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
-            WITH m, a ORDER BY a.due_date ASC
+            OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
+            WITH m, a, count(DISTINCT k) AS concept_count ORDER BY a.due_date ASC
             WITH m, collect(
                 CASE WHEN a IS NOT NULL THEN {
                     lms_id: a.lms_id, title: a.title, due_date: a.due_date,
-                    points: a.points, html_url: a.html_url, description: a.description
+                    points: a.points, html_url: a.html_url, description: a.description,
+                    has_summary: (a.summary IS NOT NULL AND a.summary <> ''),
+                    synthesized: coalesce(a.synthesized, false),
+                    processed_at: a.processed_at,
+                    submission_score: a.submission_score,
+                    submission_workflow: a.submission_workflow,
+                    concept_count: concept_count
                 } END
             ) AS assignments
             RETURN m.lms_id AS lms_id, m.title AS title, m.position AS position,
@@ -190,9 +199,17 @@ async def get_course_detail(lms_id: str, request: Request):
             """
             MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
             WHERE NOT EXISTS { ()-[:HAS_ASSIGNMENT]->(a)<-[:HAS_MODULE]-() }
+            OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
+            WITH a, count(DISTINCT k) AS concept_count
             RETURN a.lms_id AS lms_id, a.title AS title,
                    a.due_date AS due_date, a.points AS points,
-                   a.html_url AS html_url, a.description AS description
+                   a.html_url AS html_url, a.description AS description,
+                   (a.summary IS NOT NULL AND a.summary <> '') AS has_summary,
+                   coalesce(a.synthesized, false) AS synthesized,
+                   a.processed_at AS processed_at,
+                   a.submission_score AS submission_score,
+                   a.submission_workflow AS submission_workflow,
+                   concept_count
             ORDER BY a.due_date ASC
             """,
             lms_id=lms_id,

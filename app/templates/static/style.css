@@ -2315,10 +2315,41 @@ body {
 .brightspace-assignment:hover { background: #1a1628; border-left-color: #3a3a6a; }
 .brightspace-assignment-active { background: #1e1c38 !important; border-left-color: #5a6ae0 !important; }
 
-.brightspace-asgn-title { font-size: 12px; color: #c0c0e0; line-height: 1.3; }
-.brightspace-asgn-meta { display: flex; gap: 8px; font-size: 11px; color: #555; }
+.brightspace-asgn-row-top {
+    display: flex; align-items: center; gap: 6px;
+    min-width: 0;
+}
+.brightspace-asgn-title { font-size: 12px; color: #c0c0e0; line-height: 1.3; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.brightspace-asgn-meta { display: flex; gap: 8px; font-size: 11px; color: #555; padding-left: 16px; }
 .brightspace-asgn-due { color: #c06030; }
 .brightspace-asgn-pts { color: #50a050; }
+
+/* RAG-readiness dot — at a glance, can the student chat with this? */
+.brightspace-asgn-rag {
+    width: 8px; height: 8px; border-radius: 50%;
+    flex-shrink: 0; cursor: help;
+}
+.brightspace-asgn-rag.rag-real    { background: #6ee7b7; box-shadow: 0 0 6px rgba(110,231,183,0.4); }
+.brightspace-asgn-rag.rag-synth   { background: #fcd34d; box-shadow: 0 0 4px rgba(252,211,77,0.3); }
+.brightspace-asgn-rag.rag-empty   { background: #555; }
+.brightspace-asgn-rag.rag-pending { background: #2a2a3a; border: 1px dashed #444; }
+
+/* Grade badge — surfaces the student's score percentage. */
+.brightspace-asgn-grade {
+    font-size: 10px; font-weight: 700;
+    padding: 1px 6px; border-radius: 999px;
+    flex-shrink: 0; font-variant-numeric: tabular-nums;
+}
+.brightspace-asgn-grade.rag-grade-a    { background: rgba(110,231,183,0.18); color: #6ee7b7; }
+.brightspace-asgn-grade.rag-grade-b    { background: rgba(155,135,245,0.18); color: #b9a8ff; }
+.brightspace-asgn-grade.rag-grade-c    { background: rgba(252,211,77,0.18);  color: #fcd34d; }
+.brightspace-asgn-grade.rag-grade-low  { background: rgba(248,113,113,0.18); color: #fca5a5; }
+
+/* Concept count chip — small hint of how rich the extraction is. */
+.brightspace-asgn-concepts {
+    color: #b9a8ff;
+    font-variant-numeric: tabular-nums;
+}
 
 .brightspace-no-items { padding: 6px 14px 6px 28px; font-size: 11px; color: #444; font-style: italic; }
 
