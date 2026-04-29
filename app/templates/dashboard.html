@@ -1935,19 +1935,163 @@ function brightspaceAssignmentRow(a) {
 async function brightspaceOpenAssignment(lmsId, title) {
     brightspaceActiveAssignment = lmsId;
     const panel = document.getElementById('brightspace-resource-panel');
-    panel.innerHTML = `<div class="brightspace-resource-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading resources...</div>`;
+    panel.innerHTML = `<div class="brightspace-resource-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>`;
 
-    // Highlight active row
     document.querySelectorAll('.brightspace-assignment').forEach(el => el.classList.remove('brightspace-assignment-active'));
     event.currentTarget.classList.add('brightspace-assignment-active');
 
     try {
-        const resp = await fetch(`/api/brightspace/assignment/${encodeURIComponent(lmsId)}/resources`);
-        const data = await resp.json();
-        panel.innerHTML = brightspaceRenderResources(data);
+        // Fetch the legacy resource list AND the enriched semantic insights
+        // in parallel — the insights endpoint only has data for assignments
+        // that have been Qwen-processed, so we always show the resources
+        // list as a baseline and overlay the insights when available.
+        const [resResp, insResp] = await Promise.all([
+            fetch(`/api/brightspace/assignment/${encodeURIComponent(lmsId)}/resources`),
+            fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/insights`),
+        ]);
+        const resData = resResp.ok ? await resResp.json() : { assignment: { title }, resources: [] };
+        const insData = insResp.ok ? await insResp.json() : null;
+        panel.innerHTML = brightspaceRenderAssignment(resData, insData, lmsId);
     } catch (e) {
-        panel.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load resources.</div>';
+        panel.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load assignment.</div>';
     }
+}
+
+// Merge the legacy resource list (URLs + types) with the Qwen insights
+// (summary, concepts, prerequisites, objectives) into one "study this
+// assignment" panel.
+function brightspaceRenderAssignment(resData, insData, lmsId) {
+    const a = resData.assignment || {};
+    const ins = (insData && insData.assignment) || {};
+    const insightsConcepts = (insData && insData.concepts) || [];
+    const insightResourcesById = {};
+    if (insData && insData.resources) {
+        for (const r of insData.resources) insightResourcesById[r.id] = r;
+    }
+
+    let html = `<div class="brightspace-resource-header">
+        <div class="brightspace-resource-title">${esc(a.title || ins.title || '(untitled)')}</div>
+        <div class="brightspace-resource-meta">
+            ${a.due_date ? `<span>Due: ${fmtLmsDate(a.due_date)}</span>` : ''}
+            ${a.points ? `<span>${a.points} pts</span>` : ''}
+            ${a.html_url ? `<a href="${esc(a.html_url)}" target="_blank" class="brightspace-resource-open">Open in Brightspace ↗</a>` : ''}
+        </div>
+    </div>`;
+
+    // Description (from Canvas API) — currently rarely populated; falls back
+    // to the Qwen-generated summary if no native description exists.
+    if (a.description && a.description.trim()) {
+        html += `<div class="brightspace-resource-description">${a.description}</div>`;
+    } else if (ins.summary) {
+        html += `<div class="bk-asg-summary"><strong>Summary:</strong> ${esc(ins.summary)}</div>`;
+    }
+
+    // Insights bundle — only render when the extractor has touched this
+    // assignment. Otherwise prompt the student to build understanding.
+    const hasInsights = ins.summary || (insightsConcepts && insightsConcepts.length) || (ins.objectives || []).length;
+    if (hasInsights) {
+        html += `<div class="bk-asg-insights">`;
+        if (ins.summary && a.description) {
+            // If we already showed the description, the summary is supplemental
+            html += `<div class="bk-section-label">Summary</div><div class="bk-asg-summary">${esc(ins.summary)}</div>`;
+        }
+        if (insightsConcepts.length) {
+            html += `<div class="bk-section-label">Concepts</div><div class="bk-concept-cloud">`;
+            insightsConcepts.forEach(c => {
+                html += `<span class="bk-chip" title="${esc(c.description || '')}">${esc(c.name)}</span>`;
+            });
+            html += `</div>`;
+        }
+        if ((ins.prerequisites || []).length) {
+            html += `<div class="bk-section-label">Prerequisites</div><div class="bk-objectives">`;
+            ins.prerequisites.forEach(p => { html += `<span class="bk-obj">${esc(p)}</span>`; });
+            html += `</div>`;
+        }
+        if ((ins.objectives || []).length) {
+            html += `<div class="bk-section-label">Learning Objectives</div><ul class="bk-asg-objectives">`;
+            ins.objectives.forEach(o => { html += `<li>${esc(o)}</li>`; });
+            html += `</ul>`;
+        }
+        html += `</div>`;
+    } else {
+        html += `<div class="bk-asg-extract">
+            <span>No semantic understanding yet for this assignment.</span>
+            <button class="bk-extract-btn" onclick="brightspaceExtractAssignment('${esc(lmsId)}')">Build understanding</button>
+        </div>`;
+    }
+
+    // Linked materials list — each enriched with its Qwen kind + summary
+    // when available.
+    const resources = resData.resources || [];
+    if (resources.length) {
+        html += `<div class="bk-section-label">Linked Materials (${resources.length})</div>`;
+        html += '<div class="brightspace-resource-list">';
+        for (const r of resources) {
+            const icon = brightspaceResourceIcon(r.type);
+            const ri = insightResourcesById[r.id] || insightResourcesById[r.resource_id] || {};
+            const kindChip = ri.kind ? `<span class="bk-kind bk-kind-${esc(ri.kind)}">${esc(ri.kind)}</span>` : '';
+            html += `
+                <div class="brightspace-resource-item" onclick="brightspaceOpenResource('${esc(r.url || '')}', '${esc(r.type)}', '${esc(r.title)}', this)">
+                    <span class="brightspace-resource-icon">${icon}</span>
+                    <div class="brightspace-resource-item-meta">
+                        <div class="brightspace-resource-name-row">
+                            <span class="brightspace-resource-name">${esc(r.title)}</span>
+                            ${kindChip}
+                        </div>
+                        ${ri.summary ? `<div class="bk-resource-summary">${esc(ri.summary)}</div>` : ''}
+                        ${(ri.concept_names || []).length
+                            ? `<div class="bk-resource-concepts">${(ri.concept_names || []).slice(0, 5).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>`
+                            : ''}
+                        ${r.file_size ? `<span class="brightspace-resource-size">${fmtFileSize(r.file_size)}</span>` : ''}
+                    </div>
+                    <span class="brightspace-resource-type-badge">${esc(r.type || 'file')}</span>
+                </div>
+            `;
+        }
+        html += '</div>';
+    } else {
+        html += '<div class="brightspace-no-resources"><i class="ph-duotone ph-file-x"></i><p>No materials attached yet.</p></div>';
+    }
+
+    html += '<div class="brightspace-viewer" id="brightspace-viewer"></div>';
+    return html;
+}
+
+async function brightspaceExtractAssignment(lmsId) {
+    const btn = event.target;
+    btn.disabled = true;
+    btn.textContent = 'Extracting…';
+    try {
+        // course_lms_id comes from the surrounding tree state
+        const cid = brightspaceActiveCourse;
+        const r = await fetch(`/api/lms/extract?course_lms_id=${encodeURIComponent(cid)}&limit=15`, { method: 'POST' });
+        if (!r.ok) throw new Error();
+        btn.textContent = 'Working — refresh in ~2 min';
+        // Poll the assignment view itself so the panel auto-fills.
+        const poll = setInterval(() => brightspaceOpenAssignmentByPoll(lmsId), 30000);
+        setTimeout(() => clearInterval(poll), 600000);
+    } catch (e) {
+        btn.textContent = 'Failed — try again';
+        btn.disabled = false;
+    }
+}
+
+// Re-render the assignment panel without changing the active row highlight
+// (used by the post-extract poller).
+async function brightspaceOpenAssignmentByPoll(lmsId) {
+    if (brightspaceActiveAssignment !== lmsId) return;
+    try {
+        const [resResp, insResp] = await Promise.all([
+            fetch(`/api/brightspace/assignment/${encodeURIComponent(lmsId)}/resources`),
+            fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/insights`),
+        ]);
+        const resData = resResp.ok ? await resResp.json() : null;
+        const insData = insResp.ok ? await insResp.json() : null;
+        if (resData) {
+            const panel = document.getElementById('brightspace-resource-panel');
+            if (panel) panel.innerHTML = brightspaceRenderAssignment(resData, insData, lmsId);
+        }
+    } catch (_) { /* silent */ }
 }
 
 function brightspaceRenderResources(data) {

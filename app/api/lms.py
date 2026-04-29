@@ -81,6 +81,74 @@ async def trigger_extract(request: Request, background: BackgroundTasks,
     return {"ok": True, "scheduled_for": email, "limit": limit, "course_lms_id": course_lms_id}
 
 
+@router.get("/lms/assignment/{lms_id}/insights")
+async def assignment_insights(lms_id: str, request: Request):
+    """Per-assignment enriched view: Qwen-extracted summary + concepts +
+    prerequisites + objectives, plus the same insights for every linked
+    resource so the dashboard can render a single "study this" panel.
+    """
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        asg = s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})
+            RETURN a.lms_id AS lms_id, a.title AS title, a.html_url AS html_url,
+                   a.points AS points, a.due_date AS due_date,
+                   a.description AS description,
+                   a.summary AS summary, a.material_kind AS kind,
+                   a.prerequisites AS prerequisites,
+                   a.learning_objectives AS objectives,
+                   a.processed_at AS processed_at
+            """,
+            email=email, lid=lms_id,
+        ).single()
+        if not asg:
+            raise HTTPException(404, "Assignment not found")
+
+        concepts = list(s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})-[:MENTIONS]->(k:LMSConcept)
+            RETURN k.name AS name, k.description AS description,
+                   k.mention_count AS mentions
+            ORDER BY k.mention_count DESC, k.name
+            """,
+            email=email, lid=lms_id,
+        ))
+
+        resources = list(s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})-[:HAS_RESOURCE]->(r:LMSResource)
+            OPTIONAL MATCH (r)-[:MENTIONS]->(k:LMSConcept)
+            WITH r, collect(DISTINCT k.name) AS concept_names
+            RETURN r.resource_id AS id, r.title AS title, r.url AS url,
+                   r.resource_type AS resource_type,
+                   r.summary AS summary, r.material_kind AS kind,
+                   r.prerequisites AS prerequisites,
+                   r.learning_objectives AS objectives,
+                   r.processed_at AS processed_at,
+                   r.process_error AS process_error,
+                   concept_names
+            ORDER BY r.title
+            """,
+            email=email, lid=lms_id,
+        ))
+
+    return {
+        "assignment": dict(asg),
+        "concepts": [dict(c) for c in concepts],
+        "resources": [dict(r) for r in resources],
+        "counts": {
+            "concepts": len(concepts),
+            "resources": len(resources),
+            "resources_processed": sum(1 for r in resources if r["processed_at"]),
+        },
+    }
+
+
 @router.get("/lms/course/{course_lms_id}/concepts")
 async def course_concepts(course_lms_id: str, request: Request):
     """Return the semantic-understanding payload for one course:
