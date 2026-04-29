@@ -81,6 +81,30 @@ async def trigger_extract(request: Request, background: BackgroundTasks,
     return {"ok": True, "scheduled_for": email, "limit": limit, "course_lms_id": course_lms_id}
 
 
+@router.post("/lms/auto-schedule")
+async def trigger_auto_schedule(request: Request, background: BackgroundTasks,
+                                lookahead_days: int = 30):
+    """Run the semantic-study-calendar auto-populator for the current student.
+
+    Reads :LMSAssignment + their MENTIONS-linked :LMSConcepts, scores each
+    by importance (points, due-date proximity, concept centrality), groups
+    overlapping concepts into clusters, and writes :StudyBlock nodes the
+    calendar week view renders.  Idempotent — wipes auto-generated blocks
+    first, manual blocks survive.
+    """
+    from app.sync.study_scheduler import auto_populate
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    # Run inline rather than background — the scheduler is fast (<1s for
+    # ~100 assignments) and the student deserves an immediate "30 blocks
+    # created" toast.
+    result = auto_populate(email, lookahead_days=lookahead_days)
+    return {"ok": True, **result}
+
+
 @router.get("/lms/assignment/{lms_id}/insights")
 async def assignment_insights(lms_id: str, request: Request):
     """Per-assignment enriched view: Qwen-extracted summary + concepts +

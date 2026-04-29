@@ -556,6 +556,38 @@ async def get_week(request: Request, offset: int = 0):
                     item["gmail_id"] = r["gmail_id"]
                 items.append(item)
 
+            # ── Semantic study blocks — auto-populated by the scheduler from
+            # LMSAssignment + MENTIONS-linked LMSConcepts.  Color comes from the
+            # owning course; theme = the cluster's dominant concept.
+            result = session.run(
+                """
+                MATCH (b:StudyBlock {student_email: $email})
+                WHERE b.block_date = $date
+                RETURN b.id AS id, b.title AS title, b.theme AS theme,
+                       b.start AS start, b.end AS end_time,
+                       b.duration_min AS duration_min,
+                       b.importance AS importance,
+                       b.color AS color, b.course_title AS course_title,
+                       b.concepts AS concepts, b.source AS source
+                ORDER BY b.start
+                """,
+                email=email, date=date_str,
+            )
+            for r in result:
+                items.append({
+                    "type": "study_block",
+                    "id": r["id"],
+                    "title": r["title"] or r["theme"],
+                    "theme": r["theme"],
+                    "course": r["course_title"],
+                    "time": _extract_time(r["start"]),
+                    "duration_min": r["duration_min"],
+                    "importance": r["importance"],
+                    "concepts": r["concepts"] or [],
+                    "color": r["color"] or "#7c5cff",
+                    "source": r["source"],
+                })
+
         days_data.append({
             "date": date_str,
             "day_name": day_name,

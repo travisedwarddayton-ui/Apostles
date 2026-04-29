@@ -122,6 +122,8 @@
             <div style="display:flex;align-items:center;gap:10px;padding:10px 16px 6px;border-bottom:1px solid #1e1e3a;flex-shrink:0;">
                 <button onclick="calWeekNav(-1)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">‹</button>
                 <span id="cal-week-label" style="font-size:13px;font-weight:600;color:#c0c0e0;flex:1;text-align:center;"></span>
+                <button onclick="calAutoSchedule(this)" id="cal-auto-btn" title="Build a semantic study schedule from your courses, assignments, and concepts"
+                        style="background:rgba(124,92,255,0.18);border:1px solid rgba(124,92,255,0.45);color:#d6c8ff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;font-weight:600;">✨ Auto-schedule</button>
                 <button onclick="calWeekNav(0)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;">Today</button>
                 <button onclick="calWeekNav(1)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">›</button>
             </div>
@@ -1640,13 +1642,64 @@ async function calWeekLoad(offset) {
 function calItemHtml(item) {
     const title = item.title || '';
     const short = title.length > 32 ? title.slice(0, 32) + '…' : title;
-    const nodeType = item.type === 'financial' ? 'financial' : item.type === 'action' ? 'action' : item.type === 'deadline' ? 'deadline' : 'event';
     const timeStr = item.time ? `<span style="font-size:10px;opacity:.7;margin-right:3px;">${item.time}</span>` : '';
+
+    // Semantic study block — auto-populated by the scheduler.  Shows the
+    // theme prominently + a tooltip with concept list and source course.
+    if (item.type === 'study_block') {
+        const concepts = (item.concepts || []).slice(0, 4).join(', ');
+        const tip = `${item.theme || title}\n${item.course || ''}${concepts ? '\nConcepts: ' + concepts : ''}\n${item.duration_min || 0} min · importance ${(item.importance || 0).toFixed(2)}`;
+        return `<div onclick="openStudyBlockModal('${item.id}')"
+            style="background:${item.color}26;border-left:3px solid ${item.color};color:${item.color};
+                   border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;margin-bottom:3px;
+                   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;
+                   font-weight:600;"
+            title="${escapeHtml(tip)}">
+            <span style="font-size:9px;margin-right:3px;">📚</span>${timeStr}${escapeHtml(short)}
+        </div>`;
+    }
+
+    const nodeType = item.type === 'financial' ? 'financial' : item.type === 'action' ? 'action' : item.type === 'deadline' ? 'deadline' : 'event';
     return `<div onclick="openCalEventModal(${JSON.stringify(title)}, '${nodeType}')"
         style="background:${item.color}22;border-left:3px solid ${item.color};color:${item.color};
                border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;margin-bottom:3px;
                white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;"
         title="${escapeHtml(title)}">${timeStr}${escapeHtml(short)}</div>`;
+}
+
+// Lightweight modal stub for study blocks — opens a scrollable card with
+// the block's theme, concept list, course, and links to its source
+// assignments. Phase 2 will let the student check off completed sessions.
+function openStudyBlockModal(blockId) {
+    // For v1 just route to the chat with a contextual question — later we'll
+    // add a dedicated drawer.  This avoids needing a new endpoint right now.
+    const inputEl = document.getElementById('cal-chat-input');
+    if (inputEl) {
+        inputEl.value = `Tell me what to focus on for study block ${blockId}`;
+        inputEl.focus();
+    }
+}
+
+async function calAutoSchedule(btn) {
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '✨ Building…';
+    try {
+        const r = await fetch('/api/lms/auto-schedule?lookahead_days=30', { method: 'POST' });
+        const data = await r.json();
+        if (r.ok && data.ok) {
+            btn.textContent = `✨ ${data.created} blocks · refresh`;
+            // Reload the current week so the new blocks appear immediately.
+            calWeekLoad(calWeekOffset);
+            setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 4000);
+        } else {
+            btn.textContent = '✨ Failed';
+            setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 2500);
+        }
+    } catch (e) {
+        btn.textContent = '✨ Error';
+        setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 2500);
+    }
 }
 
 function calWeekRender(data) {
