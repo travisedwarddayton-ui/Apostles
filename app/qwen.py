@@ -33,6 +33,12 @@ class QwenError(RuntimeError):
 QWEN_RETRIES = int(os.environ.get("QWEN_RETRIES", "3"))
 QWEN_RETRY_BACKOFF = float(os.environ.get("QWEN_RETRY_BACKOFF", "2.0"))
 
+# llama-server is single-threaded — queueing more than one inflight call
+# at a time turns into a head-of-line block where small prompts wait
+# behind a stuck large one.  Cap our concurrency at the client.
+import asyncio as _asyncio
+_QWEN_INFLIGHT = _asyncio.Semaphore(int(os.environ.get("QWEN_CONCURRENCY", "1")))
+
 
 async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
                temperature: float = 0.2, json_only: bool = False) -> str:
@@ -55,13 +61,16 @@ async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
     last_err: Exception | None = None
     for attempt in range(QWEN_RETRIES + 1):
         try:
-            async with httpx.AsyncClient(timeout=QWEN_TIMEOUT) as client:
-                r = await client.post(f"{QWEN_URL}/chat/completions", json=payload)
-                if r.status_code >= 500:
-                    raise httpx.HTTPStatusError("server error",
-                                                request=r.request, response=r)
-                r.raise_for_status()
-                data = r.json()
+            # Serialize Qwen calls — single-threaded llama-server can't
+            # handle parallel inferences without head-of-line blocking.
+            async with _QWEN_INFLIGHT:
+                async with httpx.AsyncClient(timeout=QWEN_TIMEOUT) as client:
+                    r = await client.post(f"{QWEN_URL}/chat/completions", json=payload)
+                    if r.status_code >= 500:
+                        raise httpx.HTTPStatusError("server error",
+                                                    request=r.request, response=r)
+                    r.raise_for_status()
+                    data = r.json()
             try:
                 return data["choices"][0]["message"]["content"]
             except (KeyError, IndexError) as e:
@@ -183,7 +192,7 @@ Respond with ONLY the JSON object, nothing else."""
 
 
 async def understand_material(*, course_title: str, material_title: str,
-                              content: str, max_chars: int = 12000) -> dict:
+                              content: str, max_chars: int = 5000) -> dict:
     """Run Qwen on a material's text and return summary/concepts/etc."""
     truncated = content[:max_chars] if len(content) > max_chars else content
     messages = [

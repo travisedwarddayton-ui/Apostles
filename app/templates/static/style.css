@@ -3124,6 +3124,257 @@ body {
     padding: 1px 6px; border-radius: 999px;
 }
 
+/* ── Study Coach — proactive card dashboard ─────────────────────────────── */
+.coach-view { background: #0d0820; }
+.coach-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid #1e1e3a;
+    flex-shrink: 0;
+}
+.coach-header-title {
+    display: flex; align-items: center; gap: 0.5rem;
+    font-size: 0.95rem; font-weight: 600; color: #e0e0ff;
+}
+.coach-header-title i { font-size: 1.2rem; color: #b9a8ff; }
+.coach-btn-refresh {
+    background: rgba(124, 92, 255, 0.12);
+    border: 1px solid rgba(124, 92, 255, 0.28);
+    color: #b9a8ff;
+    font-size: 0.78rem; font-weight: 600;
+    padding: 5px 12px; border-radius: 6px;
+    cursor: pointer; font-family: inherit;
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    transition: background 0.15s;
+}
+.coach-btn-refresh:hover { background: rgba(124, 92, 255, 0.25); }
+
+.coach-cards {
+    flex: 1; overflow-y: auto;
+    padding: 16px 18px;
+}
+.coach-spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.coach-loading {
+    text-align: center; padding: 40px 20px;
+    color: rgba(255, 255, 255, 0.55); font-size: 0.9rem;
+}
+.coach-loading i { font-size: 1.4rem; color: #b9a8ff; }
+.coach-empty {
+    text-align: center; padding: 60px 30px;
+    color: rgba(255, 255, 255, 0.55); font-size: 0.92rem;
+}
+.coach-empty i { font-size: 2rem; color: #b9a8ff; opacity: 0.5; margin-bottom: 0.7rem; }
+.coach-empty p { margin: 0.4rem 0; }
+.coach-empty-hint { font-size: 0.78rem; color: rgba(255, 255, 255, 0.35); }
+
+.coach-card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 14px;
+}
+.coach-card {
+    background: linear-gradient(145deg, rgba(124, 92, 255, 0.08) 0%, rgba(124, 92, 255, 0.02) 100%);
+    border: 1px solid rgba(124, 92, 255, 0.22);
+    border-radius: 14px;
+    padding: 14px 16px;
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+    display: flex; flex-direction: column; gap: 6px;
+    position: relative;
+    overflow: hidden;
+}
+.coach-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(124, 92, 255, 0.55);
+    box-shadow: 0 8px 24px rgba(124, 92, 255, 0.15);
+}
+.coach-card-weak {
+    border-color: rgba(248, 113, 113, 0.30);
+    background: linear-gradient(145deg, rgba(248, 113, 113, 0.08) 0%, rgba(248, 113, 113, 0.02) 100%);
+}
+.coach-card-weak:hover {
+    border-color: rgba(248, 113, 113, 0.6);
+    box-shadow: 0 8px 24px rgba(248, 113, 113, 0.18);
+}
+.coach-card-cross {
+    border-color: rgba(96, 165, 250, 0.30);
+    background: linear-gradient(145deg, rgba(96, 165, 250, 0.08) 0%, rgba(96, 165, 250, 0.02) 100%);
+}
+.coach-card-cross:hover {
+    border-color: rgba(96, 165, 250, 0.6);
+    box-shadow: 0 8px 24px rgba(96, 165, 250, 0.18);
+}
+.coach-card-head {
+    display: flex; align-items: center; gap: 0.4rem;
+    margin-bottom: 0.15rem;
+}
+.coach-card-head i { font-size: 1.05rem; }
+.coach-card-weak .coach-card-head i { color: #f87171; }
+.coach-card-cross .coach-card-head i { color: #60a5fa; }
+.coach-card-tag {
+    font-size: 0.65rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.55);
+    flex: 1;
+}
+.coach-card-pct {
+    font-size: 0.72rem; font-weight: 700;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.85);
+    padding: 2px 9px; border-radius: 999px;
+}
+.coach-card-weak .coach-card-pct { background: rgba(248, 113, 113, 0.18); color: #fca5a5; }
+.coach-card-cross .coach-card-pct { background: rgba(96, 165, 250, 0.18); color: #93c5fd; }
+.coach-card-title {
+    font-size: 1rem; font-weight: 700;
+    color: white;
+    line-height: 1.3;
+    margin: 0.2rem 0 0.3rem;
+}
+.coach-card-body {
+    font-size: 0.82rem; line-height: 1.5;
+    color: rgba(255, 255, 255, 0.7);
+}
+.coach-card-cta {
+    margin-top: auto; padding-top: 0.5rem;
+    font-size: 0.78rem; font-weight: 600;
+    color: #b9a8ff;
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    opacity: 0.8;
+}
+.coach-card:hover .coach-card-cta { opacity: 1; }
+
+/* ── Coach focus mode ───────────────────────────────────────────────────── */
+.coach-focus {
+    flex: 1;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    padding: 16px 18px 0;
+}
+.coach-focus-header {
+    display: flex; align-items: center; gap: 0.7rem;
+    margin-bottom: 0.65rem;
+    flex-shrink: 0;
+}
+.coach-back-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.75);
+    font-size: 0.78rem; font-weight: 600;
+    padding: 5px 12px; border-radius: 6px;
+    cursor: pointer; font-family: inherit;
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    transition: background 0.15s;
+}
+.coach-back-btn:hover { background: rgba(255, 255, 255, 0.12); }
+.coach-focus-title {
+    font-size: 1rem; font-weight: 700; color: white;
+    flex: 1; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.coach-focus-body {
+    flex-shrink: 0;
+    background: rgba(124, 92, 255, 0.05);
+    border: 1px solid rgba(124, 92, 255, 0.18);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 0.85rem;
+}
+.coach-focus-stat-row {
+    display: flex; flex-wrap: wrap; gap: 1rem;
+    margin-bottom: 0.6rem;
+}
+.coach-focus-stat {
+    display: flex; flex-direction: column;
+    background: rgba(0, 0, 0, 0.25);
+    border-radius: 8px;
+    padding: 6px 12px;
+    flex: 1; min-width: 100px;
+}
+.coach-focus-stat span {
+    font-size: 0.66rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    color: rgba(255, 255, 255, 0.4);
+}
+.coach-focus-stat strong {
+    font-size: 1.1rem; font-weight: 700; color: white;
+}
+.coach-focus-label {
+    font-size: 0.66rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.4);
+    margin: 0.5rem 0 0.3rem;
+}
+.coach-focus-samples {
+    display: flex; flex-direction: column; gap: 4px;
+}
+.coach-focus-sample {
+    display: flex; justify-content: space-between; align-items: center;
+    background: rgba(255, 255, 255, 0.03);
+    padding: 5px 10px; border-radius: 6px;
+    font-size: 0.78rem;
+}
+.coach-focus-sample-title { color: rgba(255, 255, 255, 0.78); }
+.coach-focus-sample-score {
+    color: #fcd34d; font-weight: 600;
+    font-family: 'JetBrains Mono', monospace; font-size: 0.74rem;
+}
+
+.coach-focus-thread {
+    flex: 1; overflow-y: auto;
+    padding: 4px 0 8px;
+    display: flex; flex-direction: column; gap: 8px;
+}
+.coach-msg {
+    display: flex; gap: 0.55rem; max-width: 92%;
+}
+.coach-msg-user { align-self: flex-end; flex-direction: row-reverse; }
+.coach-msg-avatar {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: rgba(124, 92, 255, 0.18);
+    display: flex; align-items: center; justify-content: center;
+    color: #b9a8ff; font-size: 0.95rem; flex-shrink: 0;
+}
+.coach-msg-body {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 0.85rem; line-height: 1.55;
+    color: rgba(255, 255, 255, 0.85);
+}
+.coach-msg-user .coach-msg-body {
+    background: rgba(124, 92, 255, 0.18);
+    border-color: rgba(124, 92, 255, 0.30);
+    color: white;
+}
+
+.coach-focus-compose {
+    display: flex; gap: 0.4rem;
+    padding: 8px 0 14px;
+    flex-shrink: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    padding-top: 10px;
+}
+.coach-focus-compose input {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    color: white; font-family: inherit; font-size: 0.88rem;
+    padding: 9px 12px; outline: none;
+    transition: border-color 0.15s;
+}
+.coach-focus-compose input:focus { border-color: rgba(124, 92, 255, 0.55); }
+.coach-focus-compose button {
+    background: #7c5cff; color: white; border: none;
+    border-radius: 8px; padding: 0 14px;
+    cursor: pointer; font-size: 1rem;
+    transition: background 0.15s;
+}
+.coach-focus-compose button:hover { background: #8b6dff; }
+
 /* ── Re-auth banner (shown when an account's OAuth token expired) ────────── */
 .reauth-banner {
     display: flex; align-items: center; gap: 0.75rem;

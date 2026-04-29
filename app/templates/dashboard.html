@@ -187,6 +187,43 @@
             </div>
         </div>
 
+        <!-- Study Coach view — proactive card dashboard.  Each card surfaces
+             one signal (weak concept, cross-course thread, upcoming high-leverage
+             prep, recent grade).  Clicking a card switches the panel to focus
+             mode: the chat thread becomes grounded on that specific card. -->
+        <div class="coach-view" id="coach-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
+            <div class="coach-header">
+                <div class="coach-header-title">
+                    <i class="ph-duotone ph-brain"></i>
+                    <span>Your study coach</span>
+                </div>
+                <div class="coach-header-actions">
+                    <button class="coach-btn-refresh" onclick="coachRefresh()" title="Refresh signals from the latest grades">
+                        <i class="ph ph-arrows-clockwise"></i> Refresh
+                    </button>
+                </div>
+            </div>
+            <!-- Cards dashboard (default mode) -->
+            <div class="coach-cards" id="coach-cards">
+                <div class="coach-loading"><i class="ph-duotone ph-circle-notch coach-spin"></i> Reading your graph…</div>
+            </div>
+            <!-- Focus mode — fills the panel when a card is clicked -->
+            <div class="coach-focus" id="coach-focus" style="display:none;">
+                <div class="coach-focus-header">
+                    <button class="coach-back-btn" onclick="coachExitFocus()">
+                        <i class="ph ph-arrow-left"></i> Back
+                    </button>
+                    <div class="coach-focus-title" id="coach-focus-title"></div>
+                </div>
+                <div class="coach-focus-body" id="coach-focus-body"></div>
+                <div class="coach-focus-thread" id="coach-focus-thread"></div>
+                <form class="coach-focus-compose" onsubmit="coachFocusSend(event)">
+                    <input id="coach-focus-input" type="text" placeholder="Ask the coach about this…" autocomplete="off" />
+                    <button type="submit"><i class="ph ph-paper-plane-tilt"></i></button>
+                </form>
+            </div>
+        </div>
+
         <form class="chat-compose" id="chat-form" onsubmit="sendMessage(event)">
             <input
                 id="chat-input"
@@ -732,7 +769,19 @@ function switchAgent(btn) {
         chatForm.style.display = 'none';
         brightspaceInit();
         return;
+    } else if (agentId === 'study_coach') {
+        const coachView = document.getElementById('coach-view');
+        coachView.style.display = '';
+        calView.style.display = 'none';
+        calView.classList.remove('cal-active');
+        brightspaceView.style.display = 'none';
+        chatThread.style.display = 'none';
+        chatForm.style.display = 'none';
+        coachInit();
+        return;
     } else {
+        const coachView = document.getElementById('coach-view');
+        if (coachView) coachView.style.display = 'none';
         calView.style.display = 'none';
         calView.classList.remove('cal-active');
         brightspaceView.style.display = 'none';
@@ -1679,6 +1728,244 @@ function openStudyBlockModal(blockId) {
         inputEl.focus();
     }
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// Study Coach — proactive card dashboard.  Pulls weakness signals,
+// cross-course concept threads, recent grades, and high-leverage upcoming
+// prep, then renders each as a click-through card.  Clicking opens a focused
+// chat session grounded on that card's payload.
+// ════════════════════════════════════════════════════════════════════════════
+
+let _coachFocusContext = null;
+let _coachConversationId = null;
+
+async function coachInit() {
+    const cards = document.getElementById('coach-cards');
+    cards.innerHTML = '<div class="coach-loading"><i class="ph-duotone ph-circle-notch coach-spin"></i> Reading your graph…</div>';
+    coachExitFocus();   // make sure we're in dashboard mode
+    try {
+        // Three signals in parallel — we render whichever lands first as
+        // an empty state if all three are empty.
+        const [wRes, ccRes, gradesRes] = await Promise.all([
+            fetch('/api/coach/weaknesses?threshold=80').then(r => r.ok ? r.json() : { weaknesses: [] }),
+            fetch('/api/coach/cross-course?min_courses=2&limit=10').then(r => r.ok ? r.json() : { concepts: [] }),
+            fetch('/api/brightspace/courses').then(r => r.ok ? r.json() : { courses: [] }),
+        ]);
+        cards.innerHTML = coachRenderCards(wRes, ccRes, gradesRes);
+    } catch (e) {
+        cards.innerHTML = '<div class="coach-empty">Coach is offline. Try again in a moment.</div>';
+    }
+}
+
+function coachRefresh() {
+    fetch('/api/coach/sync-grades', { method: 'POST' }).finally(() => coachInit());
+}
+
+function coachRenderCards(weaknessData, crossData, courseData) {
+    const cards = [];
+
+    // ── Weak Spots — concepts where avg grade < threshold ──
+    (weaknessData.weaknesses || []).forEach(w => {
+        cards.push({
+            kind: 'weak',
+            priority: 1,
+            payload: w,
+            html: `
+                <div class="coach-card coach-card-weak" onclick='coachFocus("weak", ${JSON.stringify(JSON.stringify(w))})'>
+                    <div class="coach-card-head">
+                        <i class="ph-duotone ph-warning"></i>
+                        <span class="coach-card-tag">Weak spot</span>
+                        <span class="coach-card-pct">${Math.round(w.avg_pct)}%</span>
+                    </div>
+                    <div class="coach-card-title">${esc(w.concept)}</div>
+                    <div class="coach-card-body">
+                        Avg across <strong>${w.asg_count}</strong> assignment${w.asg_count > 1 ? 's' : ''}
+                        ${w.course_count > 1 ? ` · spans <strong>${w.course_count}</strong> courses` : ''}
+                    </div>
+                    <div class="coach-card-cta"><i class="ph ph-arrow-right"></i> Help me with this</div>
+                </div>
+            `,
+        });
+    });
+
+    // ── Cross-course threads — concepts in 2+ courses ──
+    (crossData.concepts || []).forEach(c => {
+        cards.push({
+            kind: 'cross',
+            priority: 2,
+            payload: c,
+            html: `
+                <div class="coach-card coach-card-cross" onclick='coachFocus("cross", ${JSON.stringify(JSON.stringify(c))})'>
+                    <div class="coach-card-head">
+                        <i class="ph-duotone ph-graph"></i>
+                        <span class="coach-card-tag">Cross-course thread</span>
+                        <span class="coach-card-pct">${c.course_count} courses</span>
+                    </div>
+                    <div class="coach-card-title">${esc(c.concept)}</div>
+                    <div class="coach-card-body">
+                        Appears in: ${(c.courses || []).slice(0, 3).map(x => `<strong>${esc(x)}</strong>`).join(', ')}${(c.courses || []).length > 3 ? ` +${c.courses.length - 3} more` : ''}
+                    </div>
+                    <div class="coach-card-cta"><i class="ph ph-arrow-right"></i> Show me the connection</div>
+                </div>
+            `,
+        });
+    });
+
+    if (cards.length === 0) {
+        return `<div class="coach-empty">
+            <i class="ph-duotone ph-sparkle"></i>
+            <p>Your coach is still learning your graph.</p>
+            <p class="coach-empty-hint">Once your courses finish processing, weak spots and cross-course connections will appear here as cards.</p>
+        </div>`;
+    }
+
+    // Render cards by priority
+    cards.sort((a, b) => a.priority - b.priority);
+    return `<div class="coach-card-grid">${cards.map(c => c.html).join('')}</div>`;
+}
+
+function coachFocus(kind, payloadJson) {
+    let payload;
+    try { payload = JSON.parse(payloadJson); } catch { return; }
+    _coachFocusContext = { kind, payload };
+    _coachConversationId = `coach-${kind}-${Date.now()}`;
+
+    document.getElementById('coach-cards').style.display = 'none';
+    const focus = document.getElementById('coach-focus');
+    focus.style.display = 'flex';
+
+    const titleEl = document.getElementById('coach-focus-title');
+    const bodyEl = document.getElementById('coach-focus-body');
+    const threadEl = document.getElementById('coach-focus-thread');
+    threadEl.innerHTML = '';
+
+    if (kind === 'weak') {
+        titleEl.textContent = `Weak spot: ${payload.concept}`;
+        bodyEl.innerHTML = `
+            <div class="coach-focus-stat-row">
+                <div class="coach-focus-stat"><span>Avg score</span><strong>${Math.round(payload.avg_pct)}%</strong></div>
+                <div class="coach-focus-stat"><span>Assignments</span><strong>${payload.asg_count}</strong></div>
+                <div class="coach-focus-stat"><span>Courses</span><strong>${payload.course_count}</strong></div>
+            </div>
+            ${(payload.samples || []).length ? `
+                <div class="coach-focus-samples">
+                    <div class="coach-focus-label">Recent assignments touching this concept</div>
+                    ${payload.samples.slice(0, 5).map(s => `
+                        <div class="coach-focus-sample">
+                            <span class="coach-focus-sample-title">${esc(s.title || '')}</span>
+                            <span class="coach-focus-sample-score">${s.score != null ? s.score : '–'} / ${s.points ?? '–'}</span>
+                        </div>
+                    `).join('')}
+                </div>
+            ` : ''}
+        `;
+        // Auto-seed the conversation with the coach's framing
+        _coachStreamCoachOpener(`I'm pulling up "${payload.concept}" — your average here is ${Math.round(payload.avg_pct)}% across ${payload.asg_count} assignment${payload.asg_count > 1 ? 's' : ''}. Here's what's likely tripping you up and how we'll fix it:`);
+    } else if (kind === 'cross') {
+        titleEl.textContent = `Concept thread: ${payload.concept}`;
+        bodyEl.innerHTML = `
+            <div class="coach-focus-stat-row">
+                <div class="coach-focus-stat"><span>Spans</span><strong>${payload.course_count} courses</strong></div>
+                <div class="coach-focus-stat"><span>Mentions</span><strong>${payload.mentions}</strong></div>
+            </div>
+            <div class="coach-focus-samples">
+                <div class="coach-focus-label">Where it appears</div>
+                ${(payload.courses || []).map(c => `<div class="coach-focus-sample"><span class="coach-focus-sample-title">${esc(c)}</span></div>`).join('')}
+            </div>
+        `;
+        _coachStreamCoachOpener(`"${payload.concept}" shows up in ${payload.course_count} of your courses. That's a leverage point — mastering it once pays off everywhere. Let me show you the connection:`);
+    }
+
+    setTimeout(() => document.getElementById('coach-focus-input').focus(), 50);
+}
+
+function coachExitFocus() {
+    _coachFocusContext = null;
+    _coachConversationId = null;
+    document.getElementById('coach-focus').style.display = 'none';
+    document.getElementById('coach-cards').style.display = '';
+}
+
+function _coachStreamCoachOpener(text) {
+    const thread = document.getElementById('coach-focus-thread');
+    thread.innerHTML += `
+        <div class="coach-msg coach-msg-agent">
+            <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
+            <div class="coach-msg-body">${esc(text)}</div>
+        </div>
+    `;
+    thread.scrollTop = thread.scrollHeight;
+    // Then ask the coach to expand on it via the chat endpoint, grounded on
+    // the focus context.
+    if (!_coachFocusContext) return;
+    const ctx = _coachFocusContext;
+    const groundedPrompt = ctx.kind === 'weak'
+        ? `The student is weak on "${ctx.payload.concept}" — they average ${Math.round(ctx.payload.avg_pct)}% across ${ctx.payload.asg_count} assignment${ctx.payload.asg_count > 1 ? 's' : ''}. Course coverage: ${ctx.payload.course_count}. Recent: ${(ctx.payload.samples||[]).slice(0,4).map(s => `${s.title||''} (${s.score}/${s.points})`).join('; ')}. Coach them: 1) why this concept likely tripped them up, 2) two specific learning moves that will most improve them, 3) which upcoming assignment in their calendar to apply it to first. Keep it under 150 words, motivational but specific.`
+        : `The student has a concept that spans ${ctx.payload.course_count} courses: "${ctx.payload.concept}" — appearing in: ${(ctx.payload.courses||[]).join(', ')}. Coach them on why this is a leverage point and how mastering it once pays off across all those courses. Suggest one concrete cross-course learning move. Keep it under 150 words.`;
+    fetch('/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: groundedPrompt, agent: 'study_coach', conversation_id: _coachConversationId }),
+    })
+        .then(r => r.json())
+        .then(data => {
+            if (data && data.response) {
+                _coachConversationId = data.conversation_id || _coachConversationId;
+                thread.innerHTML += `
+                    <div class="coach-msg coach-msg-agent">
+                        <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
+                        <div class="coach-msg-body">${formatMarkdown(data.response)}</div>
+                    </div>`;
+                thread.scrollTop = thread.scrollHeight;
+            }
+        })
+        .catch(() => { /* silent */ });
+}
+
+async function coachFocusSend(e) {
+    e.preventDefault();
+    const input = document.getElementById('coach-focus-input');
+    const msg = input.value.trim();
+    if (!msg) return;
+    input.value = '';
+    const thread = document.getElementById('coach-focus-thread');
+    thread.innerHTML += `
+        <div class="coach-msg coach-msg-user">
+            <div class="coach-msg-body">${esc(msg)}</div>
+        </div>
+    `;
+    thread.innerHTML += `
+        <div class="coach-msg coach-msg-agent" id="coach-typing">
+            <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
+            <div class="coach-msg-body"><div class="typing-dots"><span></span><span></span><span></span></div></div>
+        </div>
+    `;
+    thread.scrollTop = thread.scrollHeight;
+    try {
+        const r = await fetch('/api/chat', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: msg, agent: 'study_coach', conversation_id: _coachConversationId }),
+        });
+        const data = await r.json();
+        document.getElementById('coach-typing')?.remove();
+        if (r.ok) {
+            _coachConversationId = data.conversation_id || _coachConversationId;
+            thread.innerHTML += `
+                <div class="coach-msg coach-msg-agent">
+                    <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
+                    <div class="coach-msg-body">${formatMarkdown(data.response)}</div>
+                </div>`;
+        } else {
+            thread.innerHTML += `<div class="coach-msg coach-msg-agent"><div class="coach-msg-body">Error: ${data.detail || 'Could not reach coach.'}</div></div>`;
+        }
+        thread.scrollTop = thread.scrollHeight;
+    } catch (e) {
+        document.getElementById('coach-typing')?.remove();
+        thread.innerHTML += `<div class="coach-msg coach-msg-agent"><div class="coach-msg-body">Network error.</div></div>`;
+    }
+}
+
+// Helper used by the card onclick handlers — wraps escapeHtml.
+function esc(s) { return escapeHtml(String(s ?? '')); }
 
 async function calAutoSchedule(btn) {
     const original = btn.textContent;
