@@ -3085,6 +3085,125 @@ body {
 .bk-asg-extract .bk-extract-btn:hover { background: rgba(124, 92, 255, 0.35); }
 .bk-asg-extract .bk-extract-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
+/* ── Per-assignment RAG chat (lives at the bottom of the drilldown) ──── */
+.bk-asg-chat {
+    margin: 1rem 0 0.5rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    display: flex; flex-direction: column; gap: 0.6rem;
+}
+.bk-asg-chat-header {
+    display: flex; align-items: center; gap: 0.45rem;
+    font-size: 0.78rem; font-weight: 600;
+    color: rgba(255, 255, 255, 0.78);
+    letter-spacing: 0.01em;
+}
+.bk-asg-chat-header i { font-size: 1.05rem; color: #b9a8ff; }
+.bk-asg-synth {
+    margin-left: 0.4rem;
+    font-size: 0.6rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    padding: 1px 6px; border-radius: 999px;
+    background: rgba(252, 211, 77, 0.14); color: #fcd34d;
+    cursor: help;
+}
+.bk-asg-chat-thread {
+    display: flex; flex-direction: column; gap: 0.5rem;
+    max-height: 320px; overflow-y: auto;
+    padding: 0 2px;
+}
+.bk-msg {
+    padding: 0.55rem 0.8rem;
+    border-radius: 10px;
+    font-size: 0.82rem; line-height: 1.5;
+    word-wrap: break-word;
+}
+.bk-msg-user {
+    align-self: flex-end;
+    background: rgba(124, 92, 255, 0.20);
+    color: #e3dbff;
+    max-width: 85%;
+}
+.bk-msg-agent {
+    align-self: flex-start;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.85);
+    max-width: 95%;
+}
+.bk-msg-body { white-space: pre-wrap; }
+.bk-msg-cites {
+    margin-top: 0.55rem;
+    font-size: 0.72rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    padding-top: 0.5rem;
+}
+.bk-msg-cites > summary {
+    cursor: pointer; user-select: none;
+    color: rgba(255, 255, 255, 0.55);
+    font-weight: 500;
+}
+.bk-msg-cite {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 0.5rem;
+    padding: 0.4rem 0;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.05);
+}
+.bk-msg-cite:last-child { border-bottom: none; }
+.bk-msg-cite-title {
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.75);
+}
+.bk-msg-cite-score {
+    font-variant-numeric: tabular-nums;
+    color: #6ee7b7;
+    font-weight: 600;
+}
+.bk-msg-cite-preview {
+    grid-column: 1 / -1;
+    margin-top: 0.2rem;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 0.7rem;
+    line-height: 1.45;
+    max-height: 3.6em; overflow: hidden;
+}
+.bk-msg-fallback {
+    margin-top: 0.5rem;
+    font-size: 0.7rem;
+    color: rgba(252, 211, 77, 0.75);
+    font-style: italic;
+}
+.bk-asg-chat-form {
+    display: flex; gap: 0.4rem;
+    margin-bottom: 0.2rem;
+}
+.bk-asg-chat-form input {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 9px;
+    padding: 0.55rem 0.85rem;
+    color: rgba(255, 255, 255, 0.95);
+    font: inherit; font-size: 0.82rem;
+    outline: none;
+    transition: border-color 0.15s;
+}
+.bk-asg-chat-form input:focus { border-color: rgba(124, 92, 255, 0.55); }
+.bk-asg-chat-form input:disabled { opacity: 0.6; }
+.bk-asg-chat-send {
+    background: rgba(124, 92, 255, 0.85);
+    border: none;
+    border-radius: 9px;
+    width: 38px;
+    color: #fff;
+    cursor: pointer; font: inherit;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background 0.15s;
+}
+.bk-asg-chat-send:hover { background: rgba(124, 92, 255, 1); }
+.bk-asg-chat-send i { font-size: 1.05rem; }
+
 /* ── Per-resource enrichment in the linked-materials list ──────────────── */
 .brightspace-resource-name-row {
     display: flex; align-items: center; gap: 0.45rem;

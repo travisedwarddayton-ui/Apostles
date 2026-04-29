@@ -2394,7 +2394,98 @@ function brightspaceRenderAssignment(resData, insData, lmsId) {
     }
 
     html += '<div class="brightspace-viewer" id="brightspace-viewer"></div>';
+
+    // Per-assignment RAG chat — grounded against this assignment's chunks
+    // + sibling materials covering the same concepts.  Lives at the bottom
+    // of the panel so the student always has a "ask about this" affordance
+    // immediately after reading the summary/concepts.
+    const synthBadge = ins.synthesized
+        ? `<span class="bk-asg-synth" title="No native description on Canvas — Dio inferred this from the title and course context.">synthesized</span>`
+        : '';
+    html += `
+        <div class="bk-asg-chat" data-lms-id="${esc(lmsId)}">
+            <div class="bk-asg-chat-header">
+                <i class="ph-duotone ph-chat-circle-text"></i>
+                <span>Ask about this assignment</span>${synthBadge}
+            </div>
+            <div class="bk-asg-chat-thread" id="bk-asg-chat-thread"></div>
+            <form class="bk-asg-chat-form" onsubmit="brightspaceAskAssignment(event, '${esc(lmsId)}')">
+                <input id="bk-asg-chat-input" type="text"
+                       placeholder="What's this assignment really about? How do I solve part 2?"
+                       autocomplete="off" />
+                <button type="submit" class="bk-asg-chat-send"><i class="ph-duotone ph-paper-plane-tilt"></i></button>
+            </form>
+        </div>
+    `;
     return html;
+}
+
+// Per-assignment chat history — keyed by lms_id so switching assignments
+// doesn't blend conversations together.
+const _bkAsgHistory = {};
+
+async function brightspaceAskAssignment(event, lmsId) {
+    event.preventDefault();
+    const input = document.getElementById('bk-asg-chat-input');
+    const thread = document.getElementById('bk-asg-chat-thread');
+    if (!input || !thread) return;
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = '';
+    input.disabled = true;
+
+    // Render the user message + a thinking placeholder
+    thread.insertAdjacentHTML('beforeend', `<div class="bk-msg bk-msg-user">${esc(q)}</div>`);
+    const tid = `bk-msg-pend-${Date.now()}`;
+    thread.insertAdjacentHTML('beforeend',
+        `<div class="bk-msg bk-msg-agent" id="${tid}"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Thinking…</div>`);
+    thread.scrollTop = thread.scrollHeight;
+
+    const history = (_bkAsgHistory[lmsId] || []).slice(-6);
+
+    try {
+        const resp = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question: q, history, top_k: 6 }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        const placeholder = document.getElementById(tid);
+        if (!resp.ok || !data.ok) {
+            const errMsg = data.detail || data.error || `HTTP ${resp.status}`;
+            if (placeholder) placeholder.innerHTML = `<span style="color:#c05050;">${esc(errMsg)}</span>`;
+            return;
+        }
+
+        // Render answer + citations
+        let html = `<div class="bk-msg-body">${esc(data.answer || '').replace(/\n/g, '<br>')}</div>`;
+        if (data.citations && data.citations.length) {
+            html += `<details class="bk-msg-cites"><summary>${data.citations.length} source${data.citations.length > 1 ? 's' : ''}</summary>`;
+            data.citations.forEach(c => {
+                html += `<div class="bk-msg-cite">
+                    <span class="bk-msg-cite-title">${esc(c.material_title || '(untitled)')}</span>
+                    <span class="bk-msg-cite-score">${(c.score * 100).toFixed(0)}%</span>
+                    <div class="bk-msg-cite-preview">${esc(c.preview || '')}</div>
+                </div>`;
+            });
+            html += `</details>`;
+        } else if (data.fallback) {
+            html += `<div class="bk-msg-fallback">No content chunks for this assignment — answered from the synthesized summary + course concepts.</div>`;
+        }
+        if (placeholder) placeholder.innerHTML = html;
+
+        // Persist history
+        _bkAsgHistory[lmsId] = [...history,
+            { role: 'user', content: q },
+            { role: 'assistant', content: data.answer || '' }];
+    } catch (e) {
+        const placeholder = document.getElementById(tid);
+        if (placeholder) placeholder.innerHTML = `<span style="color:#c05050;">Network error.</span>`;
+    } finally {
+        input.disabled = false;
+        input.focus();
+        thread.scrollTop = thread.scrollHeight;
+    }
 }
 
 async function brightspaceExtractAssignment(lmsId) {

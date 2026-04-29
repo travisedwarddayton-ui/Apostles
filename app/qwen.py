@@ -207,3 +207,75 @@ async def understand_material(*, course_title: str, material_title: str,
         },
     ]
     return await chat_json(messages, max_tokens=2500, temperature=0.15)
+
+
+# ---------------------------------------------------------------------------
+# Fallback: when the LMS gives us a near-empty description (a quiz/exam
+# stub like "See the syllabus"), we synthesize understanding from the
+# title + course context + the concepts already extracted from richer
+# materials in the same course.  This ensures every assignment is
+# RAG-able even when its Canvas body is bare.
+# ---------------------------------------------------------------------------
+
+INFER_SYSTEM = """/no_think
+You are an expert academic content analyst.  You will be given an
+assignment title, the course it lives in, and the major concepts
+already covered by other materials in that course.  Infer what this
+specific assignment most likely covers, then output ONLY a valid JSON
+object with the keys requested.  No reasoning, no preamble, no code
+fences — just the JSON object.
+
+You are NOT making up content the student has to produce.  You are
+characterizing what topic this assessment is testing, based on
+naming conventions (e.g. "Quiz 6 Ch 10" → covers Chapter 10),
+position in the course, and the course's concept inventory."""
+
+
+INFER_USER_TEMPLATE = """Infer what this assignment is most likely about.
+
+Course: {course_title}
+Assignment title: {material_title}
+Points: {points}
+Due: {due}
+
+Major concepts already extracted from this course (top {n_concepts}):
+{concept_list}
+
+Output a JSON object with these keys:
+- summary: a 2-sentence neutral summary of what this assignment is most likely testing/covering, based on title + course context
+- concepts: array of up to 8 objects, each with name (short canonical term) and description (one sentence) — likely concepts examined
+- prerequisites: array of up to 4 short terms a student should already know to do this
+- learning_objectives: array of up to 4 short bullet objectives this assignment most likely targets
+- material_kind: one of quiz, exam, assignment, problem_set, reading, other
+
+Be specific to the title — if it says "Quiz 6 Ch 10" call out Chapter 10 topics from the course concept list.  If it's "Exam 1" infer first-third coverage.
+
+Respond with ONLY the JSON object."""
+
+
+async def infer_assignment_from_context(*, course_title: str, material_title: str,
+                                         points: float | None, due: str | None,
+                                         course_concepts: list[dict]) -> dict:
+    """Synthesize understanding for an assignment whose LMS description is
+    too short to extract from directly.  Uses the title + course-level
+    concept inventory as the only signal."""
+    top = course_concepts[:25]  # cap context
+    concept_list = "\n".join(
+        f"- {c.get('name', '')}: {(c.get('description') or '')[:120]}"
+        for c in top
+    ) or "(none extracted yet)"
+    messages = [
+        {"role": "system", "content": INFER_SYSTEM},
+        {
+            "role": "user",
+            "content": INFER_USER_TEMPLATE.format(
+                course_title=course_title or "(unknown)",
+                material_title=material_title or "(untitled)",
+                points=points if points is not None else "(unknown)",
+                due=due or "(unknown)",
+                n_concepts=len(top),
+                concept_list=concept_list,
+            ),
+        },
+    ]
+    return await chat_json(messages, max_tokens=2000, temperature=0.2)

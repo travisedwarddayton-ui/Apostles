@@ -3,15 +3,25 @@
   - GET  /api/lms/info             → student's LMS platform shape
   - POST /api/lms/extract          → kick off the material-extractor sweep
   - GET  /api/lms/course/{id}/concepts → concept cloud + summaries for a course
+  - POST /api/lms/assignment/{id}/chat → RAG-grounded chat against the
+                                          assignment's chunks + concept-linked
+                                          sibling materials
 """
 
+import os
+
+import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from pydantic import BaseModel
 
 from app.auth_utils import get_session_email
 from app.lms_config import lms_for_university
 from app.neo4j_driver import get_neo4j
 
 router = APIRouter()
+
+JINA_EMBED_URL = os.environ.get("JINA_EMBED_URL", "http://172.17.0.1:8089/v1/embeddings")
+JINA_EMBED_MODEL = os.environ.get("JINA_EMBED_MODEL", "jina-code-v2")
 
 
 def _student_email(request: Request) -> str:
@@ -185,6 +195,227 @@ async def assignment_insights(lms_id: str, request: Request):
             "resources": len(resources),
             "resources_processed": sum(1 for r in resources if r["processed_at"]),
         },
+    }
+
+
+# ---------------------------------------------------------------------------
+# RAG chat — grounded against the assignment's own chunks + sibling materials
+# linked by shared concepts.  Uses 768d Jina cosine similarity for retrieval
+# and Qwen 3.6 27B for generation.
+# ---------------------------------------------------------------------------
+
+class AssignmentChatRequest(BaseModel):
+    question: str
+    history: list[dict] | None = None  # [{role, content}, ...]
+    top_k: int = 6
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    """Cosine similarity of two equal-length vectors.  Both Jina output is
+    L2-normalized, so a plain dot product would suffice — but we don't
+    fully trust upstream and the cost is identical."""
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = na = nb = 0.0
+    for i in range(len(a)):
+        dot += a[i] * b[i]
+        na += a[i] * a[i]
+        nb += b[i] * b[i]
+    if na == 0 or nb == 0:
+        return 0.0
+    return dot / ((na ** 0.5) * (nb ** 0.5))
+
+
+async def _embed_question(text: str) -> list[float]:
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.post(JINA_EMBED_URL,
+                         json={"model": JINA_EMBED_MODEL, "input": [text]})
+        r.raise_for_status()
+        data = r.json()
+    return data["data"][0]["embedding"]
+
+
+def _candidate_chunks(*, email: str, lms_id: str) -> list[dict]:
+    """Pull every chunk that's plausibly relevant: chunks belonging to
+    THIS assignment, plus chunks for materials linked by shared concepts
+    (sibling materials in the course that cover the same ideas).
+
+    We do the cosine ranking in Python because Neo4j community doesn't
+    have a native vector index — and our chunk universe is bounded
+    (215 today, low hundreds even at scale)."""
+    driver = get_neo4j()
+    with driver.session() as s:
+        # 1. Direct chunks on the assignment
+        own = list(s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})-[:HAS_CHUNK]->(c:LMSChunk)
+            RETURN c.id AS id, c.text AS text, c.embedding AS embedding,
+                   a.title AS material_title, 'this_assignment' AS source
+            """,
+            e=email, lid=lms_id,
+        ))
+
+        # 2. Chunks from sibling materials that share concepts with this
+        #    assignment.  Limited to the same course to keep retrieval focused.
+        siblings = list(s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})-[:MENTIONS]->(k:LMSConcept)
+            MATCH (course:LMSCourse {student_email: $e, lms_id: a.course_lms_id})
+            MATCH (course)-[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(m)-[:HAS_CHUNK]->(c:LMSChunk)
+            WHERE m <> a AND (m:LMSResource OR m:LMSAssignment)
+              AND (m)-[:MENTIONS]->(k)
+            RETURN DISTINCT c.id AS id, c.text AS text, c.embedding AS embedding,
+                   coalesce(m.title, m.name) AS material_title,
+                   labels(m)[0] AS source
+            LIMIT 60
+            """,
+            e=email, lid=lms_id,
+        ))
+    seen: set[str] = set()
+    out: list[dict] = []
+    for row in own + siblings:
+        if row["id"] in seen:
+            continue
+        seen.add(row["id"])
+        out.append(dict(row))
+    return out
+
+
+@router.post("/lms/assignment/{lms_id}/chat")
+async def assignment_chat(lms_id: str, body: AssignmentChatRequest, request: Request):
+    """RAG-grounded chat about a specific assignment.
+
+    Pipeline:
+      1. Embed the user's question (768d Jina).
+      2. Pull candidate chunks: the assignment's own chunks + sibling
+         materials in the course that share concepts.
+      3. Rank by cosine similarity, take top_k.
+      4. Build a Qwen prompt with the retrieved chunks as grounding context.
+      5. Return the answer + the chunks we used for transparency.
+
+    Falls back gracefully when there are no chunks (e.g. an exam stub) by
+    grounding on the assignment's synthesized summary + course concepts.
+    """
+    from app.qwen import chat_json as qwen_chat_json, QwenError
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(400, "Empty question")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        asg = s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+            RETURN a.title AS title, a.summary AS summary,
+                   a.material_kind AS kind, a.points AS points,
+                   a.due_date AS due, a.course_lms_id AS course_lms_id,
+                   a.synthesized AS synthesized
+            """,
+            e=email, lid=lms_id,
+        ).single()
+    if not asg:
+        raise HTTPException(404, "Assignment not found")
+
+    # 1. Retrieval
+    candidates = _candidate_chunks(email=email, lms_id=lms_id)
+    citations: list[dict] = []
+    if candidates:
+        try:
+            qvec = await _embed_question(question)
+        except (httpx.HTTPError, KeyError) as e:
+            raise HTTPException(503, f"Embed service unavailable: {e}")
+        scored = [
+            {**c, "score": _cosine(qvec, c.get("embedding") or [])}
+            for c in candidates
+        ]
+        scored.sort(key=lambda x: x["score"], reverse=True)
+        top = scored[: body.top_k]
+        citations = [
+            {
+                "chunk_id": c["id"],
+                "material_title": c["material_title"],
+                "source": c["source"],
+                "score": round(c["score"], 4),
+                "preview": (c["text"] or "")[:200],
+            }
+            for c in top
+        ]
+        context_blocks = "\n\n".join(
+            f"[Source: {c['material_title']}]\n{c['text']}"
+            for c in top
+        )
+    else:
+        # Stub assignment fallback — no chunks, but we still have a synthesized
+        # summary and the course's concept inventory.
+        with driver.session() as s:
+            concepts = list(s.run(
+                """
+                MATCH (c:LMSCourse {student_email: $e, lms_id: $cid})-[:COVERS]->(k:LMSConcept)
+                RETURN k.name AS name, k.description AS description
+                ORDER BY k.mention_count DESC LIMIT 15
+                """,
+                e=email, cid=asg["course_lms_id"],
+            ))
+        concept_lines = "\n".join(
+            f"- {c['name']}: {(c['description'] or '')[:120]}"
+            for c in concepts
+        )
+        context_blocks = (
+            f"[Synthesized summary] {asg['summary'] or '(none)'}\n\n"
+            f"[Course concept inventory]\n{concept_lines or '(none extracted yet)'}"
+        )
+
+    # 2. Generation — force JSON-mode output so we get a clean answer field
+    # and don't have to fight Qwen's reasoning preamble.
+    history = body.history or []
+    system = (
+        "/no_think\n"
+        "You are a study coach helping a college student understand a specific "
+        "assignment.  Answer using ONLY the retrieved context below.  Be "
+        "concrete and pedagogical — explain the underlying idea before giving "
+        "the answer.  Cite materials by their title.  If the context doesn't "
+        "cover the question, say so plainly and suggest what to look up.\n\n"
+        "Output ONLY a JSON object with key \"answer\" (string).  No reasoning, "
+        "no preamble, no code fences — just the JSON object."
+    )
+    user_payload = (
+        f"Assignment: {asg['title']}\n"
+        f"Type: {asg['kind'] or 'assignment'}"
+        f"{'  (synthesized — no native description)' if asg['synthesized'] else ''}\n"
+        f"Points: {asg['points']}\n"
+        f"Due: {asg['due']}\n\n"
+        f"Retrieved context:\n---\n{context_blocks}\n---\n\n"
+        f"Student question: {question}\n\n"
+        f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
+    )
+    messages = [{"role": "system", "content": system}]
+    for h in history[-6:]:  # carry recent turns only
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            messages.append({"role": h["role"], "content": h["content"]})
+    messages.append({"role": "user", "content": user_payload})
+
+    try:
+        bundle = await qwen_chat_json(messages, max_tokens=1500, temperature=0.3)
+    except QwenError as e:
+        raise HTTPException(503, f"Qwen unavailable: {e}")
+
+    answer = (bundle.get("answer") if isinstance(bundle, dict) else "") or ""
+
+    return {
+        "ok": True,
+        "answer": answer.strip(),
+        "citations": citations,
+        "assignment": {
+            "lms_id": lms_id,
+            "title": asg["title"],
+            "kind": asg["kind"],
+            "synthesized": bool(asg["synthesized"]),
+        },
+        "fallback": not bool(citations),
     }
 
 
