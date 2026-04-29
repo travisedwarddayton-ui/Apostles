@@ -21,6 +21,7 @@ from app.api.gmail_actions import router as gmail_actions_router
 from app.api.profile import router as profile_router
 from app.api.brightspace import router as brightspace_router
 from app.api.lms import router as lms_router
+from app.api.coach import router as coach_router
 from app.neo4j_driver import neo4j_driver, get_neo4j
 from app.config import settings
 from app.store import get_student_by_email
@@ -49,15 +50,38 @@ async def lifespan(app: FastAPI):
         )
         log.info("material_extractor daemon started")
 
+    # Grade-sync daemon — pulls Canvas submission scores hourly so the
+    # Coach's weakness signals stay current.
+    async def _grade_loop():
+        from app.sync.grade_sync import sync_all_students
+        await asyncio.sleep(15)  # let the app finish booting
+        while True:
+            try:
+                out = await sync_all_students()
+                if out.get("total_graded"):
+                    log.info("grade_sync swept %d grades across %d students",
+                             out["total_graded"], out["students"])
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("grade_sync loop error")
+            await asyncio.sleep(int(os.environ.get("GRADE_SYNC_INTERVAL", "3600")))
+
+    grade_task = None
+    if os.environ.get("GRADE_DAEMON", "1") != "0":
+        grade_task = asyncio.create_task(_grade_loop())
+        log.info("grade_sync daemon started")
+
     try:
         yield
     finally:
-        if extractor_task is not None:
-            extractor_task.cancel()
-            try:
-                await extractor_task
-            except (asyncio.CancelledError, Exception):
-                pass
+        for t in (extractor_task, grade_task):
+            if t is not None:
+                t.cancel()
+                try:
+                    await t
+                except (asyncio.CancelledError, Exception):
+                    pass
         neo4j_driver.close()
 
 
@@ -92,6 +116,7 @@ app.include_router(gmail_actions_router, prefix="/api", tags=["gmail"])
 app.include_router(profile_router, prefix="/api", tags=["profile"])
 app.include_router(brightspace_router, prefix="/api", tags=["brightspace"])
 app.include_router(lms_router, prefix="/api", tags=["lms"])
+app.include_router(coach_router, prefix="/api", tags=["coach"])
 
 
 @app.get("/health")

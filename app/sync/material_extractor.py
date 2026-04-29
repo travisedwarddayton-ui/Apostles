@@ -302,9 +302,10 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
             learning_objectives=learning_objectives,
             now=datetime.now(timezone.utc).isoformat(),
         )
-        # Per-concept upsert + edges.  Course-scoped dedup keeps the graph
-        # tight while still letting the same concept exist independently in
-        # different courses (e.g. "Linear Regression" in stats vs ML).
+        # Per-concept upsert + edges.  Course-scoped LMSConcept keeps the
+        # graph tight, while a global :Concept node (keyed by lowercased
+        # name) lets the Coach see when "Linear Regression" appears in
+        # both Stats AND ML — cross-course reasoning.
         for c in concepts:
             name = (c.get("name") or "").strip()
             if not name:
@@ -324,8 +325,26 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
                     k.last_seen_at = $now
                 MERGE (course)-[:COVERS]->(k)
                 WITH k
+                // Cross-course canonical concept (per-student) — links every
+                // course-scoped LMSConcept with the same name to one parent.
+                MERGE (g:Concept {
+                    student_email: $email,
+                    name_key: toLower($name)
+                })
+                ON CREATE SET g.name = $name, g.created_at = $now,
+                              g.course_count = 0, g.mention_count = 0
+                SET g.last_seen_at = $now,
+                    g.mention_count = g.mention_count + 1
+                MERGE (k)-[:CANONICALIZES_AS]->(g)
+                WITH k, g
                 MATCH (m {resource_id: $material_id})
                 MERGE (m)-[:MENTIONS]->(k)
+                MERGE (m)-[:MENTIONS_CONCEPT]->(g)
+                WITH g
+                // Refresh course_count whenever a new course covers this concept.
+                MATCH (course2:LMSCourse {student_email: $email})-[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
+                WITH g, count(DISTINCT course2) AS cc
+                SET g.course_count = cc
                 """,
                 email=student_email, course_lms_id=course_lms_id,
                 material_id=material_id,
