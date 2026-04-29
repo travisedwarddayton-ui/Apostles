@@ -81,6 +81,21 @@ async def trigger_extract(request: Request, background: BackgroundTasks,
     return {"ok": True, "scheduled_for": email, "limit": limit, "course_lms_id": course_lms_id}
 
 
+@router.post("/lms/assignment/{lms_id}/process")
+async def process_assignment(lms_id: str, request: Request):
+    """Synchronously process a single assignment.  Fetches the Canvas
+    assignment page with cookies, parses it, runs Qwen, writes concepts
+    + summary to the LMSAssignment node.  Returns when done (~30s)."""
+    from app.sync.material_extractor import process_one_assignment
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    return await process_one_assignment(
+        student_email=email, lms_id=lms_id,
+        fastapi_url="http://localhost:8000",
+    )
+
+
 @router.post("/lms/auto-schedule")
 async def trigger_auto_schedule(request: Request, background: BackgroundTasks,
                                 lookahead_days: int = 30):

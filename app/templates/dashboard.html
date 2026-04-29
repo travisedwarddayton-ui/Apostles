@@ -2113,16 +2113,19 @@ function brightspaceRenderAssignment(resData, insData, lmsId) {
 async function brightspaceExtractAssignment(lmsId) {
     const btn = event.target;
     btn.disabled = true;
-    btn.textContent = 'Extracting…';
+    btn.textContent = 'Fetching + analyzing…';
     try {
-        // course_lms_id comes from the surrounding tree state
-        const cid = brightspaceActiveCourse;
-        const r = await fetch(`/api/lms/extract?course_lms_id=${encodeURIComponent(cid)}&limit=15`, { method: 'POST' });
-        if (!r.ok) throw new Error();
-        btn.textContent = 'Working — refresh in ~2 min';
-        // Poll the assignment view itself so the panel auto-fills.
-        const poll = setInterval(() => brightspaceOpenAssignmentByPoll(lmsId), 30000);
-        setTimeout(() => clearInterval(poll), 600000);
+        // Synchronously process THIS assignment — single Qwen call, ~30s.
+        // Far better feedback loop than the course-wide background sweep.
+        const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/process`, { method: 'POST' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || data.status !== 'ok') {
+            btn.textContent = data.status ? `Could not process (${data.status})` : 'Failed';
+            setTimeout(() => { btn.disabled = false; btn.textContent = 'Build understanding'; }, 2500);
+            return;
+        }
+        // Re-render the panel with fresh insights.
+        brightspaceOpenAssignmentByPoll(lmsId);
     } catch (e) {
         btn.textContent = 'Failed — try again';
         btn.disabled = false;

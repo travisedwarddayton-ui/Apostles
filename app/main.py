@@ -30,14 +30,35 @@ from app.nudges.engine import generate_nudges
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio, logging, os
+    log = logging.getLogger(__name__)
     try:
         from app.schema.migrate import run_migrations
         run_migrations()
     except Exception as e:
-        import logging
-        logging.getLogger(__name__).warning(f"Migration warning: {e}")
-    yield
-    neo4j_driver.close()
+        log.warning(f"Migration warning: {e}")
+
+    # Material-extractor daemon — keeps sweeping LMS resources/assignments
+    # so they always have Qwen-extracted summaries + concepts available.
+    # Disable with MATERIAL_DAEMON=0 if you need to debug Qwen separately.
+    extractor_task = None
+    if os.environ.get("MATERIAL_DAEMON", "1") != "0":
+        from app.sync.material_extractor import run_daemon
+        extractor_task = asyncio.create_task(
+            run_daemon(fastapi_url="http://localhost:8000")
+        )
+        log.info("material_extractor daemon started")
+
+    try:
+        yield
+    finally:
+        if extractor_task is not None:
+            extractor_task.cancel()
+            try:
+                await extractor_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        neo4j_driver.close()
 
 
 app = FastAPI(

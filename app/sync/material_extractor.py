@@ -92,31 +92,81 @@ def _cookies_for(student_email: str, host: str) -> dict[str, str]:
 # Fetching + parsing
 # ---------------------------------------------------------------------------
 
-def _canvas_force_download(url: str) -> str:
-    """Canvas file URLs ending in `?wrap=1` show a preview HTML wrapper.
-    Replace with `?download=1&download_frd=1` to get the real file bytes."""
-    if "instructure.com" in url and "/files/" in url:
+def _canvas_rewrite_url(url: str) -> str:
+    """Rewrite Canvas browser URLs to API equivalents that respond to plain
+    cookie-auth GETs:
+
+      /courses/<cid>/files/<fid>?wrap=1
+        → same path with ?download=1&download_frd=1 (real file bytes)
+      /courses/<cid>/assignments/<aid>
+        → /api/v1/courses/<cid>/assignments/<aid>?include[]=submission
+        (returns JSON with the description body)
+      /courses/<cid>/pages/<slug>
+        → /api/v1/courses/<cid>/pages/<slug> (JSON with body)
+    """
+    if "instructure.com" not in url:
+        return url
+    # Files
+    if "/files/" in url:
         if "?" in url:
             base, _, _ = url.partition("?")
             return base + "?download=1&download_frd=1"
         return url + "?download=1&download_frd=1"
+    # Assignments → API
+    m = re.match(r"^(https?://[^/]+)/courses/(\d+)/assignments/(\d+)/?$", url)
+    if m:
+        host, cid, aid = m.groups()
+        return f"{host}/api/v1/courses/{cid}/assignments/{aid}?include[]=description"
+    # Pages → API
+    m = re.match(r"^(https?://[^/]+)/courses/(\d+)/pages/([^/?#]+)", url)
+    if m:
+        host, cid, slug = m.groups()
+        return f"{host}/api/v1/courses/{cid}/pages/{slug}"
     return url
 
 
 async def _fetch(url: str, cookies: dict[str, str]) -> tuple[bytes, str]:
     """Fetch the URL with the given cookies. Returns (body_bytes, content_type)."""
-    download_url = _canvas_force_download(url)
+    download_url = _canvas_rewrite_url(url)
     async with httpx.AsyncClient(
         cookies=cookies,
         follow_redirects=True,
         timeout=45.0,
-        headers={"User-Agent": USER_AGENT},
+        headers={
+            "User-Agent": USER_AGENT,
+            # Canvas refuses HTML routes without a browser-shaped Accept header,
+            # so default to */*; the API routes return application/json regardless.
+            "Accept": "text/html,application/json,*/*",
+        },
     ) as client:
         r = await client.get(download_url)
         r.raise_for_status()
         ct = (r.headers.get("content-type") or "").split(";")[0].lower().strip()
         body = r.content[:MAX_FETCH_BYTES]
     return body, ct
+
+
+def _canvas_json_to_text(body: bytes) -> str:
+    """Canvas API returns JSON like {"description": "<p>...</p>", "name": "...",
+    "body": "<p>...</p>", "message": "..."}.  Extract the rich-text field and
+    strip HTML to plaintext."""
+    try:
+        data = json.loads(body)
+    except (ValueError, json.JSONDecodeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    chunks: list[str] = []
+    for key in ("description", "body", "message", "syllabus_body"):
+        v = data.get(key)
+        if isinstance(v, str) and v.strip():
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(v, "html.parser")
+            chunks.append(soup.get_text("\n", strip=True))
+    name = data.get("name") or data.get("title")
+    if isinstance(name, str):
+        chunks.insert(0, name)
+    return "\n\n".join(chunks).strip()
 
 
 def _parse_pdf(body: bytes) -> str:
@@ -152,9 +202,19 @@ def _bytes_to_text(body: bytes, content_type: str, url: str) -> str:
         return _parse_pdf(body)
     if "wordprocessingml" in ct or url.lower().endswith(".docx"):
         return _parse_docx(body)
+    # Canvas API JSON responses (assignment description, page body, etc.)
+    if "application/json" in ct:
+        text = _canvas_json_to_text(body)
+        if text:
+            return text
+        # Generic JSON fallback — return raw text so Qwen can still see it.
+        try:
+            return body.decode("utf-8", errors="ignore")
+        except Exception:
+            return ""
     if "html" in ct or "<html" in body[:200].decode("utf-8", errors="ignore").lower():
         return _parse_html(body)
-    if "text/" in ct or "application/json" in ct:
+    if "text/" in ct:
         try:
             return body.decode("utf-8", errors="ignore")
         except Exception:
@@ -413,9 +473,41 @@ def _list_unprocessed(student_email: str | None = None,
     if course_lms_id:
         params["course_lms_id"] = course_lms_id
     with driver.session() as s:
-        rows.extend(dict(r) for r in s.run(res_cypher, **params))
-        rows.extend(dict(r) for r in s.run(asg_cypher, **params))
-    return rows[:limit]
+        res_rows = [dict(r) for r in s.run(res_cypher, **params)]
+        asg_rows = [dict(r) for r in s.run(asg_cypher, **params)]
+    # Interleave so the daemon doesn't starve one kind while chewing through
+    # a huge backlog of the other (e.g. all 39 resources before any of the
+    # 85 assignments).
+    interleaved: list[dict] = []
+    i = j = 0
+    while i < len(res_rows) or j < len(asg_rows):
+        if i < len(res_rows):
+            interleaved.append(res_rows[i]); i += 1
+        if j < len(asg_rows):
+            interleaved.append(asg_rows[j]); j += 1
+    return interleaved[:limit]
+
+
+async def process_one_assignment(*, student_email: str, lms_id: str,
+                                 fastapi_url: str = "http://localhost:8000") -> dict:
+    """Process a single :LMSAssignment synchronously.  Used by the
+    "Build understanding" button so the student gets fast feedback
+    without waiting on a 80-item background sweep."""
+    driver = get_neo4j()
+    with driver.session() as s:
+        rec = s.run(
+            """
+            MATCH (course:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id: $lid})
+            RETURN a.lms_id AS id, a.html_url AS url, a.title AS title,
+                   'assignment' AS resource_type, a.student_email AS student_email,
+                   course.lms_id AS course_lms_id, course.title AS course_title,
+                   'LMSAssignment' AS node_label
+            """,
+            email=student_email, lid=lms_id,
+        ).single()
+    if not rec:
+        return {"id": lms_id, "status": "not_found"}
+    return await process_resource(material=dict(rec), fastapi_url=fastapi_url)
 
 
 async def run_sweep(*, student_email: str | None = None,
@@ -444,6 +536,54 @@ async def run_sweep(*, student_email: str | None = None,
         "total_attempted": len(results),
         "results": results,
     }
+
+
+async def run_daemon(*, fastapi_url: str = "http://localhost:8000",
+                     batch_size: int = 12, idle_seconds: int = 30,
+                     concurrency: int = 2) -> None:
+    """Long-lived sweep loop. Processes a batch, sleeps, repeats forever.
+
+    - Never exits — every error is caught and logged so a single bad
+      material can't kill the daemon.
+    - Backs off exponentially when Qwen is unreachable.
+    - Idle-sleeps when no unprocessed materials remain so we don't
+      hammer Neo4j with empty queries.
+    """
+    backoff = idle_seconds
+    while True:
+        try:
+            result = await run_sweep(
+                limit=batch_size, concurrency=concurrency,
+                fastapi_url=fastapi_url,
+            )
+            attempted = result.get("total_attempted", 0)
+            ok = result.get("processed", 0)
+            if attempted == 0:
+                # Nothing to do — long idle.
+                await asyncio.sleep(idle_seconds)
+                backoff = idle_seconds
+                continue
+            qwen_failures = sum(
+                1 for r in result.get("results", [])
+                if r.get("status") in {"qwen_failed", "crash"}
+            )
+            logger.info("[material_extractor daemon] batch ok=%d/%d (qwen_fail=%d)",
+                        ok, attempted, qwen_failures)
+            if qwen_failures > 0 and ok == 0:
+                # Qwen looks dead — back off.
+                backoff = min(backoff * 2, 600)
+                logger.warning("[material_extractor daemon] all qwen calls failed — sleeping %ds", backoff)
+                await asyncio.sleep(backoff)
+            else:
+                backoff = idle_seconds
+                # Tight loop while there's still work to do.
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            logger.info("[material_extractor daemon] cancelled")
+            raise
+        except Exception:
+            logger.exception("[material_extractor daemon] unexpected error — sleeping 60s")
+            await asyncio.sleep(60)
 
 
 if __name__ == "__main__":

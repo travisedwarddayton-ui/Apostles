@@ -23,16 +23,25 @@ logger = logging.getLogger(__name__)
 
 QWEN_URL = os.environ.get("QWEN_URL", "http://172.17.0.1:8088/v1")
 QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen3.6-27b")
-QWEN_TIMEOUT = float(os.environ.get("QWEN_TIMEOUT", "120"))
+QWEN_TIMEOUT = float(os.environ.get("QWEN_TIMEOUT", "240"))
 
 
 class QwenError(RuntimeError):
     pass
 
 
+QWEN_RETRIES = int(os.environ.get("QWEN_RETRIES", "3"))
+QWEN_RETRY_BACKOFF = float(os.environ.get("QWEN_RETRY_BACKOFF", "2.0"))
+
+
 async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
                temperature: float = 0.2, json_only: bool = False) -> str:
-    """Single chat-completion call.  Returns the assistant string."""
+    """Single chat-completion call with retries.  Returns the assistant string.
+
+    Retries on connection errors / timeouts / 5xx — these tend to be
+    transient (llama-server warming a new context, GPU stall, etc).  4xx
+    bubbles up immediately because it usually means our payload is malformed.
+    """
     payload: dict[str, Any] = {
         "model": QWEN_MODEL,
         "messages": messages,
@@ -42,20 +51,34 @@ async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
     if json_only:
         payload["response_format"] = {"type": "json_object"}
 
-    try:
-        async with httpx.AsyncClient(timeout=QWEN_TIMEOUT) as client:
-            r = await client.post(f"{QWEN_URL}/chat/completions", json=payload)
-            r.raise_for_status()
-            data = r.json()
-    except httpx.HTTPError as e:
-        raise QwenError(f"Qwen HTTP error: {e}") from e
-    except json.JSONDecodeError as e:
-        raise QwenError(f"Qwen non-JSON response: {e}") from e
-
-    try:
-        return data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError) as e:
-        raise QwenError(f"Qwen unexpected response shape: {data}") from e
+    import asyncio
+    last_err: Exception | None = None
+    for attempt in range(QWEN_RETRIES + 1):
+        try:
+            async with httpx.AsyncClient(timeout=QWEN_TIMEOUT) as client:
+                r = await client.post(f"{QWEN_URL}/chat/completions", json=payload)
+                if r.status_code >= 500:
+                    raise httpx.HTTPStatusError("server error",
+                                                request=r.request, response=r)
+                r.raise_for_status()
+                data = r.json()
+            try:
+                return data["choices"][0]["message"]["content"]
+            except (KeyError, IndexError) as e:
+                raise QwenError(f"Qwen unexpected response shape: {data}") from e
+        except (httpx.ConnectError, httpx.ReadTimeout,
+                httpx.RemoteProtocolError, httpx.HTTPStatusError) as e:
+            last_err = e
+            if attempt < QWEN_RETRIES:
+                wait = QWEN_RETRY_BACKOFF * (attempt + 1)
+                logger.warning("Qwen call failed (%s) — retrying in %.1fs (attempt %d/%d)",
+                               type(e).__name__, wait, attempt + 1, QWEN_RETRIES)
+                await asyncio.sleep(wait)
+                continue
+            break
+        except json.JSONDecodeError as e:
+            raise QwenError(f"Qwen non-JSON response: {e}") from e
+    raise QwenError(f"Qwen unreachable after {QWEN_RETRIES} retries: {last_err}")
 
 
 # Qwen 3.6 is a reasoning model — it often prepends "*Here's a thinking
