@@ -263,7 +263,7 @@ def _write_chunks(material_id: str, chunks: list[dict[str, Any]]) -> None:
     with driver.session() as s:
         s.run(
             """
-            MATCH (m {resource_id: $material_id})
+            MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1
             UNWIND $chunks AS c
             CREATE (k:LMSChunk {
                 id: c.id, material_id: $material_id, position: c.position,
@@ -289,7 +289,7 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
         # Stamp the material itself with its summary + kind for fast retrieval.
         s.run(
             """
-            MATCH (m {resource_id: $material_id})
+            MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1
             SET m.summary = $summary,
                 m.material_kind = $material_kind,
                 m.prerequisites = $prerequisites,
@@ -312,7 +312,14 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
                 continue
             s.run(
                 """
+                // Anchor: the material node (LMSResource or LMSAssignment) and
+                // its course up front so they survive the WITH chain.
+                MATCH (m)
+                WHERE (m.resource_id = $material_id OR m.lms_id = $material_id)
+                  AND (m:LMSResource OR m:LMSAssignment)
+                WITH m LIMIT 1
                 MATCH (course:LMSCourse {student_email: $email, lms_id: $course_lms_id})
+                // Per-course concept node (deduped by lower(name) within course).
                 MERGE (k:LMSConcept {
                     student_email: $email,
                     course_lms_id: $course_lms_id,
@@ -323,10 +330,8 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
                 ON MATCH  SET k.description = coalesce(k.description, $description)
                 SET k.mention_count = k.mention_count + 1,
                     k.last_seen_at = $now
-                MERGE (course)-[:COVERS]->(k)
-                WITH k
-                // Cross-course canonical concept (per-student) — links every
-                // course-scoped LMSConcept with the same name to one parent.
+                // Global per-student concept node — lets the Coach see one
+                // idea's footprint across every course.
                 MERGE (g:Concept {
                     student_email: $email,
                     name_key: toLower($name)
@@ -335,15 +340,16 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
                               g.course_count = 0, g.mention_count = 0
                 SET g.last_seen_at = $now,
                     g.mention_count = g.mention_count + 1
+                // Edges
+                MERGE (course)-[:COVERS]->(k)
                 MERGE (k)-[:CANONICALIZES_AS]->(g)
-                WITH k, g
-                MATCH (m {resource_id: $material_id})
                 MERGE (m)-[:MENTIONS]->(k)
                 MERGE (m)-[:MENTIONS_CONCEPT]->(g)
                 WITH g
-                // Refresh course_count whenever a new course covers this concept.
-                MATCH (course2:LMSCourse {student_email: $email})-[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
-                WITH g, count(DISTINCT course2) AS cc
+                // Refresh course_count to reflect every course currently
+                // covering this canonical concept.
+                OPTIONAL MATCH (c2:LMSCourse {student_email: $email})-[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
+                WITH g, count(DISTINCT c2) AS cc
                 SET g.course_count = cc
                 """,
                 email=student_email, course_lms_id=course_lms_id,
@@ -357,7 +363,7 @@ def _mark_failed(material_id: str, reason: str) -> None:
     driver = get_neo4j()
     with driver.session() as s:
         s.run(
-            "MATCH (m {resource_id: $material_id}) "
+            "MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1\n         "
             "SET m.processed_at = $now, m.process_error = $reason",
             material_id=material_id, reason=reason[:500],
             now=datetime.now(timezone.utc).isoformat(),
