@@ -239,17 +239,48 @@ def _chunk(text: str, *, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -
 
 
 # ---------------------------------------------------------------------------
-# Embedding — call the existing FastAPI /api/embed pipeline
+# Embedding — call the workbench's Jina Code v2 embed server (768d).
+# This is the same vector space used by `workbench-memory`, so chunks here
+# can be queried alongside the FalkorDB memory graph if we ever bridge them.
+# Falls back to the local 384d /api/embed if the Jina server is unreachable.
 # ---------------------------------------------------------------------------
 
+import os as _os
+JINA_EMBED_URL = _os.environ.get("JINA_EMBED_URL", "http://172.17.0.1:8089/v1/embeddings")
+JINA_EMBED_MODEL = _os.environ.get("JINA_EMBED_MODEL", "jina-code-v2")
+
+
 async def _embed_batch(texts: list[str], fastapi_url: str) -> list[list[float]]:
+    """Embed a batch of chunk texts as 768d Jina Code v2 vectors.
+
+    The workbench's llama-server-style embed endpoint speaks the OpenAI
+    /v1/embeddings contract.  We split into modest sub-batches because the
+    server has a per-request token budget; chunks are ~1500 chars each so
+    16 per call is safely under the limit.
+    """
     if not texts:
         return []
-    async with httpx.AsyncClient(timeout=60) as client:
-        r = await client.post(f"{fastapi_url}/api/embed", json={"texts": texts})
-        r.raise_for_status()
-        data = r.json()
-    return data.get("embeddings", [])
+    out: list[list[float]] = []
+    BATCH = 16
+    async with httpx.AsyncClient(timeout=120) as client:
+        for i in range(0, len(texts), BATCH):
+            sub = texts[i:i + BATCH]
+            try:
+                r = await client.post(JINA_EMBED_URL,
+                                      json={"model": JINA_EMBED_MODEL, "input": sub})
+                r.raise_for_status()
+                data = r.json()
+                vecs = [d["embedding"] for d in data.get("data", [])]
+                if len(vecs) != len(sub):
+                    raise RuntimeError(f"jina returned {len(vecs)} vecs for {len(sub)} inputs")
+                out.extend(vecs)
+            except (httpx.HTTPError, KeyError, RuntimeError) as e:
+                logger.warning("jina embed failed (%s) — falling back to local /api/embed", e)
+                fr = await client.post(f"{fastapi_url}/api/embed", json={"texts": sub})
+                fr.raise_for_status()
+                fallback = fr.json().get("embeddings", [])
+                out.extend(fallback)
+    return out
 
 
 # ---------------------------------------------------------------------------
