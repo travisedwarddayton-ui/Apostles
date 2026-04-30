@@ -1759,7 +1759,7 @@ function calItemHtml(item) {
     }
 
     const nodeType = item.type === 'financial' ? 'financial' : item.type === 'action' ? 'action' : item.type === 'deadline' ? 'deadline' : 'event';
-    return `<div onclick="openCalEventModal(${JSON.stringify(title)}, '${nodeType}')"
+    return `<div onclick="openCalEventModal(${attrJs(title)}, '${nodeType}')"
         style="background:${item.color}22;border-left:3px solid ${item.color};color:${item.color};
                border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;margin-bottom:3px;
                white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;"
@@ -2052,6 +2052,17 @@ async function coachFocusSend(e) {
 
 // Helper used by the card onclick handlers — wraps escapeHtml.
 function esc(s) { return escapeHtml(String(s ?? '')); }
+
+// Encode a value for embedding INSIDE a double-quoted HTML attribute like
+// onclick="...".  JSON.stringify alone produces double quotes that collide
+// with the attribute's outer quotes, truncating the handler.  This wraps
+// JSON output and HTML-encodes the inner " so the browser unescapes them
+// back to actual quotes when it parses the attribute.  Use it instead of
+// ${JSON.stringify(x)} anywhere a value lands inside onclick / oninput /
+// other HTML attributes.
+function attrJs(v) {
+    return JSON.stringify(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
 
 async function calAutoSchedule(btn) {
     const original = btn.textContent;
@@ -2573,7 +2584,7 @@ async function brightspaceLoadBriefing(lmsId) {
                 const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
                 // No external link — clicking the row asks the coach to walk
                 // through the material instead.  Keeps the student in flow.
-                html += `<div class="bk-asg-ref" onclick="brightspaceFsAskAboutRef(${JSON.stringify(ref.title)})">
+                html += `<div class="bk-asg-ref" onclick="brightspaceFsAskAboutRef(${attrJs(ref.title)})">
                     <div class="bk-asg-ref-row">
                         ${kindChip}
                         <span class="bk-asg-ref-title">${esc(ref.title)}</span>
@@ -2857,7 +2868,7 @@ async function brightspaceFsLoadReferences(lmsId) {
             const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
             const refId = ref.id || ref.title;
             html += `
-                <div class="brightspace-resource-item bk-fs-ref-item" onclick="brightspaceFsToggleRef(this, ${JSON.stringify(refId)}, ${JSON.stringify(ref.title)})">
+                <div class="brightspace-resource-item bk-fs-ref-item" onclick="brightspaceFsToggleRef(this, ${attrJs(refId)}, ${attrJs(ref.title)})">
                     <span class="brightspace-resource-icon"><i class="ph-duotone ph-file-text"></i></span>
                     <div class="brightspace-resource-item-meta">
                         <div class="brightspace-resource-name-row">
@@ -3061,7 +3072,7 @@ async function brightspaceFsToggleRef(itemEl, refId, refTitle) {
             html += `<div class="bk-fs-ref-concepts">${data.concepts.slice(0, 8).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>`;
         }
         html += `<div class="bk-fs-ref-actions">
-            <button class="bk-fs-action-btn" onclick="brightspaceFsAskAboutRef(${JSON.stringify(refTitle)})">
+            <button class="bk-fs-action-btn" onclick="brightspaceFsAskAboutRef(${attrJs(refTitle)})">
                 <i class="ph-duotone ph-chat-circle"></i> Discuss this material
             </button>
         </div>`;
