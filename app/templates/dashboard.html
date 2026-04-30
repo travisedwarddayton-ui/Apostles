@@ -2554,13 +2554,14 @@ async function brightspaceLoadBriefing(lmsId) {
             html += `<div class="bk-asg-refs">
                 <div class="bk-asg-refs-label">📚 Key references for this work</div>`;
             data.top_references.forEach(ref => {
-                const open = ref.url ? `<a href="${esc(ref.url)}" target="_blank" class="bk-asg-ref-open">Open ↗</a>` : '';
                 const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
-                html += `<div class="bk-asg-ref">
+                // No external link — clicking the row asks the coach to walk
+                // through the material instead.  Keeps the student in flow.
+                html += `<div class="bk-asg-ref" onclick="brightspaceFsAskAboutRef(${JSON.stringify(ref.title)})">
                     <div class="bk-asg-ref-row">
                         ${kindChip}
                         <span class="bk-asg-ref-title">${esc(ref.title)}</span>
-                        ${open}
+                        <span class="bk-asg-ref-action">Discuss →</span>
                     </div>
                     ${ref.preview ? `<div class="bk-asg-ref-preview">${esc(ref.preview)}</div>` : ''}
                     <div class="bk-asg-ref-reason">${esc(ref.reason || '')}</div>
@@ -2703,7 +2704,8 @@ function brightspaceFsRender(resData, insData, lmsId) {
         for (const r of insData.resources) insightResourcesById[r.id] = r;
     }
 
-    // Header — title + due/points/grade chips + Open in Canvas link.
+    // Header — title + due/points/kind chips.  No external link: this is
+    // a consolidated learning environment, work happens here.
     const titleBlock = document.getElementById('bk-asg-fs-title-block');
     titleBlock.innerHTML = `
         <div class="bk-asg-fs-title">${esc(a.title || ins.title || '(untitled)')}</div>
@@ -2713,9 +2715,7 @@ function brightspaceFsRender(resData, insData, lmsId) {
             ${a.points ? `<span><i class="ph-duotone ph-star"></i> ${a.points} pts</span>` : ''}
         </div>`;
     const actionsEl = document.getElementById('bk-asg-fs-actions');
-    actionsEl.innerHTML = a.html_url
-        ? `<a href="${esc(a.html_url)}" target="_blank" class="bk-asg-fs-canvas">Open in Canvas <i class="ph-duotone ph-arrow-square-out"></i></a>`
-        : '';
+    actionsEl.innerHTML = '';
 
     // Body — chat thread first (briefing lands here), then collapsible
     // sections for description, concepts, prerequisites, objectives,
@@ -2738,51 +2738,85 @@ function brightspaceFsRender(resData, insData, lmsId) {
 
     if (a.description && a.description.trim()) {
         body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>Assignment description</span></div>
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>Assignment brief</span></div>
             <div class="brightspace-resource-description">${a.description}</div>
         </section>`;
     } else if (ins.summary) {
         body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>Summary</span></div>
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>What this is</span></div>
             <div class="bk-asg-summary">${esc(ins.summary)}</div>
         </section>`;
     }
 
-    if (insightsConcepts.length || (ins.prerequisites || []).length || (ins.objectives || []).length) {
+    // Learning objectives become actionable practice steps.  Each click
+    // seeds the AI tutor with a Socratic prompt for that specific objective.
+    if ((ins.objectives || []).length) {
         body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-graph"></i> <span>What this assignment touches</span></div>`;
-        if (insightsConcepts.length) {
-            body += `<div class="bk-section-label">Concepts</div><div class="bk-concept-cloud">`;
-            insightsConcepts.forEach(c => {
-                body += `<span class="bk-chip" title="${esc(c.description || '')}">${esc(c.name)}</span>`;
-            });
-            body += `</div>`;
-        }
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-target"></i> <span>What you need to know — click any to practice</span></div>
+            <div class="bk-fs-objectives">`;
+        ins.objectives.forEach((o, i) => {
+            body += `<button class="bk-fs-obj" data-idx="${i}" onclick="brightspaceFsPractice('${esc(lmsId)}', ${JSON.stringify(o)}, this)">
+                <i class="ph-duotone ph-circle bk-fs-obj-mark"></i>
+                <span class="bk-fs-obj-text">${esc(o)}</span>
+                <span class="bk-fs-obj-go"><i class="ph-duotone ph-arrow-right"></i> Practice</span>
+            </button>`;
+        });
+        body += `</div></section>`;
+    }
+
+    if ((ins.prerequisites || []).length || insightsConcepts.length) {
+        body += `<section class="bk-asg-fs-section bk-fs-context">
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-graph"></i> <span>Background context</span></div>`;
         if ((ins.prerequisites || []).length) {
-            body += `<div class="bk-section-label">Prerequisites</div><div class="bk-objectives">`;
+            body += `<div class="bk-section-label">You should already know</div><div class="bk-objectives">`;
             ins.prerequisites.forEach(p => { body += `<span class="bk-obj">${esc(p)}</span>`; });
             body += `</div>`;
         }
-        if ((ins.objectives || []).length) {
-            body += `<div class="bk-section-label">Learning Objectives</div><ul class="bk-asg-objectives">`;
-            ins.objectives.forEach(o => { body += `<li>${esc(o)}</li>`; });
-            body += `</ul>`;
+        if (insightsConcepts.length) {
+            body += `<div class="bk-section-label">Concepts in play</div><div class="bk-concept-cloud">`;
+            insightsConcepts.forEach(c => {
+                body += `<span class="bk-chip bk-chip-clickable" title="${esc(c.description || '')}" onclick="brightspaceFsAskConcept(${JSON.stringify(c.name)})">${esc(c.name)}</span>`;
+            });
+            body += `</div>`;
         }
         body += `</section>`;
     }
 
+    // Notepad — student writes their actual work here.  AI can review it,
+    // generate quiz questions, or walk through corrections.  Persisted in
+    // localStorage keyed by lms_id so it survives reloads.
+    body += `<section class="bk-asg-fs-section bk-fs-notepad-section">
+        <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-pencil-line"></i> <span>Your work</span></div>
+        <textarea id="bk-asg-fs-notepad" class="bk-fs-notepad"
+                  placeholder="Sketch your answer here.  When ready, click 'Review my work' below and the coach will walk through it with you."
+                  oninput="brightspaceFsSaveNotepad('${esc(lmsId)}')"></textarea>
+        <div class="bk-fs-notepad-actions">
+            <button class="bk-fs-action-btn" onclick="brightspaceFsReviewWork('${esc(lmsId)}')">
+                <i class="ph-duotone ph-check-circle"></i> Review my work
+            </button>
+            <button class="bk-fs-action-btn" onclick="brightspaceFsQuizMe('${esc(lmsId)}')">
+                <i class="ph-duotone ph-question"></i> Quiz me
+            </button>
+            <button class="bk-fs-action-btn" onclick="brightspaceFsExplainPlan('${esc(lmsId)}')">
+                <i class="ph-duotone ph-lightbulb"></i> Show me a worked example
+            </button>
+        </div>
+    </section>`;
+
+    // Reference materials — click to expand inline content.  No external
+    // links — text is served from cached :LMSChunk nodes.
     const resources = resData.resources || [];
     if (resources.length) {
         body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-paperclip"></i> <span>Linked materials (${resources.length})</span></div>
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-books"></i> <span>Reference materials (${resources.length}) — click to read inline</span></div>
             <div class="brightspace-resource-list">`;
         for (const r of resources) {
-            const icon = brightspaceResourceIcon(r.type);
             const ri = insightResourcesById[r.id] || insightResourcesById[r.resource_id] || {};
             const kindChip = ri.kind ? `<span class="bk-kind bk-kind-${esc(ri.kind)}">${esc(ri.kind)}</span>` : '';
+            const refId = r.id || r.resource_id || r.title;
             body += `
-                <div class="brightspace-resource-item" onclick="brightspaceOpenResource('${esc(r.url || '')}', '${esc(r.type)}', '${esc(r.title)}', this)">
-                    <span class="brightspace-resource-icon">${icon}</span>
+                <div class="brightspace-resource-item bk-fs-ref-item" onclick="brightspaceFsToggleRef(this, ${JSON.stringify(refId)}, ${JSON.stringify(r.title)})">
+                    <span class="brightspace-resource-icon"><i class="ph-duotone ph-file-text"></i></span>
                     <div class="brightspace-resource-item-meta">
                         <div class="brightspace-resource-name-row">
                             <span class="brightspace-resource-name">${esc(r.title)}</span>
@@ -2791,13 +2825,125 @@ function brightspaceFsRender(resData, insData, lmsId) {
                         ${ri.summary ? `<div class="bk-resource-summary">${esc(ri.summary)}</div>` : ''}
                         ${(ri.concept_names || []).length ? `<div class="bk-resource-concepts">${(ri.concept_names || []).slice(0, 5).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>` : ''}
                     </div>
-                    <span class="brightspace-resource-type-badge">${esc(r.type || 'file')}</span>
+                    <i class="ph-duotone ph-caret-down bk-fs-ref-caret"></i>
                 </div>`;
         }
         body += `</div></section>`;
     }
 
     document.getElementById('bk-asg-fs-body').innerHTML = body;
+
+    // Restore notepad from localStorage
+    const np = document.getElementById('bk-asg-fs-notepad');
+    if (np) {
+        const saved = localStorage.getItem(`bk-notepad-${lmsId}`);
+        if (saved) np.value = saved;
+    }
+}
+
+function brightspaceFsSaveNotepad(lmsId) {
+    const np = document.getElementById('bk-asg-fs-notepad');
+    if (np) localStorage.setItem(`bk-notepad-${lmsId}`, np.value);
+}
+
+// Send a tutoring prompt for a specific learning objective.  Auto-submits.
+function brightspaceFsPractice(lmsId, objective, btn) {
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    if (!input) return;
+    input.value = `Tutor me on this objective: "${objective}". Use a Socratic style — first ask me what I think the key idea is, wait for my reply, then walk me through it step by step with a worked example.  Keep it grounded in the assignment and reference materials.`;
+    if (btn) {
+        btn.querySelector('.bk-fs-obj-mark')?.classList.add('bk-fs-obj-active');
+    }
+    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+function brightspaceFsAskConcept(conceptName) {
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    if (!input) return;
+    input.value = `Explain "${conceptName}" in the context of this assignment.  Show me how it's applied here with a concrete example.`;
+    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+function brightspaceFsReviewWork(lmsId) {
+    const np = document.getElementById('bk-asg-fs-notepad');
+    const text = (np?.value || '').trim();
+    if (!text) {
+        const input = document.getElementById('bk-asg-fs-chat-input');
+        if (input) {
+            input.placeholder = 'Write something in "Your work" first…';
+            input.focus();
+        }
+        return;
+    }
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    if (!input) return;
+    input.value = `Here's my draft answer for this assignment.  Review it carefully — what's correct, what's wrong, what's missing, and what specific improvements would I make to earn full credit?\n\n---\n${text}\n---`;
+    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+function brightspaceFsQuizMe(lmsId) {
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    if (!input) return;
+    input.value = `Quiz me on this assignment.  Ask one focused question at a time.  After I answer, tell me if I'm right, what I missed, and ask the next question.  Start with question 1.`;
+    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+function brightspaceFsExplainPlan(lmsId) {
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    if (!input) return;
+    input.value = `Walk me through a fully worked example for this assignment, step by step, citing the reference materials I should look at for each step.  Use the same structure my answer should follow.`;
+    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+// Toggle inline preview drawer for a reference material.  Loads cached
+// chunk content from /api/lms/material/{id}/preview — no external tabs.
+async function brightspaceFsToggleRef(itemEl, refId, refTitle) {
+    let drawer = itemEl.nextElementSibling;
+    if (drawer && drawer.classList.contains('bk-fs-ref-drawer')) {
+        drawer.remove();
+        itemEl.classList.remove('open');
+        return;
+    }
+    drawer = document.createElement('div');
+    drawer.className = 'bk-fs-ref-drawer';
+    drawer.innerHTML = '<div class="bk-fs-ref-drawer-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading content…</div>';
+    itemEl.after(drawer);
+    itemEl.classList.add('open');
+    try {
+        const r = await fetch(`/api/lms/material/${encodeURIComponent(refId)}/preview`);
+        const data = await r.json();
+        if (!r.ok) {
+            drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">Couldn't load: ${esc(data.detail || 'unknown error')}</div>`;
+            return;
+        }
+        let html = '';
+        if (data.summary) {
+            html += `<div class="bk-fs-ref-summary"><strong>Summary:</strong> ${esc(data.summary)}</div>`;
+        }
+        if (data.text) {
+            html += `<div class="bk-fs-ref-text">${esc(data.text).replace(/\n/g, '<br>')}</div>`;
+        } else {
+            html += `<div class="bk-fs-ref-drawer-empty">No cached content for this material yet.</div>`;
+        }
+        if ((data.concepts || []).length) {
+            html += `<div class="bk-fs-ref-concepts">${data.concepts.slice(0, 8).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>`;
+        }
+        html += `<div class="bk-fs-ref-actions">
+            <button class="bk-fs-action-btn" onclick="brightspaceFsAskAboutRef(${JSON.stringify(refTitle)})">
+                <i class="ph-duotone ph-chat-circle"></i> Discuss this material
+            </button>
+        </div>`;
+        drawer.innerHTML = html;
+    } catch (e) {
+        drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">Network error.</div>`;
+    }
+}
+
+function brightspaceFsAskAboutRef(refTitle) {
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    if (!input) return;
+    input.value = `Walk me through "${refTitle}" — what are the key ideas, and how do they apply to this assignment?`;
+    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
 }
 
 async function brightspaceFsLoadBriefing(lmsId) {
@@ -2819,13 +2965,14 @@ async function brightspaceFsLoadBriefing(lmsId) {
             html += `<div class="bk-asg-refs">
                 <div class="bk-asg-refs-label">📚 Key references for this work</div>`;
             data.top_references.forEach(ref => {
-                const open = ref.url ? `<a href="${esc(ref.url)}" target="_blank" class="bk-asg-ref-open">Open ↗</a>` : '';
                 const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
-                html += `<div class="bk-asg-ref">
+                // No external link — clicking the row asks the coach to walk
+                // through the material instead.  Keeps the student in flow.
+                html += `<div class="bk-asg-ref" onclick="brightspaceFsAskAboutRef(${JSON.stringify(ref.title)})">
                     <div class="bk-asg-ref-row">
                         ${kindChip}
                         <span class="bk-asg-ref-title">${esc(ref.title)}</span>
-                        ${open}
+                        <span class="bk-asg-ref-action">Discuss →</span>
                     </div>
                     ${ref.preview ? `<div class="bk-asg-ref-preview">${esc(ref.preview)}</div>` : ''}
                     <div class="bk-asg-ref-reason">${esc(ref.reason || '')}</div>

@@ -658,6 +658,63 @@ def _build_top_references(email: str, lms_id: str) -> list[dict]:
     return out[:8]
 
 
+# ---------------------------------------------------------------------------
+# Material preview — serves cached chunk text so the student can read the
+# content inline, without ever leaving the viewport.  This is the heart of
+# the "consolidated learning environment" — no escape hatches to external
+# tabs, every reference opens here.
+# ---------------------------------------------------------------------------
+
+@router.get("/lms/material/{material_id}/preview")
+async def material_preview(material_id: str, request: Request):
+    """Return the cached text + metadata for a material so the UI can
+    render it inline.  Works for both :LMSResource (resource_id) and
+    :LMSAssignment (lms_id) nodes."""
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (m {student_email: $e})
+            WHERE (m.resource_id = $mid OR m.lms_id = $mid)
+              AND (m:LMSResource OR m:LMSAssignment)
+            WITH m LIMIT 1
+            OPTIONAL MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk)
+            WITH m, c ORDER BY c.position
+            WITH m, collect(c.text) AS chunks
+            OPTIONAL MATCH (m)-[:MENTIONS]->(k:LMSConcept)
+            WITH m, chunks, collect(DISTINCT k.name)[..15] AS concept_names
+            RETURN coalesce(m.title, m.name) AS title,
+                   m.summary AS summary,
+                   m.material_kind AS kind,
+                   labels(m)[0] AS node_label,
+                   m.resource_id AS resource_id,
+                   m.lms_id AS lms_id,
+                   m.learning_objectives AS objectives,
+                   chunks, concept_names
+            """,
+            e=email, mid=material_id,
+        ).single()
+    if not row:
+        raise HTTPException(404, "Material not found")
+    full_text = "\n\n".join(t for t in (row["chunks"] or []) if t)
+    return {
+        "id": row["resource_id"] or row["lms_id"],
+        "title": row["title"],
+        "summary": row["summary"] or "",
+        "kind": row["kind"],
+        "node_label": row["node_label"],
+        "concepts": row["concept_names"] or [],
+        "objectives": row["objectives"] or [],
+        "text": full_text,
+        "char_count": len(full_text),
+        "chunk_count": len([c for c in (row["chunks"] or []) if c]),
+    }
+
+
 @router.get("/lms/course/{course_lms_id}/concepts")
 async def course_concepts(course_lms_id: str, request: Request):
     """Return the semantic-understanding payload for one course:
