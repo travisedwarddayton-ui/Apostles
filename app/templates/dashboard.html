@@ -187,6 +187,36 @@
             </div>
         </div>
 
+        <!-- Full-screen assignment viewport — overlays the dashboard when
+             the student clicks a homework / quiz / exam.  Sticky header
+             with back button + assignment metadata, scrollable body with
+             briefing + references + materials + concepts, sticky chat
+             composer at the bottom. -->
+        <div class="bk-asg-fullscreen" id="bk-asg-fullscreen" aria-hidden="true">
+            <header class="bk-asg-fs-header" id="bk-asg-fs-header">
+                <button class="bk-asg-fs-back" onclick="brightspaceCloseAssignment()" title="Back to assignments (Esc)">
+                    <i class="ph-duotone ph-arrow-left"></i>
+                </button>
+                <div class="bk-asg-fs-title-block" id="bk-asg-fs-title-block">
+                    <div class="bk-asg-fs-title">Loading…</div>
+                </div>
+                <div class="bk-asg-fs-actions" id="bk-asg-fs-actions"></div>
+            </header>
+            <main class="bk-asg-fs-body" id="bk-asg-fs-body">
+                <div class="bk-asg-fs-loading">
+                    <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading assignment…
+                </div>
+            </main>
+            <footer class="bk-asg-fs-chat-bar">
+                <form class="bk-asg-fs-chat-form" id="bk-asg-fs-chat-form" onsubmit="brightspaceFsAsk(event)">
+                    <input id="bk-asg-fs-chat-input" type="text"
+                           placeholder="Ask about this assignment, walk through a problem, get a quiz…"
+                           autocomplete="off" />
+                    <button type="submit" class="bk-asg-chat-send"><i class="ph-duotone ph-paper-plane-tilt"></i></button>
+                </form>
+            </footer>
+        </div>
+
         <!-- Study Coach view — proactive card dashboard.  Each card surfaces
              one signal (weak concept, cross-course thread, upcoming high-leverage
              prep, recent grade).  Clicking a card switches the panel to focus
@@ -2346,13 +2376,13 @@ function brightspaceAssignmentRow(a) {
 
 async function brightspaceOpenAssignment(lmsId, title) {
     brightspaceActiveAssignment = lmsId;
+    // New behavior: open a dedicated full-screen viewport for the
+    // assignment.  The right-panel rendering still happens (so users on
+    // wide screens can see it without leaving the tree) but the
+    // full-screen view is the canonical "work on this homework" surface.
+    brightspaceOpenAssignmentFullscreen(lmsId, title);
     const panel = document.getElementById('brightspace-resource-panel');
     panel.innerHTML = `<div class="brightspace-resource-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>`;
-    // On narrow viewports the tree can fill the screen — scroll the
-    // resource panel into view so the student actually sees the briefing.
-    requestAnimationFrame(() => {
-        try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
-    });
 
     document.querySelectorAll('.brightspace-assignment').forEach(el => el.classList.remove('brightspace-assignment-active'));
     event.currentTarget.classList.add('brightspace-assignment-active');
@@ -2616,6 +2646,270 @@ async function brightspaceAskAssignment(event, lmsId) {
         thread.scrollTop = thread.scrollHeight;
     }
 }
+
+// ──────────────────────────────────────────────────────────────────────────
+// Full-screen assignment viewport — when the student clicks a homework /
+// quiz / exam, open a dedicated overlay with header / body / chat bar.
+// The body is hydrated from /api/brightspace/assignment/{id}/resources
+// and /api/lms/assignment/{id}/insights, just like the panel version,
+// but laid out for focused work.
+// ──────────────────────────────────────────────────────────────────────────
+
+let _bkFsActive = null;
+
+async function brightspaceOpenAssignmentFullscreen(lmsId, title) {
+    _bkFsActive = lmsId;
+    const fs = document.getElementById('bk-asg-fullscreen');
+    if (!fs) return;
+    fs.classList.add('open');
+    fs.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('bk-fs-locked');
+
+    // Reset the viewport state.
+    document.getElementById('bk-asg-fs-title-block').innerHTML =
+        `<div class="bk-asg-fs-title">${esc(title || 'Loading…')}</div>`;
+    document.getElementById('bk-asg-fs-actions').innerHTML = '';
+    document.getElementById('bk-asg-fs-body').innerHTML = `
+        <div class="bk-asg-fs-loading">
+            <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading assignment…
+        </div>`;
+    const inputEl = document.getElementById('bk-asg-fs-chat-input');
+    if (inputEl) { inputEl.value = ''; inputEl.disabled = false; }
+
+    try {
+        const [resResp, insResp] = await Promise.all([
+            fetch(`/api/brightspace/assignment/${encodeURIComponent(lmsId)}/resources`),
+            fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/insights`),
+        ]);
+        const resData = resResp.ok ? await resResp.json() : { assignment: { title }, resources: [] };
+        const insData = insResp.ok ? await insResp.json() : null;
+        brightspaceFsRender(resData, insData, lmsId);
+    } catch (e) {
+        document.getElementById('bk-asg-fs-body').innerHTML =
+            `<div class="bk-asg-fs-error">Failed to load this assignment. ${esc(String(e))}</div>`;
+        return;
+    }
+
+    // Kick off the briefing — auto-greets in the chat thread.
+    brightspaceFsLoadBriefing(lmsId);
+}
+
+function brightspaceFsRender(resData, insData, lmsId) {
+    const a = resData.assignment || {};
+    const ins = (insData && insData.assignment) || {};
+    const insightsConcepts = (insData && insData.concepts) || [];
+    const insightResourcesById = {};
+    if (insData && insData.resources) {
+        for (const r of insData.resources) insightResourcesById[r.id] = r;
+    }
+
+    // Header — title + due/points/grade chips + Open in Canvas link.
+    const titleBlock = document.getElementById('bk-asg-fs-title-block');
+    titleBlock.innerHTML = `
+        <div class="bk-asg-fs-title">${esc(a.title || ins.title || '(untitled)')}</div>
+        <div class="bk-asg-fs-meta">
+            ${a.kind || ins.kind ? `<span class="bk-kind bk-kind-${esc(a.kind || ins.kind)}">${esc(a.kind || ins.kind)}</span>` : ''}
+            ${a.due_date ? `<span><i class="ph-duotone ph-clock"></i> Due ${fmtLmsDate(a.due_date)}</span>` : ''}
+            ${a.points ? `<span><i class="ph-duotone ph-star"></i> ${a.points} pts</span>` : ''}
+        </div>`;
+    const actionsEl = document.getElementById('bk-asg-fs-actions');
+    actionsEl.innerHTML = a.html_url
+        ? `<a href="${esc(a.html_url)}" target="_blank" class="bk-asg-fs-canvas">Open in Canvas <i class="ph-duotone ph-arrow-square-out"></i></a>`
+        : '';
+
+    // Body — chat thread first (briefing lands here), then collapsible
+    // sections for description, concepts, prerequisites, objectives,
+    // and linked materials.
+    const synthBadge = ins.synthesized
+        ? ` <span class="bk-asg-synth" title="No native description on Canvas — Dio inferred this from the title and course context.">synthesized</span>`
+        : '';
+    let body = `
+        <section class="bk-asg-fs-section bk-asg-fs-coach">
+            <div class="bk-asg-fs-section-head">
+                <i class="ph-duotone ph-chat-circle-text"></i>
+                <span>Coach this assignment${synthBadge}</span>
+            </div>
+            <div class="bk-asg-fs-thread" id="bk-asg-fs-thread">
+                <div class="bk-msg bk-msg-agent" id="bk-asg-fs-briefing">
+                    <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Building your study plan…
+                </div>
+            </div>
+        </section>`;
+
+    if (a.description && a.description.trim()) {
+        body += `<section class="bk-asg-fs-section">
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>Assignment description</span></div>
+            <div class="brightspace-resource-description">${a.description}</div>
+        </section>`;
+    } else if (ins.summary) {
+        body += `<section class="bk-asg-fs-section">
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>Summary</span></div>
+            <div class="bk-asg-summary">${esc(ins.summary)}</div>
+        </section>`;
+    }
+
+    if (insightsConcepts.length || (ins.prerequisites || []).length || (ins.objectives || []).length) {
+        body += `<section class="bk-asg-fs-section">
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-graph"></i> <span>What this assignment touches</span></div>`;
+        if (insightsConcepts.length) {
+            body += `<div class="bk-section-label">Concepts</div><div class="bk-concept-cloud">`;
+            insightsConcepts.forEach(c => {
+                body += `<span class="bk-chip" title="${esc(c.description || '')}">${esc(c.name)}</span>`;
+            });
+            body += `</div>`;
+        }
+        if ((ins.prerequisites || []).length) {
+            body += `<div class="bk-section-label">Prerequisites</div><div class="bk-objectives">`;
+            ins.prerequisites.forEach(p => { body += `<span class="bk-obj">${esc(p)}</span>`; });
+            body += `</div>`;
+        }
+        if ((ins.objectives || []).length) {
+            body += `<div class="bk-section-label">Learning Objectives</div><ul class="bk-asg-objectives">`;
+            ins.objectives.forEach(o => { body += `<li>${esc(o)}</li>`; });
+            body += `</ul>`;
+        }
+        body += `</section>`;
+    }
+
+    const resources = resData.resources || [];
+    if (resources.length) {
+        body += `<section class="bk-asg-fs-section">
+            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-paperclip"></i> <span>Linked materials (${resources.length})</span></div>
+            <div class="brightspace-resource-list">`;
+        for (const r of resources) {
+            const icon = brightspaceResourceIcon(r.type);
+            const ri = insightResourcesById[r.id] || insightResourcesById[r.resource_id] || {};
+            const kindChip = ri.kind ? `<span class="bk-kind bk-kind-${esc(ri.kind)}">${esc(ri.kind)}</span>` : '';
+            body += `
+                <div class="brightspace-resource-item" onclick="brightspaceOpenResource('${esc(r.url || '')}', '${esc(r.type)}', '${esc(r.title)}', this)">
+                    <span class="brightspace-resource-icon">${icon}</span>
+                    <div class="brightspace-resource-item-meta">
+                        <div class="brightspace-resource-name-row">
+                            <span class="brightspace-resource-name">${esc(r.title)}</span>
+                            ${kindChip}
+                        </div>
+                        ${ri.summary ? `<div class="bk-resource-summary">${esc(ri.summary)}</div>` : ''}
+                        ${(ri.concept_names || []).length ? `<div class="bk-resource-concepts">${(ri.concept_names || []).slice(0, 5).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>` : ''}
+                    </div>
+                    <span class="brightspace-resource-type-badge">${esc(r.type || 'file')}</span>
+                </div>`;
+        }
+        body += `</div></section>`;
+    }
+
+    document.getElementById('bk-asg-fs-body').innerHTML = body;
+}
+
+async function brightspaceFsLoadBriefing(lmsId) {
+    const el = document.getElementById('bk-asg-fs-briefing');
+    if (!el) return;
+    try {
+        const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/briefing`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.ok) {
+            el.innerHTML = `<span style="color:#c05050;">Couldn't build a briefing: ${esc(data.detail || data.error || ('HTTP ' + r.status))}</span>`;
+            return;
+        }
+        let html = `<div class="bk-msg-body">${esc(data.opening_message || '').replace(/\n/g, '<br>')}</div>`;
+        if (data.top_references && data.top_references.length) {
+            html += `<div class="bk-asg-refs">
+                <div class="bk-asg-refs-label">📚 Key references for this work</div>`;
+            data.top_references.forEach(ref => {
+                const open = ref.url ? `<a href="${esc(ref.url)}" target="_blank" class="bk-asg-ref-open">Open ↗</a>` : '';
+                const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
+                html += `<div class="bk-asg-ref">
+                    <div class="bk-asg-ref-row">
+                        ${kindChip}
+                        <span class="bk-asg-ref-title">${esc(ref.title)}</span>
+                        ${open}
+                    </div>
+                    ${ref.preview ? `<div class="bk-asg-ref-preview">${esc(ref.preview)}</div>` : ''}
+                    <div class="bk-asg-ref-reason">${esc(ref.reason || '')}</div>
+                </div>`;
+            });
+            html += `</div>`;
+        }
+        el.innerHTML = html;
+        _bkAsgHistory[lmsId] = [{ role: 'assistant', content: data.opening_message || '' }];
+    } catch (e) {
+        el.innerHTML = `<span style="color:#c05050;">Network error building briefing.</span>`;
+    }
+}
+
+async function brightspaceFsAsk(event) {
+    event.preventDefault();
+    const lmsId = _bkFsActive;
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    const thread = document.getElementById('bk-asg-fs-thread');
+    if (!lmsId || !input || !thread) return;
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = '';
+    input.disabled = true;
+
+    thread.insertAdjacentHTML('beforeend', `<div class="bk-msg bk-msg-user">${esc(q)}</div>`);
+    const tid = `bk-fs-pending-${Date.now()}`;
+    thread.insertAdjacentHTML('beforeend',
+        `<div class="bk-msg bk-msg-agent" id="${tid}"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Thinking…</div>`);
+    thread.scrollTop = thread.scrollHeight;
+
+    const history = (_bkAsgHistory[lmsId] || []).slice(-6);
+    try {
+        const resp = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question: q, history, top_k: 6 }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        const placeholder = document.getElementById(tid);
+        if (!resp.ok || !data.ok) {
+            const errMsg = data.detail || data.error || `HTTP ${resp.status}`;
+            if (placeholder) placeholder.innerHTML = `<span style="color:#c05050;">${esc(errMsg)}</span>`;
+            return;
+        }
+        let html = `<div class="bk-msg-body">${esc(data.answer || '').replace(/\n/g, '<br>')}</div>`;
+        if (data.citations && data.citations.length) {
+            html += `<details class="bk-msg-cites"><summary>${data.citations.length} source${data.citations.length > 1 ? 's' : ''}</summary>`;
+            data.citations.forEach(c => {
+                html += `<div class="bk-msg-cite">
+                    <span class="bk-msg-cite-title">${esc(c.material_title || '(untitled)')}</span>
+                    <span class="bk-msg-cite-score">${(c.score * 100).toFixed(0)}%</span>
+                    <div class="bk-msg-cite-preview">${esc(c.preview || '')}</div>
+                </div>`;
+            });
+            html += `</details>`;
+        }
+        if (placeholder) placeholder.innerHTML = html;
+        _bkAsgHistory[lmsId] = [...history,
+            { role: 'user', content: q },
+            { role: 'assistant', content: data.answer || '' }];
+    } catch (e) {
+        const placeholder = document.getElementById(tid);
+        if (placeholder) placeholder.innerHTML = `<span style="color:#c05050;">Network error.</span>`;
+    } finally {
+        input.disabled = false;
+        input.focus();
+        thread.scrollTop = thread.scrollHeight;
+    }
+}
+
+function brightspaceCloseAssignment() {
+    const fs = document.getElementById('bk-asg-fullscreen');
+    if (!fs) return;
+    fs.classList.remove('open');
+    fs.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('bk-fs-locked');
+    _bkFsActive = null;
+}
+
+// ESC closes the viewport.
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && _bkFsActive) brightspaceCloseAssignment();
+});
 
 async function brightspaceExtractAssignment(lmsId) {
     const btn = event.target;
