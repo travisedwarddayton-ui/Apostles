@@ -647,6 +647,7 @@ def _build_top_references(email: str, lms_id: str) -> list[dict]:
             continue
         seen.add(rid)
         out.append({
+            "id": rid,
             "title": r["title"],
             "url": r.get("url"),
             "kind": r.get("kind"),
@@ -666,6 +667,7 @@ def _build_top_references(email: str, lms_id: str) -> list[dict]:
             + (f": {', '.join(names[:2])}" if names else "")
         )
         out.append({
+            "id": rid,
             "title": r["title"],
             "url": r.get("url"),
             "kind": r.get("kind"),

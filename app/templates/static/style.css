@@ -3721,6 +3721,31 @@ body.bk-fs-locked { overflow: hidden; }
     padding-top: 0.4rem;
     border-top: 1px solid rgba(255, 255, 255, 0.05);
 }
+.bk-fs-ref-meta-row {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding-bottom: 0.4rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    flex-wrap: wrap;
+}
+.bk-fs-ref-stat {
+    font-size: 0.7rem;
+    color: rgba(255, 255, 255, 0.55);
+    font-variant-numeric: tabular-nums;
+}
+.bk-fs-ref-stat-warn { color: #fcd34d; }
+.bk-fs-ref-section-label {
+    font-size: 0.68rem; font-weight: 700;
+    color: rgba(255, 255, 255, 0.6);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin: 0.4rem 0 0.2rem;
+}
+.bk-fs-ref-objectives {
+    margin: 0; padding-left: 1.1rem;
+    font-size: 0.78rem; line-height: 1.5;
+    color: rgba(255, 255, 255, 0.78);
+}
+.bk-fs-ref-objectives li { margin-bottom: 2px; }
 
 /* Reference row in coach panel — clickable for "discuss this" */
 .bk-asg-ref { cursor: pointer; transition: background 0.15s; }

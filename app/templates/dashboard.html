@@ -3039,7 +3039,10 @@ function brightspaceFsExplainPlan(lmsId) {
 }
 
 // Toggle inline preview drawer for a reference material.  Loads cached
-// chunk content from /api/lms/material/{id}/preview — no external tabs.
+// content from /api/lms/material/{id}/preview — no external tabs.
+// We always show SOMETHING usable: full chunk text when available,
+// otherwise the AI-extracted summary + concepts + learning objectives
+// (which is what synthesized stub assignments have to offer).
 async function brightspaceFsToggleRef(itemEl, refId, refTitle) {
     let drawer = itemEl.nextElementSibling;
     if (drawer && drawer.classList.contains('bk-fs-ref-drawer')) {
@@ -3056,24 +3059,51 @@ async function brightspaceFsToggleRef(itemEl, refId, refTitle) {
         const r = await fetch(`/api/lms/material/${encodeURIComponent(refId)}/preview`);
         const data = await r.json();
         if (!r.ok) {
-            drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">Couldn't load: ${esc(data.detail || 'unknown error')}</div>`;
+            drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">${esc(data.detail || 'Could not load this material.')}</div>`;
             return;
         }
         let html = '';
+        // Header: kind chip + title repeated for context (the row above is
+        // truncated when the drawer scrolls out of view).
+        if (data.kind) {
+            html += `<div class="bk-fs-ref-meta-row">
+                <span class="bk-kind bk-kind-${esc(data.kind)}">${esc(data.kind)}</span>
+                ${data.chunk_count ? `<span class="bk-fs-ref-stat">${data.char_count.toLocaleString()} chars</span>` : '<span class="bk-fs-ref-stat bk-fs-ref-stat-warn">no extracted text yet</span>'}
+            </div>`;
+        }
+        // Always show the AI summary if we have one.
         if (data.summary) {
-            html += `<div class="bk-fs-ref-summary"><strong>Summary:</strong> ${esc(data.summary)}</div>`;
+            html += `<div class="bk-fs-ref-summary"><strong>What this is:</strong> ${esc(data.summary)}</div>`;
         }
+        // Full text if extracted.
         if (data.text) {
+            html += `<div class="bk-fs-ref-section-label">Source content</div>`;
             html += `<div class="bk-fs-ref-text">${esc(data.text).replace(/\n/g, '<br>')}</div>`;
-        } else {
-            html += `<div class="bk-fs-ref-drawer-empty">No cached content for this material yet.</div>`;
         }
+        // Learning objectives (Qwen-generated for assignments, often present
+        // for synthesized stubs even when no chunks exist).
+        if ((data.objectives || []).length) {
+            html += `<div class="bk-fs-ref-section-label">Learning objectives</div>`;
+            html += `<ul class="bk-fs-ref-objectives">`;
+            data.objectives.forEach(o => { html += `<li>${esc(o)}</li>`; });
+            html += `</ul>`;
+        }
+        // Concept chips — the "what topics" backbone.
         if ((data.concepts || []).length) {
-            html += `<div class="bk-fs-ref-concepts">${data.concepts.slice(0, 8).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>`;
+            html += `<div class="bk-fs-ref-section-label">Concepts</div>`;
+            html += `<div class="bk-fs-ref-concepts">${data.concepts.slice(0, 12).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>`;
+        }
+        // If we have NOTHING — completely unprocessed — fall through to
+        // a "discuss anyway" prompt.  The coach can still answer based on
+        // the assignment's title and concepts via sibling chunks.
+        if (!data.summary && !data.text && !(data.concepts || []).length) {
+            html += `<div class="bk-fs-ref-drawer-empty">
+                Source content for this material isn't extracted yet.  The coach can still discuss it using the title and the related materials in your course.
+            </div>`;
         }
         html += `<div class="bk-fs-ref-actions">
             <button class="bk-fs-action-btn" onclick="brightspaceFsAskAboutRef(${attrJs(refTitle)})">
-                <i class="ph-duotone ph-chat-circle"></i> Discuss this material
+                <i class="ph-duotone ph-chat-circle"></i> Discuss this material with the coach
             </button>
         </div>`;
         drawer.innerHTML = html;
