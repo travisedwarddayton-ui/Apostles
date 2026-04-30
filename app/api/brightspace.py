@@ -168,10 +168,13 @@ async def get_course_detail(lms_id: str, request: Request):
 
         # Pre-compute concept count per assignment via a sub-query so we can
         # render a "RAG-ready" indicator without a per-row round-trip.
+        # Canvas crawler wires modules to assignments via HAS_ITEM (matches
+        # the module_items API surface).  Older crawls may also have
+        # HAS_ASSIGNMENT — accept both.
         mod_result = s.run(
             """
             MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_MODULE]->(m:LMSModule)
-            OPTIONAL MATCH (m)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+            OPTIONAL MATCH (m)-[:HAS_ITEM|HAS_ASSIGNMENT]->(a:LMSAssignment)
             OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
             WITH m, a, count(DISTINCT k) AS concept_count ORDER BY a.due_date ASC
             WITH m, collect(
@@ -198,7 +201,9 @@ async def get_course_detail(lms_id: str, request: Request):
         standalone_result = s.run(
             """
             MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
-            WHERE NOT EXISTS { ()-[:HAS_ASSIGNMENT]->(a)<-[:HAS_MODULE]-() }
+            WHERE NOT EXISTS {
+                MATCH (m:LMSModule)-[:HAS_ITEM|HAS_ASSIGNMENT]->(a)
+            }
             OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
             WITH a, count(DISTINCT k) AS concept_count
             RETURN a.lms_id AS lms_id, a.title AS title,
