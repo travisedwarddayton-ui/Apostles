@@ -2244,6 +2244,7 @@ body {
     flex: 1;
     min-height: 0;
     overflow: hidden;
+    position: relative;
 }
 
 .brightspace-tree {
@@ -2253,6 +2254,29 @@ body {
     border-right: 1px solid #1e1e3a;
     overflow-y: auto;
     background: #0d0b1e;
+}
+
+/* Narrow viewports — stack tree on top, scroll the panel into view on
+   assignment click via the .panel-active modifier added by JS. */
+@media (max-width: 900px) {
+    .brightspace-workspace {
+        flex-direction: column;
+        overflow-y: auto;
+    }
+    .brightspace-tree {
+        width: 100%;
+        min-width: 0;
+        max-height: 45vh;
+        flex-shrink: 0;
+        border-right: none;
+        border-bottom: 1px solid #1e1e3a;
+        position: sticky;
+        top: 0;
+        z-index: 5;
+    }
+    .brightspace-resource-panel {
+        min-height: 60vh;
+    }
 }
 
 .brightspace-tree-header {

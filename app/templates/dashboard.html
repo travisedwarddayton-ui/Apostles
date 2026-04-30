@@ -2348,6 +2348,11 @@ async function brightspaceOpenAssignment(lmsId, title) {
     brightspaceActiveAssignment = lmsId;
     const panel = document.getElementById('brightspace-resource-panel');
     panel.innerHTML = `<div class="brightspace-resource-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>`;
+    // On narrow viewports the tree can fill the screen — scroll the
+    // resource panel into view so the student actually sees the briefing.
+    requestAnimationFrame(() => {
+        try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
+    });
 
     document.querySelectorAll('.brightspace-assignment').forEach(el => el.classList.remove('brightspace-assignment-active'));
     event.currentTarget.classList.add('brightspace-assignment-active');
