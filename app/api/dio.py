@@ -206,6 +206,8 @@ async def dio_overview(request: Request):
 
     # ---- Bucket study blocks ----
     sb_today = []
+    sb_week  = []   # study blocks in (+1 .. +7 days)
+    sb_month = []   # study blocks in (+7 .. +30 days)
     sb_week_total = 0
     sb_by_course: dict[str, dict] = {}
     for b in sb_rows:
@@ -216,11 +218,16 @@ async def dio_overview(request: Request):
             "duration_min": b["duration_min"], "course_title": b["course_title"],
             "color": b["color"] or "#4A90D9",
             "theme": b["theme"], "importance": b["importance"],
+            "kind": b.get("kind") or "prep",
             "assignment_lms_ids": b["assignment_lms_ids"] or [],
         }
         if d == today_iso:
             sb_today.append(item)
-        # Week aggregate (today + next 7)
+        elif d and d < week_end:
+            sb_week.append(item)
+        elif d:
+            sb_month.append(item)
+        # Week aggregate (today + next 7) for the analytics tile.
         if d and d < week_end:
             mins = b["duration_min"] or 0
             sb_week_total += mins
@@ -257,9 +264,11 @@ async def dio_overview(request: Request):
             },
             "this_week": {
                 "due": bucket["this_week"],
+                "study_blocks": sb_week,
             },
             "this_month": {
                 "due": bucket["this_month"],
+                "study_blocks": sb_month,
             },
         },
         "completed_recent": [

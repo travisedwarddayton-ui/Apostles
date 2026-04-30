@@ -26,6 +26,8 @@ from app.api.dio import router as dio_router
 from app.api.skills import router as skills_router
 from app.api.agency import router as agency_router
 from app.api.portfolio import router as portfolio_router
+from app.api.anthropic_shim import router as anthropic_shim_router
+from app.api.syllabus import router as syllabus_router
 from app.neo4j_driver import neo4j_driver, get_neo4j
 from app.config import settings
 from app.store import get_student_by_email
@@ -197,6 +199,10 @@ app.include_router(dio_router, prefix="/api", tags=["dio"])
 app.include_router(skills_router, prefix="/api", tags=["skills"])
 app.include_router(agency_router, prefix="/api", tags=["agency"])
 app.include_router(portfolio_router, prefix="/api", tags=["portfolio"])
+# Anthropic-shaped proxy that forwards to local Qwen.  The agents service
+# points its ANTHROPIC_BASE_URL here so no agent code has to change.
+app.include_router(anthropic_shim_router, prefix="/anthropic-shim", tags=["llm"])
+app.include_router(syllabus_router, prefix="/api", tags=["syllabus"])
 
 
 @app.get("/health")

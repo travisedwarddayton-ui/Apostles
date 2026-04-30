@@ -302,6 +302,52 @@
             </form>
         </div>
 
+        <!-- Syllabus agent view: card grid of per-course syllabi.  Click a
+             card to open a 2-pane viewer (PDF on the left, RAG chat on
+             the right). -->
+        <div class="syl-view" id="syl-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
+            <div class="syl-grid" id="syl-grid">
+                <div class="syl-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading syllabi…</div>
+            </div>
+        </div>
+
+        <!-- Two-pane modal — PDF iframe + chat thread.  Lives at body root
+             via z-index, not inside .syl-view, so it overlays the whole
+             dashboard cleanly. -->
+        <div class="syl-fs" id="syl-fs" aria-hidden="true">
+            <header class="syl-fs-head">
+                <button class="syl-fs-back" onclick="sylClose()" title="Back (Esc)">
+                    <i class="ph-duotone ph-arrow-left"></i>
+                </button>
+                <div class="syl-fs-title-block">
+                    <div class="syl-fs-eyebrow" id="syl-fs-eyebrow">SYLLABUS</div>
+                    <div class="syl-fs-title" id="syl-fs-title">Loading…</div>
+                </div>
+            </header>
+            <div class="syl-fs-body">
+                <div class="syl-fs-doc" id="syl-fs-doc">
+                    <div class="syl-fs-doc-empty">
+                        <i class="ph-duotone ph-file-x"></i>
+                        <p>No file preview available.</p>
+                    </div>
+                </div>
+                <aside class="syl-fs-chat">
+                    <div class="syl-fs-chat-thread" id="syl-fs-chat-thread"></div>
+                    <div class="syl-fs-quick" id="syl-fs-quick">
+                        <button class="syl-fs-quick-btn" onclick="sylAsk('What are the required textbooks for this course?')"><i class="ph-duotone ph-books"></i> Required textbooks</button>
+                        <button class="syl-fs-quick-btn" onclick="sylAsk('How is the grade calculated?')"><i class="ph-duotone ph-percent"></i> Grading</button>
+                        <button class="syl-fs-quick-btn" onclick="sylAsk('What is the attendance / late-work policy?')"><i class="ph-duotone ph-clock-countdown"></i> Policies</button>
+                        <button class="syl-fs-quick-btn" onclick="sylAsk('When are the major deadlines and exams?')"><i class="ph-duotone ph-calendar-check"></i> Deadlines</button>
+                        <button class="syl-fs-quick-btn" onclick="sylAsk('Who is the instructor and what are their office hours?')"><i class="ph-duotone ph-chalkboard-teacher"></i> Instructor</button>
+                    </div>
+                    <form class="syl-fs-compose" onsubmit="sylSend(event)">
+                        <input id="syl-fs-input" type="text" placeholder="Ask the syllabus anything…" autocomplete="off" />
+                        <button type="submit" title="Send"><i class="ph-duotone ph-paper-plane-tilt"></i></button>
+                    </form>
+                </aside>
+            </div>
+        </div>
+
         <form class="chat-compose" id="chat-form" onsubmit="sendMessage(event)">
             <input
                 id="chat-input"
@@ -878,7 +924,20 @@ function switchAgent(btn) {
         chatForm.style.display = 'none';
         dioInit();
         return;
+    } else if (agentId === 'syllabus_agent') {
+        const sylView = document.getElementById('syl-view');
+        if (sylView) sylView.style.display = 'flex';
+        calView.style.display = 'none';
+        calView.classList.remove('cal-active');
+        brightspaceView.style.display = 'none';
+        chatThread.style.display = 'none';
+        chatForm.style.display = 'none';
+        sylInit();
+        return;
     } else {
+        // Hide syl-view if the user came back from it
+        const sylView = document.getElementById('syl-view');
+        if (sylView) sylView.style.display = 'none';
         calView.style.display = 'none';
         calView.classList.remove('cal-active');
         brightspaceView.style.display = 'none';
@@ -1171,6 +1230,11 @@ function escapeHtml(text) {
     return d.innerHTML;
 }
 
+// Detect lines that start with an emoji followed by bold text — turn them
+// into callout cards.  The Coach uses 📌/🎯/💪/⚡/✅/❌ as section markers
+// and the visual treatment makes responses scannable instead of wall-of-text.
+const _MD_EMOJI_LEAD = /^([\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F900}-\u{1F9FF}])\s+(.*)$/u;
+
 function formatMarkdown(text) {
     // Process line by line for block elements
     const lines = text.split('\n');
@@ -1229,9 +1293,31 @@ function formatMarkdown(text) {
             continue;
         }
 
-        // Numbered list
+        // Numbered list — render as step-cards with circle marker
         const numMatch = trimmed.match(/^(\d+)\.\s+(.*)$/);
-        if (numMatch) { html += `<div class="md-li"><span class="md-num">${numMatch[1]}.</span> ${inlineFormat(numMatch[2])}</div>`; continue; }
+        if (numMatch) {
+            html += `<div class="md-step"><span class="md-step-num">${numMatch[1]}</span><div class="md-step-body">${inlineFormat(numMatch[2])}</div></div>`;
+            continue;
+        }
+
+        // Emoji-led paragraph (e.g. "📌 Journal Entries — …") becomes a
+        // callout card with the emoji as a left-rail icon and the text body
+        // as a heading.
+        const emojiMatch = trimmed.match(_MD_EMOJI_LEAD);
+        if (emojiMatch) {
+            const emoji = emojiMatch[1];
+            const body  = emojiMatch[2];
+            html += `<div class="md-callout"><span class="md-callout-icon">${emoji}</span><div class="md-callout-body">${inlineFormat(body)}</div></div>`;
+            continue;
+        }
+
+        // "Apply it to:" / "Why it tripped you up:" → leading-label paragraph.
+        // Bold-prefixed-with-colon pattern gets a special label treatment.
+        const labelMatch = trimmed.match(/^\*\*([^*]+):\*\*\s*(.*)$/);
+        if (labelMatch) {
+            html += `<div class="md-label-line"><span class="md-label">${inlineFormat(labelMatch[1])}</span>${labelMatch[2] ? ' ' + inlineFormat(labelMatch[2]) : ''}</div>`;
+            continue;
+        }
 
         // Regular paragraph
         html += `<p>${inlineFormat(trimmed)}</p>`;
@@ -1944,10 +2030,12 @@ function dioRender(data) {
     `;
 
     // ---- Three-column buckets ----
-    const todayDue = buckets.today?.due || [];
+    const todayDue    = buckets.today?.due || [];
     const todayBlocks = buckets.today?.study_blocks || [];
-    const weekDue = buckets.this_week?.due || [];
-    const monthDue = buckets.this_month?.due || [];
+    const weekDue     = buckets.this_week?.due || [];
+    const weekBlocks  = buckets.this_week?.study_blocks || [];
+    const monthDue    = buckets.this_month?.due || [];
+    const monthBlocks = buckets.this_month?.study_blocks || [];
 
     const bucketsHtml = `
         ${dioBucketCol({
@@ -1963,6 +2051,7 @@ function dioRender(data) {
             icon: 'ph-calendar-blank',
             tone: 'week',
             assignments: weekDue,
+            blocks: weekBlocks,
             emptyMsg: 'No more deadlines this week.',
         })}
         ${dioBucketCol({
@@ -1970,6 +2059,7 @@ function dioRender(data) {
             icon: 'ph-calendar-dots',
             tone: 'month',
             assignments: monthDue,
+            blocks: monthBlocks,
             emptyMsg: 'Nothing on the longer horizon.',
         })}
     `;
@@ -2007,11 +2097,22 @@ function dioBucketCol({ label, icon, tone, assignments, blocks, emptyMsg }) {
     let body = '';
     if (blocks && blocks.length) {
         body += `<div class="dio-sub-label">Study blocks</div>`;
-        blocks.slice(0, 4).forEach(b => {
+        blocks.slice(0, 6).forEach(b => {
             const start = b.start ? new Date(b.start).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '';
+            const asgId = (b.assignment_lms_ids || [])[0] || '';
+            // Remediation blocks anchor to the worst-scored past assignment so
+            // clicking opens that as the review entry-point.  Prep blocks
+            // anchor to the upcoming assignment they're prepping for.
+            const onclick = asgId
+                ? `openStudyBlockAssignment('${escapeJsString(asgId)}', '${escapeJsString(b.course_lms_id || '')}', '${escapeJsString(b.title || '')}')`
+                : `openStudyBlockModal('${escapeJsString(b.id || '')}')`;
+            const kindBadge = b.kind === 'remediation'
+                ? `<span class="dio-block-kind dio-block-kind-rem"><i class="ph ph-arrow-counter-clockwise"></i> Review</span>`
+                : '';
             body += `
-                <div class="dio-item dio-block-item" style="border-left-color:${esc(b.color)};">
-                    <div class="dio-item-title">${esc(b.title || 'Study')}</div>
+                <div class="dio-item dio-block-item" onclick="${onclick}"
+                     style="border-left-color:${esc(b.color)};cursor:pointer;">
+                    <div class="dio-item-title">${esc(b.title || 'Study')} ${kindBadge}</div>
                     <div class="dio-item-meta">
                         ${start ? `<span><i class="ph ph-clock"></i> ${esc(start)}</span>` : ''}
                         ${b.duration_min ? `<span>${b.duration_min}m</span>` : ''}
@@ -2754,6 +2855,245 @@ async function dioOpenSkill(name) {
             '<div class="dio-empty">Network error.</div>';
     }
 }
+
+// ──────────────────────────────────────────────────────────────────────
+// Syllabus agent — card grid + 2-pane viewer (PDF + RAG chat).
+// ──────────────────────────────────────────────────────────────────────
+
+let _sylActiveResourceId = null;
+let _sylHistory = [];
+
+async function sylInit() {
+    const grid = document.getElementById('syl-grid');
+    if (!grid) return;
+    grid.innerHTML = `<div class="syl-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading syllabi…</div>`;
+    try {
+        const r = await fetch('/api/syllabus/list');
+        const data = await r.json();
+        const cards = data.cards || [];
+        if (!cards.length) {
+            grid.innerHTML = `<div class="syl-empty">No courses or syllabi found.</div>`;
+            return;
+        }
+        grid.innerHTML = cards.map(c => sylCardHtml(c)).join('');
+    } catch (e) {
+        grid.innerHTML = `<div class="syl-empty">Couldn't load syllabi (network).</div>`;
+    }
+}
+
+function sylCardHtml(c) {
+    const course = c.course || {};
+    const ready = c.has_text;
+    const missing = c.kind === 'missing';
+    const stateChip = missing
+        ? `<span class="syl-card-state syl-card-state-missing"><i class="ph ph-warning"></i> No syllabus on file</span>`
+        : ready
+            ? `<span class="syl-card-state syl-card-state-ready"><i class="ph ph-check-circle"></i> ${c.chunk_count} chunks</span>`
+            : `<span class="syl-card-state syl-card-state-pending"><i class="ph ph-clock"></i> Not yet extracted</span>`;
+    const onclick = (missing || !c.resource_id)
+        ? ''
+        : `onclick="sylOpen('${esc(c.resource_id)}', ${attrJs(c.title)}, ${attrJs(course.title || '')}, ${attrJs(course.code || '')})"`;
+    const cls = missing ? 'syl-card syl-card-missing' : 'syl-card';
+    return `
+        <article class="${cls}" ${onclick} style="--course-color:${esc(course.color)};">
+            <div class="syl-card-stripe"></div>
+            <header class="syl-card-head">
+                <div class="syl-card-eyebrow">${esc(course.code || course.title)}</div>
+                <div class="syl-card-title">${esc(course.title)}</div>
+            </header>
+            <div class="syl-card-body">
+                <div class="syl-card-doc">
+                    <i class="ph-duotone ph-file-text"></i>
+                    <span>${esc(c.title)}</span>
+                </div>
+                ${c.summary ? `<div class="syl-card-summary">${esc(c.summary).slice(0, 180)}${c.summary.length > 180 ? '…' : ''}</div>` : ''}
+            </div>
+            <footer class="syl-card-foot">${stateChip}</footer>
+        </article>`;
+}
+
+async function sylOpen(resourceId, docTitle, courseTitle, courseCode) {
+    _sylActiveResourceId = resourceId;
+    _sylHistory = [];
+    document.getElementById('syl-fs-title').textContent = courseTitle;
+    document.getElementById('syl-fs-eyebrow').textContent = courseCode || 'SYLLABUS';
+    const doc = document.getElementById('syl-fs-doc');
+    doc.innerHTML = `<div class="syl-fs-doc-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading extracted syllabus…</div>`;
+    document.getElementById('syl-fs-chat-thread').innerHTML = `
+        <div class="syl-fs-msg syl-fs-msg-bot">
+            <div class="syl-fs-msg-avatar"><i class="ph-duotone ph-file-text"></i></div>
+            <div class="syl-fs-msg-body">Ask me anything about <strong>${esc(courseTitle)}</strong>'s syllabus — books, grading, deadlines, instructor policy.  Tap a quick prompt below or type your own.</div>
+        </div>`;
+    const fs = document.getElementById('syl-fs');
+    fs.classList.add('open');
+    fs.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('syl-fs-locked');
+    document.addEventListener('keydown', _sylEscClose);
+
+    // Render the extracted text inline.  We deliberately don't iframe
+    // the original Canvas URL — that bounces through SSO and dead-ends
+    // the user.  When we re-sync we'll pull all native PDFs into our
+    // own storage; until then, our chunks are the source of truth.
+    try {
+        const r = await fetch(`/api/syllabus/${encodeURIComponent(resourceId)}/text`);
+        const data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.detail || 'Failed to load');
+        if (data.char_count === 0) {
+            doc.innerHTML = `
+                <div class="syl-fs-doc-empty">
+                    <i class="ph-duotone ph-file-x"></i>
+                    <p>No extracted text yet.  Re-run the material extractor on this syllabus.</p>
+                    ${data.external_url ? `<a href="${esc(data.external_url)}" target="_blank" rel="noopener" class="syl-fs-external">Open original on Canvas →</a>` : ''}
+                </div>`;
+            return;
+        }
+        const summaryBlock = data.summary
+            ? `<div class="syl-doc-summary"><span class="syl-doc-summary-label">Summary</span> ${esc(data.summary)}</div>`
+            : '';
+        const externalLink = data.external_url
+            ? `<a href="${esc(data.external_url)}" target="_blank" rel="noopener" class="syl-doc-external" title="Opens the original on Canvas (requires university login)"><i class="ph ph-arrow-square-out"></i> Original on Canvas</a>`
+            : '';
+        doc.innerHTML = `
+            <article class="syl-doc">
+                <header class="syl-doc-head">
+                    <div class="syl-doc-eyebrow">${esc(data.course_code || '')} · ${esc(data.kind || 'syllabus')}</div>
+                    <h1 class="syl-doc-title">${esc(data.title)}</h1>
+                    <div class="syl-doc-meta">
+                        <span><i class="ph ph-text-aa"></i> ${data.char_count.toLocaleString()} chars · ${data.chunk_count} chunks</span>
+                        ${externalLink}
+                    </div>
+                </header>
+                ${summaryBlock}
+                <div class="syl-doc-body">${sylTextToHtml(data.text)}</div>
+            </article>`;
+    } catch (err) {
+        doc.innerHTML = `<div class="syl-fs-doc-empty"><i class="ph-duotone ph-warning"></i><p>Couldn't load extracted text.</p></div>`;
+    }
+}
+
+// Lightweight text-to-HTML for syllabus rendering.  Detects probable
+// section headings (short ALL-CAPS / Title Case lines) and bulleted lists,
+// otherwise wraps prose in paragraphs.
+function sylTextToHtml(raw) {
+    if (!raw) return '';
+    const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    let html = '';
+    let inList = false;
+    const flushList = () => { if (inList) { html += '</ul>'; inList = false; } };
+    const looksHeading = (l) => {
+        const t = l.trim();
+        if (!t || t.length > 70) return false;
+        // ALL CAPS lines (with allowance for digits + : + & )
+        if (/^[A-Z0-9 :&'\-/().,]+$/.test(t) && /[A-Z]/.test(t) && t.length <= 60) return true;
+        // Lines ending with colon that are short
+        if (t.length <= 50 && /:$/.test(t)) return true;
+        return false;
+    };
+    let para = [];
+    const flushPara = () => {
+        if (para.length) {
+            const text = para.join(' ').trim();
+            if (text) html += `<p>${esc(text)}</p>`;
+            para = [];
+        }
+    };
+    for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) {
+            flushPara();
+            flushList();
+            continue;
+        }
+        // Bullet list item
+        if (/^[•·●\-*]\s+/.test(line)) {
+            flushPara();
+            if (!inList) { html += '<ul class="syl-doc-list">'; inList = true; }
+            html += `<li>${esc(line.replace(/^[•·●\-*]\s+/, ''))}</li>`;
+            continue;
+        }
+        // Numbered list item
+        if (/^\d+\.\s+/.test(line)) {
+            flushPara();
+            if (!inList) { html += '<ul class="syl-doc-list">'; inList = true; }
+            html += `<li>${esc(line)}</li>`;
+            continue;
+        }
+        flushList();
+        if (looksHeading(line)) {
+            flushPara();
+            html += `<h3 class="syl-doc-h">${esc(line)}</h3>`;
+            continue;
+        }
+        para.push(line);
+    }
+    flushPara();
+    flushList();
+    return html;
+}
+
+function _sylEscClose(e) {
+    if (e.key === 'Escape') sylClose();
+}
+
+function sylClose() {
+    const fs = document.getElementById('syl-fs');
+    fs.classList.remove('open');
+    fs.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('syl-fs-locked');
+    document.removeEventListener('keydown', _sylEscClose);
+    _sylActiveResourceId = null;
+}
+
+function sylAsk(prompt) {
+    const input = document.getElementById('syl-fs-input');
+    if (input) input.value = prompt;
+    sylSend(new Event('submit'));
+}
+
+async function sylSend(e) {
+    e.preventDefault();
+    if (!_sylActiveResourceId) return;
+    const input = document.getElementById('syl-fs-input');
+    const q = (input.value || '').trim();
+    if (!q) return;
+    input.value = '';
+    const thread = document.getElementById('syl-fs-chat-thread');
+    thread.insertAdjacentHTML('beforeend', `
+        <div class="syl-fs-msg syl-fs-msg-user">
+            <div class="syl-fs-msg-body">${esc(q)}</div>
+        </div>`);
+    thread.insertAdjacentHTML('beforeend', `
+        <div class="syl-fs-msg syl-fs-msg-bot syl-fs-typing" id="syl-fs-typing">
+            <div class="syl-fs-msg-avatar"><i class="ph-duotone ph-circle-notch brightspace-spin"></i></div>
+            <div class="syl-fs-msg-body"><em>Reading the syllabus…</em></div>
+        </div>`);
+    thread.scrollTop = thread.scrollHeight;
+    _sylHistory.push({ role: 'user', content: q });
+    try {
+        const r = await fetch(`/api/syllabus/${encodeURIComponent(_sylActiveResourceId)}/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question: q, history: _sylHistory.slice(-8) }),
+        });
+        const data = await r.json();
+        document.getElementById('syl-fs-typing')?.remove();
+        const answer = data.answer || data.detail || 'No answer.';
+        _sylHistory.push({ role: 'assistant', content: answer });
+        thread.insertAdjacentHTML('beforeend', `
+            <div class="syl-fs-msg syl-fs-msg-bot">
+                <div class="syl-fs-msg-avatar"><i class="ph-duotone ph-file-text"></i></div>
+                <div class="syl-fs-msg-body">${formatMarkdown(answer)}</div>
+            </div>`);
+        thread.scrollTop = thread.scrollHeight;
+    } catch (err) {
+        document.getElementById('syl-fs-typing')?.remove();
+        thread.insertAdjacentHTML('beforeend', `
+            <div class="syl-fs-msg syl-fs-msg-bot">
+                <div class="syl-fs-msg-body"><em>Network error.</em></div>
+            </div>`);
+    }
+}
+
 
 function dioRenderQuickReplies() {
     const wrap = document.getElementById('dio-quickreplies');
