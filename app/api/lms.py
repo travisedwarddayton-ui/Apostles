@@ -158,7 +158,11 @@ async def assignment_insights(lms_id: str, request: Request):
                    coalesce(a.notepad_text, '') AS notepad_text,
                    coalesce(a.objectives_done, []) AS objectives_done,
                    a.submission_score AS submission_score,
-                   a.submission_workflow AS submission_workflow
+                   a.submission_workflow AS submission_workflow,
+                   coalesce(a.aar_anticipation, '') AS aar_anticipation,
+                   coalesce(a.aar_reflection, '') AS aar_reflection,
+                   a.aar_anticipated_at AS aar_anticipated_at,
+                   a.aar_reflected_at AS aar_reflected_at
             """,
             email=email, lid=lms_id,
         ).single()
@@ -792,6 +796,64 @@ async def assignment_complete(lms_id: str, body: AssignmentCompleteRequest, requ
         "notepad_text": r["notepad_text"],
         "objectives_done": r["objectives_done"],
     }
+
+
+# ---------------------------------------------------------------------------
+# AAR — Anticipation / Action / Reflection cycle (OECD Learning Compass 2030).
+# Lightweight: two short text fields stored on the assignment node.  The
+# "Action" half is implicit (it's the work the student does in the viewport).
+# Pre-prompt fires when the assignment is opened for the first time; post-
+# prompt fires alongside Mark Complete.  Skipping is allowed by design —
+# agency means the student can opt out without penalty.
+# ---------------------------------------------------------------------------
+
+class AARSaveRequest(BaseModel):
+    anticipation: str | None = None  # "What do you expect to learn?"
+    reflection: str | None = None    # "What did you actually learn? What surprised you?"
+
+
+@router.post("/lms/assignment/{lms_id}/aar")
+async def assignment_aar(lms_id: str, body: AARSaveRequest, request: Request):
+    """Save the Anticipation and/or Reflection text for an assignment.
+
+    Either field can be omitted (you only fill anticipation up-front, then
+    reflection at the end).  Each gets its own timestamp so we can later
+    measure how many days/hours passed between intent and reflection.
+    """
+    from datetime import datetime, timezone
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    now = datetime.now(timezone.utc).isoformat()
+    has_ant = body.anticipation is not None
+    has_ref = body.reflection is not None
+    if not has_ant and not has_ref:
+        raise HTTPException(400, "Provide anticipation, reflection, or both")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+            SET a.aar_anticipation     = CASE WHEN $has_ant THEN $ant   ELSE a.aar_anticipation END,
+                a.aar_anticipated_at   = CASE WHEN $has_ant THEN $now   ELSE a.aar_anticipated_at END,
+                a.aar_reflection       = CASE WHEN $has_ref THEN $ref   ELSE a.aar_reflection END,
+                a.aar_reflected_at     = CASE WHEN $has_ref THEN $now   ELSE a.aar_reflected_at END
+            RETURN coalesce(a.aar_anticipation, '') AS aar_anticipation,
+                   a.aar_anticipated_at AS aar_anticipated_at,
+                   coalesce(a.aar_reflection, '') AS aar_reflection,
+                   a.aar_reflected_at AS aar_reflected_at
+            """,
+            e=email, lid=lms_id,
+            has_ant=has_ant, ant=(body.anticipation or "").strip(),
+            has_ref=has_ref, ref=(body.reflection or "").strip(),
+            now=now,
+        ).single()
+    if not r:
+        raise HTTPException(404, "Assignment not found")
+    return {"ok": True, **dict(r)}
 
 
 # ---------------------------------------------------------------------------

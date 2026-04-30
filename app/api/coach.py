@@ -35,6 +35,32 @@ def _student_email(request: Request) -> str:
     )
 
 
+def _agency_block(email: str) -> str:
+    """Return the student's North Star (goals + value) as a prompt block.
+    Empty string if the student hasn't onboarded.  Used to ground every
+    Coach prompt so suggestions reference the student's own direction."""
+    driver = get_neo4j()
+    with driver.session() as s:
+        goals = list(s.run(
+            "MATCH (g:LearningGoal {student_email: $e}) "
+            "RETURN g.text AS text ORDER BY g.position",
+            e=email,
+        ))
+        value = s.run(
+            "MATCH (v:StudentValue {student_email: $e}) RETURN v.text AS text LIMIT 1",
+            e=email,
+        ).single()
+    if not goals and not value:
+        return ""
+    parts: list[str] = ["\nThe student's North Star (their stated direction — "
+                        "make sure your suggestions ladder up to this):"]
+    if value and value["text"]:
+        parts.append(f"  Value: \"{value['text']}\"")
+    for i, g in enumerate(goals, 1):
+        parts.append(f"  Goal {i}: {g['text']}")
+    return "\n".join(parts) + "\n"
+
+
 @router.get("/coach/weaknesses")
 async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15,
                      min_assignments: int = 2, min_points: float = 5.0):
@@ -280,6 +306,7 @@ async def concept_study_plan(name: str, request: Request):
         f"Definition (from course materials): {description or '(none recorded)'}\n"
         f"\nWhere the student has struggled:\n{weak_block}\n"
         f"\nAvailable course materials linked to this concept:\n{materials_block}\n"
+        f"{_agency_block(email)}"
         f"\nReturn JSON with these keys:\n"
         f"  - target_questions: array of 5 specific questions the student "
         f"should be able to answer to demonstrate mastery.  Sequence them "
@@ -492,7 +519,8 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
     user_payload = (
         f"Concept: {concept['name']}\n\n"
         f"Retrieved context (course materials linked to this concept):\n---\n"
-        f"{context_blocks}\n---\n\n"
+        f"{context_blocks}\n---\n"
+        f"{_agency_block(email)}\n"
         f"Student question: {question}\n\n"
         f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
     )

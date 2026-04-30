@@ -226,6 +226,7 @@ def _replace_auto_blocks(student_email: str, blocks: list[dict]) -> int:
                 MERGE (st:Student {email: $email})
                 CREATE (b:StudyBlock {
                     id: $id, student_email: $email, source: 'auto',
+                    kind: $kind,
                     course_lms_id: $course_lms_id,
                     course_title: $course_title, color: $color,
                     title: $title, theme: $theme,
@@ -248,6 +249,7 @@ def _replace_auto_blocks(student_email: str, blocks: list[dict]) -> int:
                 """,
                 email=student_email,
                 id=b["id"],
+                kind=b.get("kind", "prep"),
                 course_lms_id=b["course_lms_id"],
                 course_title=b["course_title"],
                 color=b["course_color"],
@@ -271,29 +273,163 @@ def _replace_auto_blocks(student_email: str, blocks: list[dict]) -> int:
 # Top-level
 # ---------------------------------------------------------------------------
 
+def _fetch_weak_concepts(student_email: str, threshold: float = 80.0,
+                         min_assignments: int = 2, min_points: float = 5.0,
+                         limit: int = 10) -> list[dict]:
+    """Mirror of /api/coach/weaknesses — concepts where the student is
+    averaging below `threshold` on past-due graded work.  These are the
+    knowledge gaps the scheduler should plant remediation blocks for.
+    """
+    driver = get_neo4j()
+    with driver.session() as s:
+        rows = list(s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
+                  (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
+            WHERE a.submission_score IS NOT NULL
+              AND coalesce(a.points_possible, a.points, 0) >= $min_points
+              AND (a.due_date IS NULL OR a.due_date <= toString(date()))
+            WITH g, a,
+                 (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
+            WITH g,
+                 count(DISTINCT a)             AS asg_count,
+                 avg(pct)                       AS avg_pct,
+                 collect(DISTINCT {
+                     lms_id: a.lms_id, title: a.title,
+                     course_lms_id: a.course_lms_id,
+                     pct: pct
+                 })[..4]                        AS samples
+            WHERE asg_count >= $min_assignments AND avg_pct < $threshold
+            OPTIONAL MATCH (a:LMSCourse {student_email: $email, lms_id: head(samples).course_lms_id})
+            RETURN g.name AS concept,
+                   round(avg_pct * 10) / 10.0 AS avg_pct,
+                   asg_count, samples,
+                   a.title AS course_title,
+                   a.color AS course_color,
+                   a.lms_id AS course_lms_id
+            ORDER BY avg_pct ASC, asg_count DESC
+            LIMIT $limit
+            """,
+            email=student_email,
+            threshold=float(threshold),
+            min_assignments=int(min_assignments),
+            min_points=float(min_points),
+            limit=int(limit),
+        ))
+    return [dict(r) for r in rows]
+
+
+def _build_remediation_blocks(weak_concepts: list[dict], today: date,
+                              existing_concept_dates: set[tuple[str, date]]) -> list[dict]:
+    """Spread remediation blocks across the next 14 days, one per weak
+    concept, skipping (concept, date) pairs that already have a block.
+
+    Importance scales with the gap: avg_pct=50% → 1.0; avg_pct=79% → ~0.05.
+    Lower avg_pct → earlier date.
+    """
+    blocks: list[dict] = []
+    # Sort by gap descending (worst first → scheduled earliest).
+    weak_concepts = sorted(weak_concepts, key=lambda w: w.get("avg_pct") or 0)
+    horizon_days = 14
+    cursor = 1  # start tomorrow
+
+    for w in weak_concepts:
+        concept_name = w.get("concept") or ""
+        if not concept_name:
+            continue
+        avg_pct = float(w.get("avg_pct") or 0)
+        gap = max(0.0, (80.0 - avg_pct) / 80.0)  # 0..1
+        importance = round(min(1.0, max(0.15, gap)), 3)
+
+        # Find the next available cursor that doesn't already host this concept.
+        block_date = today + timedelta(days=cursor)
+        attempts = 0
+        while (concept_name, block_date) in existing_concept_dates and attempts < horizon_days:
+            cursor += 1
+            block_date = today + timedelta(days=cursor)
+            attempts += 1
+        if cursor > horizon_days:
+            break
+
+        samples = w.get("samples") or []
+        # Use the lowest-scored sample as the entry point so clicking the
+        # block opens the assignment most worth reviewing.
+        anchor = sorted(samples, key=lambda x: x.get("pct") or 100)[0] if samples else {}
+        course_color = w.get("course_color") or "#6b7280"
+        course_title = w.get("course_title") or "Review"
+        course_lms_id = w.get("course_lms_id") or anchor.get("course_lms_id") or ""
+
+        # Duration: 30 min minimum, scale up to 60 for the worst gaps.
+        duration_min = 30 + int(round(gap * 30))
+
+        blocks.append({
+            "id": f"remediation:{student_email_safe(concept_name)}:{block_date.isoformat()}",
+            "course_lms_id": course_lms_id,
+            "course_title": course_title,
+            "course_color": course_color,
+            "title": f"Review: {concept_name}",
+            "theme": concept_name,
+            "concepts": [concept_name],
+            "assignment_lms_ids": [s.get("lms_id") for s in samples if s.get("lms_id")],
+            "summaries": [
+                f"You averaged {avg_pct:.0f}% across {w.get('asg_count')} assignments touching this. "
+                f"Worst: {anchor.get('title','?')} ({anchor.get('pct',0):.0f}%)."
+            ],
+            "html_urls": [],
+            "block_date": block_date,
+            "due_date": block_date,
+            "duration_min": duration_min,
+            "importance": importance,
+            "kind": "remediation",
+        })
+        existing_concept_dates.add((concept_name, block_date))
+        cursor += 1
+        if cursor > horizon_days:
+            break
+
+    return blocks
+
+
+def student_email_safe(s: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in (s or "").lower())[:40]
+
+
 def auto_populate(student_email: str,
                   lookahead_days: int = LOOKAHEAD_DAYS) -> dict:
     today = date.today()
     assignments = _fetch_assignments(student_email, lookahead_days)
-    if not assignments:
-        return {"created": 0, "reason": "no_assignments_in_window"}
 
-    max_points = max(float(a.get("points") or 0) for a in assignments) or 100.0
     raw_blocks: list[dict] = []
-    for a in assignments:
-        importance = _compute_importance(a, max_points, today)
-        block = _build_block(a, importance, today)
-        if block:
-            raw_blocks.append(block)
+    if assignments:
+        max_points = max(float(a.get("points") or 0) for a in assignments) or 100.0
+        for a in assignments:
+            importance = _compute_importance(a, max_points, today)
+            block = _build_block(a, importance, today)
+            if block:
+                raw_blocks.append(block)
 
     clustered = _cluster_blocks(raw_blocks)
-    scheduled = _assign_slots(clustered)
+
+    # Build a set of (concept, date) pairs already covered by assignment-prep
+    # blocks so remediation doesn't double up.
+    existing_concept_dates: set[tuple[str, date]] = set()
+    for b in clustered:
+        for c in b.get("concepts") or []:
+            existing_concept_dates.add((c, b["block_date"]))
+
+    weak_concepts = _fetch_weak_concepts(student_email)
+    remediation = _build_remediation_blocks(weak_concepts, today, existing_concept_dates)
+
+    all_blocks = clustered + remediation
+    scheduled = _assign_slots(all_blocks)
     written = _replace_auto_blocks(student_email, scheduled)
 
     return {
         "created": written,
         "raw_assignments": len(assignments),
         "after_cluster": len(clustered),
+        "remediation_blocks": len(remediation),
+        "weak_concepts_in_play": len(weak_concepts),
         "lookahead_days": lookahead_days,
         "themes": sorted({b["theme"] for b in scheduled}),
     }

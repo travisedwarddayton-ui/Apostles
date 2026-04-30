@@ -1,32 +1,124 @@
-/* Dio Platform — Glossy Mobile-First UI */
+/* Dio Platform — Atrium Light
+   Udacity-pattern light theme: white surfaces, deep navy text, blue
+   primary accent, soft pastel statuses.  Cards lift on hover.  Subtle
+   shadows, never glossy. */
 
 :root {
-    --bg-dark: #0f0a1e;
-    --bg-card: rgba(255, 255, 255, 0.06);
-    --bg-card-solid: #ffffff;
-    --glass: rgba(255, 255, 255, 0.08);
-    --glass-border: rgba(255, 255, 255, 0.12);
-    --accent: #6c5ce7;
-    --accent-light: #a29bfe;
-    --accent-glow: rgba(108, 92, 231, 0.3);
-    --text: #1a1a2e;
-    --text-light: #f0f0f5;
-    --text-muted: #8b8b9e;
-    --success: #00b894;
-    --danger: #ff6b6b;
-    --radius: 16px;
-    --radius-sm: 10px;
-    --shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
-    --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.2);
+    /* ============================================================
+       Theme tokens — change values here to recolor the entire app.
+       Lower number = lighter / more subtle.
+       ============================================================ */
+
+    /* — Page surfaces — soft off-white page, all card surfaces (including
+       inner sub-cards) stay pure white.  Differentiation comes from
+       borders + shadows, not from grey tints stacked inside cards. — */
+    --bg-base:       #F4F5F8;
+    --bg-base-grad:  none;
+    --bg-panel:      #FFFFFF;
+    --bg-elevated:   #FFFFFF;
+    --bg-row:        #FFFFFF;
+    --bg-overlay:    rgba(11, 11, 11, 0.45);
+
+    /* — Translucent overlay layers (still useful for hover states) — */
+    --surface-1:     rgba(11, 33, 90, 0.025);
+    --surface-2:     rgba(11, 33, 90, 0.045);
+    --surface-3:     rgba(11, 33, 90, 0.06);
+    --surface-4:     rgba(11, 33, 90, 0.10);
+
+    /* — Borders — soft greys — */
+    --border-subtle: #EEF0F4;
+    --border-mid:    #E2E5EB;
+    --border-strong: #D1D5DB;
+    --border:        var(--border-mid);
+
+    /* — Text — deep navy primary, falling off in steps. — */
+    --text-primary:   #11215A;
+    --text-secondary: #4B5563;
+    --text-tertiary:  #6B7280;
+    --text-muted:     #9CA3AF;
+    --text-faint:     #C5C9D2;
+    --text-on-dark:   #FFFFFF;
+
+    /* — Brand accent — Udacity-blue. — */
+    --accent:         #175CFF;
+    --accent-hover:   #0A41EB;
+    --accent-strong:  #0033C9;
+    --accent-faint:   rgba(23, 92, 255, 0.06);
+    --accent-soft:    rgba(23, 92, 255, 0.14);
+    --accent-mid:     rgba(23, 92, 255, 0.28);
+    --accent-strong-bg: rgba(23, 92, 255, 0.55);
+    --accent-glow:    rgba(23, 92, 255, 0.35);
+    --accent-grad:    linear-gradient(145deg, #175CFF 0%, #0A41EB 100%);
+    --accent-grad-hover: linear-gradient(145deg, #0A41EB 0%, #002CB0 100%);
+
+    /* — Supplementary purple (matches Udacity secondary). — */
+    --purple:         #9759FA;
+    --purple-soft:    rgba(151, 89, 250, 0.10);
+    --purple-mid:     rgba(151, 89, 250, 0.22);
+
+    /* — Status semantics (Udacity-tuned for light bg). — */
+    --positive:       #16A34A;
+    --positive-soft:  rgba(22, 163, 74, 0.10);
+    --positive-mid:   rgba(22, 163, 74, 0.22);
+    --warning:        #F59E0B;
+    --warning-soft:   rgba(245, 158, 11, 0.10);
+    --warning-mid:    rgba(245, 158, 11, 0.22);
+    --risk:           #DC2626;
+    --risk-soft:      rgba(220, 38, 38, 0.10);
+    --risk-mid:       rgba(220, 38, 38, 0.22);
+    --info:           #2563EB;
+
+    /* — Course color fallback. — */
+    --course-fallback: #175CFF;
+
+    /* — Geometry — Udacity uses 12px corners. — */
+    --radius-sm:    0.5rem;
+    --radius-md:    0.625rem;   /* 10px */
+    --radius-lg:    0.75rem;    /* 12px — primary card radius */
+    --radius-xl:    1rem;       /* 16px — hero card */
+    --radius-pill:  999px;
+
+    /* — Shadows — light, layered.  Mirrors Udacity's subtle elevation. — */
+    --shadow-sm: 0 1px 2px rgba(11, 33, 90, 0.05),
+                 0 1px 3px rgba(11, 33, 90, 0.04);
+    --shadow:    0 4px 6px -1px rgba(11, 33, 90, 0.07),
+                 0 2px 4px -2px rgba(11, 33, 90, 0.05);
+    --shadow-lg: 0 12px 16px -4px rgba(11, 33, 90, 0.10),
+                 0 4px 6px -2px rgba(11, 33, 90, 0.05);
+
+    /* — Lift treatments (replaces the old lacquer trio). — */
+    --lacquer-top:        none;
+    --lacquer-top-strong: none;
+    --lacquer-recess:     inset 0 0 0 1px var(--border-mid);
+    --lacquer-rim:        0 0 0 1px var(--border-subtle);
+
+    /* — Typography — Inter body, Plus Jakarta Sans display, Barlow Condensed
+       for eyebrows + numerics. */
     --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
+    --font-eyebrow: 'Barlow Condensed', 'Inter', sans-serif;
+    --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, monospace;
+
+    /* — Legacy aliases (don't add new code that uses these) — */
+    --bg-dark: var(--bg-base);
+    --bg-card: var(--bg-panel);
+    --bg-card-solid: var(--bg-panel);
+    --glass: var(--bg-panel);
+    --glass-border: var(--border-mid);
+    --accent-light: var(--accent-soft);
+    --text: var(--text-primary);
+    --text-light: var(--text-on-dark);
+    --success: var(--positive);
+    --danger: var(--risk);
+    --radius: var(--radius-lg);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 body {
     font-family: var(--font);
-    background: #f5f6f8;
-    color: var(--text);
+    background: var(--bg-base);
+    color: var(--text-primary);
     line-height: 1.6;
     min-height: 100dvh;
     -webkit-font-smoothing: antialiased;
@@ -640,8 +732,8 @@ body {
     gap: 1rem;
     padding: 0 1rem;
     height: 44px;
-    background: #1a1a2e;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
     color: white;
 }
 .teams-logo {
@@ -666,20 +758,26 @@ body {
 }
 .teams-signout:hover { color: var(--danger); }
 
-/* Main layout */
+/* Main layout — sidebar + main panel as floating slate cards. */
 .teams-layout {
     display: flex;
     height: 100%;
+    gap: 14px;
+    padding: 14px;
+    background: var(--bg-base);
 }
 
-/* Sidebar */
+/* Sidebar — slate floating card. */
 .teams-sidebar {
-    width: 280px;
-    min-width: 280px;
-    background: #252536;
-    border-right: 1px solid rgba(255,255,255,0.06);
+    width: 260px;
+    min-width: 260px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+    box-shadow: var(--shadow);
 }
 
 .sidebar-header {
@@ -858,13 +956,17 @@ body {
 .sync-error { background: rgba(255,107,107,0.15); color: #ff6b6b; }
 .sync-never_synced, .sync-pending { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.4); }
 
-/* Chat area */
+/* Chat area — right-hand floating slate card. */
 .teams-chat {
     flex: 1;
     display: flex;
     flex-direction: column;
-    background: #2a2a3d;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
     min-width: 0;
+    overflow: hidden;
+    box-shadow: var(--shadow);
 }
 
 .chat-topbar {
@@ -1943,7 +2045,7 @@ body {
 }
 .alert-critical .alert-icon i { color: #ff6b6b; }
 .alert-high .alert-icon i { color: #E8A838; }
-.alert-normal .alert-icon i { color: #4A90D9; }
+.alert-normal .alert-icon i { color: var(--course-fallback); }
 .alert-low .alert-icon i { color: rgba(255,255,255,0.4); }
 
 /* Resolution menu icons */
@@ -1952,7 +2054,7 @@ body {
     color: var(--accent-light);
 }
 .res-mark_done .res-icon i { color: #00b894; }
-.res-click_link .res-icon i { color: #4A90D9; }
+.res-click_link .res-icon i { color: var(--course-fallback); }
 
 /* Planner type icon */
 .pl-type-icon {
@@ -2120,13 +2222,13 @@ body {
     flex-direction: column;
     height: 100%;
     overflow: hidden;
-    background: #0f0a1e;
+    background: var(--bg-base);
 }
 
 /* Course cards bar */
 .brightspace-courses-bar {
     flex-shrink: 0;
-    border-bottom: 1px solid #1e1e3a;
+    border-bottom: 1px solid var(--border-subtle);
     padding: 12px 16px 10px;
 }
 
@@ -2157,7 +2259,7 @@ body {
     align-items: flex-start;
     gap: 14px;
     background: #13112a;
-    border: 1px solid #1e1e3a;
+    border: 1px solid var(--border-subtle);
     border-radius: 10px;
     padding: 14px 16px;
     cursor: pointer;
@@ -2251,7 +2353,7 @@ body {
     width: 280px;
     min-width: 220px;
     flex-shrink: 0;
-    border-right: 1px solid #1e1e3a;
+    border-right: 1px solid var(--border-subtle);
     overflow-y: auto;
     background: #0d0b1e;
 }
@@ -2269,7 +2371,7 @@ body {
         max-height: 45vh;
         flex-shrink: 0;
         border-right: none;
-        border-bottom: 1px solid #1e1e3a;
+        border-bottom: 1px solid var(--border-subtle);
         position: sticky;
         top: 0;
         z-index: 5;
@@ -2281,7 +2383,7 @@ body {
 
 .brightspace-tree-header {
     padding: 12px 14px 10px;
-    border-left: 3px solid #4A90D9;
+    border-left: 3px solid var(--course-fallback);
     margin: 10px 10px 6px;
     background: #13112a;
     border-radius: 6px;
@@ -2353,8 +2455,8 @@ body {
     width: 8px; height: 8px; border-radius: 50%;
     flex-shrink: 0; cursor: help;
 }
-.brightspace-asgn-rag.rag-real    { background: #6ee7b7; box-shadow: 0 0 6px rgba(110,231,183,0.4); }
-.brightspace-asgn-rag.rag-synth   { background: #fcd34d; box-shadow: 0 0 4px rgba(252,211,77,0.3); }
+.brightspace-asgn-rag.rag-real    { background: var(--positive); box-shadow: 0 0 6px rgba(110,231,183,0.4); }
+.brightspace-asgn-rag.rag-synth   { background: var(--warning); box-shadow: 0 0 4px rgba(252,211,77,0.3); }
 .brightspace-asgn-rag.rag-empty   { background: #555; }
 .brightspace-asgn-rag.rag-pending { background: #2a2a3a; border: 1px dashed #444; }
 
@@ -2364,14 +2466,14 @@ body {
     padding: 1px 6px; border-radius: 999px;
     flex-shrink: 0; font-variant-numeric: tabular-nums;
 }
-.brightspace-asgn-grade.rag-grade-a    { background: rgba(110,231,183,0.18); color: #6ee7b7; }
-.brightspace-asgn-grade.rag-grade-b    { background: rgba(155,135,245,0.18); color: #b9a8ff; }
-.brightspace-asgn-grade.rag-grade-c    { background: rgba(252,211,77,0.18);  color: #fcd34d; }
-.brightspace-asgn-grade.rag-grade-low  { background: rgba(248,113,113,0.18); color: #fca5a5; }
+.brightspace-asgn-grade.rag-grade-a    { background: rgba(110,231,183,0.18); color: var(--positive); }
+.brightspace-asgn-grade.rag-grade-b    { background: rgba(155,135,245,0.18); color: var(--accent-strong); }
+.brightspace-asgn-grade.rag-grade-c    { background: rgba(252,211,77,0.18);  color: var(--warning); }
+.brightspace-asgn-grade.rag-grade-low  { background: rgba(248,113,113,0.18); color: var(--risk); }
 
 /* Concept count chip — small hint of how rich the extraction is. */
 .brightspace-asgn-concepts {
-    color: #b9a8ff;
+    color: var(--accent-strong);
     font-variant-numeric: tabular-nums;
 }
 
@@ -2394,14 +2496,14 @@ body {
 .brightspace-resource:hover { background: #1a1628; border-left-color: #3a3a6a; color: #d8d0f4; }
 .brightspace-resource.open { background: #1e1c38; border-left-color: #5a6ae0; color: #ffffff; }
 .brightspace-res-icon { font-size: 14px; color: #7a72a5; flex: none; }
-.brightspace-resource-page  .brightspace-res-icon { color: #7faaff; }
-.brightspace-resource-file  .brightspace-res-icon { color: #ff8e7d; }
+.brightspace-resource-page  .brightspace-res-icon { color: var(--info); }
+.brightspace-resource-file  .brightspace-res-icon { color: var(--risk); }
 .brightspace-resource-link  .brightspace-res-icon { color: #c2a8ff; }
 .brightspace-res-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brightspace-res-status {
     width: 6px; height: 6px; border-radius: 50%; flex: none;
 }
-.brightspace-res-status.res-ready   { background: #6fdc8c; box-shadow: 0 0 4px rgba(111, 220, 140, 0.5); }
+.brightspace-res-status.res-ready   { background: var(--positive); box-shadow: 0 0 4px rgba(111, 220, 140, 0.5); }
 .brightspace-res-status.res-pending { background: #5a5a7a; }
 .brightspace-res-status.res-error   { background: #c05050; }
 
@@ -2413,7 +2515,7 @@ body {
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    background: #0f0a1e;
+    background: var(--bg-base);
 }
 
 .brightspace-resource-empty, .brightspace-no-resources {
@@ -2432,7 +2534,7 @@ body {
 
 .brightspace-resource-header {
     padding: 16px 20px 10px;
-    border-bottom: 1px solid #1e1e3a;
+    border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
 }
 .brightspace-resource-title {
@@ -2450,7 +2552,7 @@ body {
     align-items: center;
 }
 .brightspace-resource-open {
-    color: #4A90D9;
+    color: var(--course-fallback);
     text-decoration: none;
     font-size: 11px;
 }
@@ -2482,7 +2584,7 @@ body {
     border-radius: 6px;
     cursor: pointer;
     background: #13112a;
-    border: 1px solid #1e1e3a;
+    border: 1px solid var(--border-subtle);
     transition: background 0.1s;
 }
 .brightspace-resource-item:hover { background: #1a1628; }
@@ -2501,7 +2603,7 @@ body {
 .brightspace-resource-size { font-size: 11px; color: #555; }
 .brightspace-resource-type-badge {
     font-size: 10px;
-    background: #1e1e3a;
+    background: var(--border-subtle);
     color: #6a6a9a;
     border-radius: 4px;
     padding: 2px 6px;
@@ -2522,12 +2624,12 @@ body {
     width: 100%;
     height: 100%;
     min-height: 400px;
-    border: 1px solid #1e1e3a;
+    border: 1px solid var(--border-subtle);
     border-radius: 6px;
     background: #fff;
 }
 .brightspace-iframe-video { min-height: 320px; aspect-ratio: 16/9; height: auto; }
-.brightspace-img { max-width: 100%; border-radius: 6px; border: 1px solid #1e1e3a; }
+.brightspace-img { max-width: 100%; border-radius: 6px; border: 1px solid var(--border-subtle); }
 .brightspace-resource-link-preview {
     display: flex;
     flex-direction: column;
@@ -2540,7 +2642,7 @@ body {
     font-size: 13px;
 }
 .brightspace-open-link {
-    color: #4A90D9;
+    color: var(--course-fallback);
     text-decoration: none;
     font-size: 13px;
     border: 1px solid #2a4a8a;
@@ -2559,7 +2661,7 @@ body {
 /* Brightspace chat strip */
 .brightspace-chat-strip {
     flex-shrink: 0;
-    border-top: 1px solid #1e1e3a;
+    border-top: 1px solid var(--border-subtle);
     background: #0d0b1e;
 }
 .brightspace-chat-thread {
@@ -2583,7 +2685,7 @@ body {
 .brightspace-chat-form input {
     flex: 1;
     background: #13112a;
-    border: 1px solid #1e1e3a;
+    border: 1px solid var(--border-subtle);
     border-radius: 20px;
     padding: 7px 14px;
     color: #d0d0f0;
@@ -2621,12 +2723,12 @@ body {
     max-width: 520px;
     width: 100%;
 }
-.brightspace-connect-icon { font-size: 32px; color: #4A90D9; margin-bottom: 10px; }
+.brightspace-connect-icon { font-size: 32px; color: var(--course-fallback); margin-bottom: 10px; }
 .brightspace-connect-title { font-size: 16px; font-weight: 600; color: #d0d0f0; margin: 0 0 8px; }
 .brightspace-connect-desc { font-size: 13px; color: #6a6a9a; text-align: center; line-height: 1.6; margin-bottom: 16px; }
 .brightspace-connect-steps {
     background: #13112a;
-    border: 1px solid #1e1e3a;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     padding: 12px 16px;
     width: 100%;
@@ -2637,7 +2739,7 @@ body {
 .brightspace-connect-inputs { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .brightspace-connect-input {
     background: #13112a;
-    border: 1px solid #1e1e3a;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     padding: 10px 14px;
     color: #d0d0f0;
@@ -2646,9 +2748,9 @@ body {
     width: 100%;
     box-sizing: border-box;
 }
-.brightspace-connect-input:focus { border-color: #4A90D9; }
+.brightspace-connect-input:focus { border-color: var(--course-fallback); }
 .brightspace-connect-btn {
-    background: #4A90D9;
+    background: var(--course-fallback);
     border: none;
     border-radius: 8px;
     color: #fff;
@@ -2842,7 +2944,7 @@ body {
     padding: 1.25rem 1.5rem 1rem;
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
     flex-shrink: 0;
-    background: rgba(124, 92, 255, 0.05);
+    background: var(--accent-faint);
 }
 .email-modal-overlay .email-modal-meta {
     flex: 1; min-width: 0;
@@ -2925,7 +3027,7 @@ body {
 .email-modal-overlay .email-draft-btn {
     background: rgba(155, 135, 245, 0.12);
     border: 1px solid rgba(155, 135, 245, 0.3);
-    color: #b9a8ff;
+    color: var(--accent-strong);
     font-size: 0.78rem; font-weight: 600;
     padding: 6px 14px; border-radius: 6px;
     cursor: pointer; font-family: inherit;
@@ -2956,12 +3058,12 @@ body {
     gap: 1rem;
 }
 .email-modal-overlay .email-send-btn {
-    background: #7c5cff; color: white; border: none;
+    background: var(--accent); color: white; border: none;
     border-radius: 8px; padding: 9px 26px;
     font-size: 0.9rem; font-weight: 700; font-family: inherit;
     cursor: pointer; transition: opacity 0.15s, background 0.15s;
 }
-.email-modal-overlay .email-send-btn:hover { background: #8b6dff; }
+.email-modal-overlay .email-send-btn:hover { background: var(--accent-hover); }
 .email-modal-overlay .email-send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .email-modal-overlay .email-send-status {
     font-size: 0.8rem; color: rgba(255, 255, 255, 0.55);
@@ -2973,7 +3075,7 @@ body {
    from the Qwen-powered extractor. ─────────────────────────────────────── */
 .brightspace-knowledge {
     background: rgba(124, 92, 255, 0.04);
-    border: 1px solid rgba(124, 92, 255, 0.18);
+    border: 1px solid var(--accent-soft);
     border-radius: 12px;
     padding: 0.85rem 1rem 1rem;
     margin: 0 0 1rem;
@@ -2986,18 +3088,18 @@ body {
 .brightspace-knowledge .bk-title {
     font-size: 0.78rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.05em;
-    color: #b9a8ff;
+    color: var(--accent-strong);
 }
 .brightspace-knowledge .bk-extract-btn {
-    background: rgba(124, 92, 255, 0.20);
-    border: 1px solid rgba(124, 92, 255, 0.45);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-glow);
     color: #d6c8ff; font-size: 0.74rem; font-weight: 600;
     padding: 5px 12px; border-radius: 6px;
     cursor: pointer; font-family: inherit;
     transition: background 0.15s;
 }
 .brightspace-knowledge .bk-extract-btn:hover {
-    background: rgba(124, 92, 255, 0.35);
+    background: var(--accent-mid);
 }
 .brightspace-knowledge .bk-extract-btn:disabled {
     opacity: 0.6; cursor: not-allowed;
@@ -3018,8 +3120,8 @@ body {
     align-items: baseline;
 }
 .brightspace-knowledge .bk-chip {
-    background: rgba(124, 92, 255, 0.10);
-    border: 1px solid rgba(124, 92, 255, 0.35);
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-mid);
     color: #c9b9ff;
     padding: 3px 9px; border-radius: 999px;
     font-size: 0.78rem; line-height: 1.3;
@@ -3027,7 +3129,7 @@ body {
     transition: background 0.15s;
 }
 .brightspace-knowledge .bk-chip:hover {
-    background: rgba(124, 92, 255, 0.20);
+    background: var(--accent-soft);
 }
 .brightspace-knowledge .bk-chip-count {
     margin-left: 4px;
@@ -3056,10 +3158,10 @@ body {
     background: rgba(255, 255, 255, 0.06);
     color: rgba(255, 255, 255, 0.55);
 }
-.brightspace-knowledge .bk-kind-lecture     { background: rgba(155, 135, 245, 0.18); color: #b9a8ff; }
-.brightspace-knowledge .bk-kind-reading     { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; }
-.brightspace-knowledge .bk-kind-assignment  { background: rgba(248, 113, 113, 0.15); color: #fca5a5; }
-.brightspace-knowledge .bk-kind-syllabus    { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
+.brightspace-knowledge .bk-kind-lecture     { background: rgba(155, 135, 245, 0.18); color: var(--accent-strong); }
+.brightspace-knowledge .bk-kind-reading     { background: rgba(52, 211, 153, 0.15); color: var(--positive); }
+.brightspace-knowledge .bk-kind-assignment  { background: rgba(248, 113, 113, 0.15); color: var(--risk); }
+.brightspace-knowledge .bk-kind-syllabus    { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
 .brightspace-knowledge .bk-kind-exam        { background: rgba(239, 68, 68, 0.18); color: #fb7185; }
 .brightspace-knowledge .bk-kind-reference   { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
 .brightspace-knowledge .bk-material-title {
@@ -3069,7 +3171,7 @@ body {
     overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; flex: 1; min-width: 0;
 }
-.brightspace-knowledge a.bk-material-title:hover { color: #b9a8ff; }
+.brightspace-knowledge a.bk-material-title:hover { color: var(--accent-strong); }
 .brightspace-knowledge .bk-material-summary {
     font-size: 0.78rem; line-height: 1.5;
     color: rgba(255, 255, 255, 0.7);
@@ -3094,18 +3196,18 @@ body {
     font-size: 0.84rem; line-height: 1.55;
     color: rgba(255, 255, 255, 0.78);
     padding: 0.55rem 0.7rem;
-    background: rgba(124, 92, 255, 0.06);
-    border-left: 3px solid rgba(124, 92, 255, 0.45);
+    background: var(--accent-faint);
+    border-left: 3px solid var(--accent-glow);
     border-radius: 0 6px 6px 0;
     margin: 0.6rem 0 0.85rem;
 }
 .bk-asg-summary strong {
-    color: #b9a8ff;
+    color: var(--accent-strong);
     margin-right: 0.35rem;
 }
 .bk-asg-insights {
     background: rgba(124, 92, 255, 0.04);
-    border: 1px solid rgba(124, 92, 255, 0.18);
+    border: 1px solid var(--accent-soft);
     border-radius: 12px;
     padding: 0.7rem 0.9rem 0.85rem;
     margin: 0 0 0.85rem;
@@ -3121,8 +3223,8 @@ body {
     display: flex; flex-wrap: wrap; gap: 5px;
 }
 .bk-asg-insights .bk-chip {
-    background: rgba(124, 92, 255, 0.10);
-    border: 1px solid rgba(124, 92, 255, 0.35);
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-mid);
     color: #c9b9ff;
     padding: 2px 8px; border-radius: 999px;
     font-size: 0.74rem; line-height: 1.3;
@@ -3149,7 +3251,7 @@ body {
     display: flex; align-items: center; justify-content: space-between;
     gap: 0.6rem;
     background: rgba(124, 92, 255, 0.04);
-    border: 1px dashed rgba(124, 92, 255, 0.30);
+    border: 1px dashed var(--accent-mid);
     border-radius: 10px;
     padding: 0.6rem 0.8rem;
     margin: 0 0 0.85rem;
@@ -3157,15 +3259,15 @@ body {
     color: rgba(255, 255, 255, 0.6);
 }
 .bk-asg-extract .bk-extract-btn {
-    background: rgba(124, 92, 255, 0.20);
-    border: 1px solid rgba(124, 92, 255, 0.45);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-glow);
     color: #d6c8ff;
     font-size: 0.74rem; font-weight: 600;
     padding: 5px 12px; border-radius: 6px;
     cursor: pointer; font-family: inherit;
     transition: background 0.15s;
 }
-.bk-asg-extract .bk-extract-btn:hover { background: rgba(124, 92, 255, 0.35); }
+.bk-asg-extract .bk-extract-btn:hover { background: var(--accent-mid); }
 .bk-asg-extract .bk-extract-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
 /* ── Per-assignment RAG chat (lives at the bottom of the drilldown) ──── */
@@ -3181,13 +3283,13 @@ body {
     color: rgba(255, 255, 255, 0.78);
     letter-spacing: 0.01em;
 }
-.bk-asg-chat-header i { font-size: 1.05rem; color: #b9a8ff; }
+.bk-asg-chat-header i { font-size: 1.05rem; color: var(--accent-strong); }
 .bk-asg-synth {
     margin-left: 0.4rem;
     font-size: 0.6rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.05em;
     padding: 1px 6px; border-radius: 999px;
-    background: rgba(252, 211, 77, 0.14); color: #fcd34d;
+    background: rgba(252, 211, 77, 0.14); color: var(--warning);
     cursor: help;
 }
 .bk-asg-chat-thread {
@@ -3203,7 +3305,7 @@ body {
 }
 .bk-msg-user {
     align-self: flex-end;
-    background: rgba(124, 92, 255, 0.20);
+    background: var(--accent-soft);
     color: #e3dbff;
     max-width: 85%;
 }
@@ -3240,7 +3342,7 @@ body {
 }
 .bk-msg-cite-score {
     font-variant-numeric: tabular-nums;
-    color: #6ee7b7;
+    color: var(--positive);
     font-weight: 600;
 }
 .bk-msg-cite-preview {
@@ -3279,7 +3381,7 @@ body.bk-fs-locked { overflow: hidden; }
     align-items: center;
     gap: 0.85rem;
     padding: 0.85rem 1.2rem;
-    background: #0f0a1e;
+    background: var(--bg-base);
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
     flex-shrink: 0;
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
@@ -3322,7 +3424,7 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-asg-fs-canvas {
     font-size: 0.8rem;
     font-weight: 600;
-    color: #b9a8ff;
+    color: var(--accent-strong);
     text-decoration: none;
     padding: 6px 12px;
     border: 1px solid rgba(185, 168, 255, 0.30);
@@ -3347,7 +3449,7 @@ body.bk-fs-locked { overflow: hidden; }
     font-size: 0.92rem;
     gap: 0.5rem;
 }
-.bk-asg-fs-error { color: #fca5a5; }
+.bk-asg-fs-error { color: var(--risk); }
 
 .bk-asg-fs-section {
     background: rgba(255, 255, 255, 0.02);
@@ -3362,16 +3464,16 @@ body.bk-fs-locked { overflow: hidden; }
     color: rgba(255, 255, 255, 0.78);
     letter-spacing: 0.01em;
 }
-.bk-asg-fs-section-head i { font-size: 1.05rem; color: #b9a8ff; }
+.bk-asg-fs-section-head i { font-size: 1.05rem; color: var(--accent-strong); }
 
-.bk-asg-fs-coach { background: rgba(124, 92, 255, 0.06); border-color: rgba(124, 92, 255, 0.18); }
+.bk-asg-fs-coach { background: var(--accent-faint); border-color: var(--accent-soft); }
 .bk-asg-fs-thread {
     display: flex; flex-direction: column; gap: 0.6rem;
 }
 
 .bk-asg-fs-chat-bar {
     flex-shrink: 0;
-    background: #0f0a1e;
+    background: var(--bg-base);
     border-top: 1px solid rgba(255, 255, 255, 0.07);
     padding: 0.75rem 1.2rem calc(0.75rem + env(safe-area-inset-bottom));
     box-shadow: 0 -2px 16px rgba(0, 0, 0, 0.4);
@@ -3392,7 +3494,7 @@ body.bk-fs-locked { overflow: hidden; }
     transition: border-color 0.15s, background 0.15s;
 }
 .bk-asg-fs-chat-form input:focus {
-    border-color: rgba(124, 92, 255, 0.55);
+    border-color: var(--accent-strong-bg);
     background: rgba(255, 255, 255, 0.06);
 }
 .bk-asg-fs-chat-form input:disabled { opacity: 0.6; }
@@ -3409,7 +3511,7 @@ body.bk-fs-locked { overflow: hidden; }
 }
 
 /* PLAN section — the briefing as the first thing the student sees */
-.bk-fs-plan { background: rgba(124, 92, 255, 0.06); border-color: rgba(124, 92, 255, 0.20); }
+.bk-fs-plan { background: var(--accent-faint); border-color: var(--accent-soft); }
 .bk-fs-plan-body {
     font-size: 0.92rem; line-height: 1.65;
     color: rgba(255, 255, 255, 0.88);
@@ -3436,8 +3538,8 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-fs-deepplan-btn {
     margin-top: 0.5rem;
     align-self: flex-start;
-    background: rgba(124, 92, 255, 0.18);
-    border: 1px solid rgba(124, 92, 255, 0.40);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-mid);
     color: #d6c8ff;
     font: inherit; font-size: 0.78rem; font-weight: 600;
     padding: 0.5rem 0.95rem;
@@ -3446,7 +3548,7 @@ body.bk-fs-locked { overflow: hidden; }
     display: inline-flex; align-items: center; gap: 0.4rem;
     transition: background 0.15s;
 }
-.bk-fs-deepplan-btn:hover { background: rgba(124, 92, 255, 0.32); }
+.bk-fs-deepplan-btn:hover { background: var(--accent-mid); }
 .bk-fs-deepplan-btn i { font-size: 1rem; }
 
 /* References — auto-expanded list with counter */
@@ -3464,6 +3566,108 @@ body.bk-fs-locked { overflow: hidden; }
     display: flex; align-items: center; gap: 0.4rem;
 }
 
+/* AAR (Anticipation–Action–Reflection) blocks — OECD Learning Compass 2030.
+   Anticipation lives at the top of the assignment viewport, reflection at
+   the bottom.  Both are optional; skipping is first-class. */
+.bk-fs-aar {
+    border: 1px solid var(--accent-mid);
+    background: var(--accent-faint);
+}
+.bk-fs-aar.bk-fs-aar-set {
+    background: var(--accent-faint);
+    border-style: dashed;
+    border-color: var(--accent-soft);
+}
+.bk-fs-aar.bk-fs-aar-active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.bk-fs-aar .bk-asg-fs-section-head { color: var(--accent-strong); }
+.bk-fs-aar .bk-asg-fs-section-head i { color: var(--accent); }
+.bk-fs-aar-hint {
+    font-size: 0.78rem;
+    color: var(--text-tertiary);
+    margin: 0.4rem 0 0.5rem;
+    line-height: 1.5;
+}
+.bk-fs-aar-textarea {
+    width: 100%;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border-mid);
+    color: var(--text-primary);
+    border-radius: var(--radius-md);
+    padding: 0.55rem 0.75rem;
+    font-family: inherit;
+    font-size: 0.86rem;
+    line-height: 1.5;
+    resize: vertical;
+    min-height: 3rem;
+    transition: border-color 0.15s;
+}
+.bk-fs-aar-textarea:focus {
+    border-color: var(--accent);
+    outline: none;
+}
+.bk-fs-aar-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.5rem;
+}
+.bk-fs-aar-save {
+    background: var(--accent);
+    border: 0;
+    color: #fff;
+    font-weight: 600;
+    font-size: 0.78rem;
+    padding: 0.4rem 0.85rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    transition: background 0.15s;
+}
+.bk-fs-aar-save:hover { background: var(--accent-hover); }
+.bk-fs-aar-skip {
+    margin-left: auto;
+    background: none;
+    border: 0;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    cursor: pointer;
+    text-decoration: underline;
+    transition: color 0.15s;
+    font-family: inherit;
+}
+.bk-fs-aar-skip:hover { color: var(--text-tertiary); }
+.bk-fs-aar-edit {
+    margin-left: auto;
+    background: var(--surface-2);
+    border: 1px solid var(--border-mid);
+    color: var(--text-tertiary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    padding: 0.18rem 0.55rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+    font-family: inherit;
+}
+.bk-fs-aar-edit:hover { background: var(--surface-3); color: var(--text-primary); }
+.bk-fs-aar-saved {
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+    line-height: 1.55;
+    padding: 0.3rem 0;
+}
+.bk-fs-aar-then-row {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+    margin-bottom: 0.5rem;
+    padding: 0.3rem 0.55rem;
+    border-left: 2px solid var(--accent-mid);
+    background: rgba(0, 0, 0, 0.15);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.bk-fs-aar-then-label { font-weight: 700; color: var(--accent-strong); margin-right: 0.3rem; }
+
 /* AI-built completion tasks — clean numbered list. */
 .bk-fs-tasks { margin-top: 0.65rem; }
 .bk-fs-tasks .bk-section-label {
@@ -3477,7 +3681,7 @@ body.bk-fs-locked { overflow: hidden; }
     display: flex; flex-direction: column; gap: 0.4rem;
     color: #d8d4ee; font-size: 0.92rem; line-height: 1.5;
 }
-.bk-fs-task-list li::marker { color: #b9a8ff; font-weight: 700; }
+.bk-fs-task-list li::marker { color: var(--accent-strong); font-weight: 700; }
 
 /* Required-reading section sits between AI plan and the full ref list. */
 .bk-fs-required-section { background: rgba(255, 199, 95, 0.05); border-color: rgba(255, 199, 95, 0.18); }
@@ -3495,11 +3699,11 @@ body.bk-fs-locked { overflow: hidden; }
     transition: background 0.12s, border-color 0.12s;
 }
 .bk-fs-ref-card:hover {
-    background: rgba(124, 92, 255, 0.08);
-    border-color: rgba(124, 92, 255, 0.32);
+    background: var(--accent-faint);
+    border-color: var(--accent-mid);
 }
 .bk-fs-ref-card-row { display: flex; align-items: flex-start; gap: 0.7rem; }
-.bk-fs-ref-card-icon { font-size: 1.25rem; color: #b9a8ff; flex: none; margin-top: 2px; }
+.bk-fs-ref-card-icon { font-size: 1.25rem; color: var(--accent-strong); flex: none; margin-top: 2px; }
 .bk-fs-ref-card-body { flex: 1; min-width: 0; }
 .bk-fs-ref-card-title {
     font-size: 0.95rem; font-weight: 600; color: #ffffff;
@@ -3513,7 +3717,7 @@ body.bk-fs-locked { overflow: hidden; }
     overflow: hidden;
 }
 .bk-fs-ref-why {
-    font-size: 0.78rem; color: #ffd07a;
+    font-size: 0.78rem; color: var(--warning);
     margin-top: 0.4rem;
     display: flex; align-items: center; gap: 0.35rem;
 }
@@ -3523,7 +3727,7 @@ body.bk-fs-locked { overflow: hidden; }
     transition: transform 0.15s;
 }
 .bk-fs-ref-card.open .bk-fs-ref-caret { transform: rotate(180deg); }
-.bk-fs-ref-card.open { border-color: rgba(124, 92, 255, 0.5); background: rgba(124, 92, 255, 0.10); }
+.bk-fs-ref-card.open { border-color: rgba(124, 92, 255, 0.5); background: var(--accent-faint); }
 
 /* Native file viewer — fullscreen modal with browser-rendered PDF/etc. */
 .bk-file-viewer {
@@ -3544,7 +3748,7 @@ body.bk-fs-locked { overflow: hidden; }
     display: flex; align-items: center; gap: 0.5rem;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.bk-file-viewer-title i { color: #b9a8ff; font-size: 1.2rem; }
+.bk-file-viewer-title i { color: var(--accent-strong); font-size: 1.2rem; }
 .bk-file-viewer-close {
     background: rgba(255, 255, 255, 0.08); border: 0;
     color: #fff; cursor: pointer;
@@ -3565,8 +3769,8 @@ body.bk-fs-locked { overflow: hidden; }
     padding: 0.5rem 0.75rem 0.25rem;
 }
 .brightspace-sync-btn {
-    background: rgba(124, 92, 255, 0.18);
-    border: 1px solid rgba(124, 92, 255, 0.35);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-mid);
     color: #cfc4ff;
     padding: 0.42rem 0.85rem;
     border-radius: 999px;
@@ -3576,7 +3780,7 @@ body.bk-fs-locked { overflow: hidden; }
     transition: background 0.15s, color 0.15s;
 }
 .brightspace-sync-btn:hover:not(:disabled) {
-    background: rgba(124, 92, 255, 0.30);
+    background: var(--accent-mid);
     color: #fff;
 }
 .brightspace-sync-btn:disabled { opacity: 0.7; cursor: progress; }
@@ -3586,7 +3790,7 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-fs-mastery-counter {
     margin-left: auto;
     font-size: 0.72rem; font-weight: 700;
-    color: #6ee7b7;
+    color: var(--positive);
     background: rgba(110, 231, 183, 0.12);
     padding: 2px 8px;
     border-radius: 999px;
@@ -3601,7 +3805,7 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .bk-fs-progress-fill {
     height: 100%;
-    background: linear-gradient(90deg, #6ee7b7, #b9a8ff);
+    background: linear-gradient(90deg, var(--positive), var(--accent-strong));
     border-radius: 999px;
     transition: width 0.3s ease;
 }
@@ -3633,7 +3837,7 @@ body.bk-fs-locked { overflow: hidden; }
     flex-shrink: 0;
 }
 .bk-fs-obj-check:hover { background: rgba(255, 255, 255, 0.04); color: rgba(255, 255, 255, 0.85); }
-.bk-fs-obj-row.done .bk-fs-obj-check { color: #6ee7b7; }
+.bk-fs-obj-row.done .bk-fs-obj-check { color: var(--positive); }
 .bk-fs-obj-check i { font-size: 1.15rem; }
 .bk-fs-obj-body {
     flex: 1;
@@ -3648,11 +3852,11 @@ body.bk-fs-locked { overflow: hidden; }
     min-width: 0;
     transition: background 0.15s;
 }
-.bk-fs-obj-body:hover { background: rgba(124, 92, 255, 0.10); }
+.bk-fs-obj-body:hover { background: var(--accent-faint); }
 .bk-fs-obj-text { flex: 1; min-width: 0; }
 .bk-fs-obj-go {
     font-size: 0.7rem; font-weight: 600;
-    color: #b9a8ff;
+    color: var(--accent-strong);
     flex-shrink: 0;
     display: inline-flex; align-items: center; gap: 0.2rem;
     opacity: 0;
@@ -3662,7 +3866,7 @@ body.bk-fs-locked { overflow: hidden; }
 
 /* Concepts cloud — clickable */
 .bk-chip-clickable { cursor: pointer; transition: background 0.15s; }
-.bk-chip-clickable:hover { background: rgba(124, 92, 255, 0.18); }
+.bk-chip-clickable:hover { background: var(--accent-soft); }
 
 /* YOUR WORK — centerpiece of the viewport */
 .bk-fs-notepad-section {
@@ -3720,7 +3924,7 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-fs-complete-btn:disabled { opacity: 0.6; cursor: wait; }
 .bk-fs-complete-btn.is-complete {
     background: rgba(110, 231, 183, 0.30);
-    border-color: #6ee7b7;
+    border-color: var(--positive);
     color: #ffffff;
 }
 .bk-fs-complete-btn i { font-size: 1.15rem; }
@@ -3748,7 +3952,7 @@ body.bk-fs-locked { overflow: hidden; }
     transition: color 0.15s;
 }
 .bk-fs-refs-toggle:hover { color: rgba(255, 255, 255, 0.95); }
-.bk-fs-refs-toggle i:first-child { font-size: 1.05rem; color: #b9a8ff; }
+.bk-fs-refs-toggle i:first-child { font-size: 1.05rem; color: var(--accent-strong); }
 .bk-fs-refs-caret {
     margin-left: auto;
     font-size: 0.95rem;
@@ -3773,7 +3977,7 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-fs-quick-btn {
     display: inline-flex; align-items: center; gap: 0.35rem;
     background: rgba(124, 92, 255, 0.14);
-    border: 1px solid rgba(124, 92, 255, 0.30);
+    border: 1px solid var(--accent-mid);
     color: #d6c8ff;
     padding: 0.45rem 0.75rem;
     border-radius: 999px;
@@ -3784,14 +3988,14 @@ body.bk-fs-locked { overflow: hidden; }
     white-space: nowrap;
 }
 .bk-fs-quick-btn:hover {
-    background: rgba(124, 92, 255, 0.28);
-    border-color: rgba(124, 92, 255, 0.55);
+    background: var(--accent-mid);
+    border-color: var(--accent-strong-bg);
 }
 .bk-fs-quick-btn i { font-size: 0.95rem; }
 
 /* Tree row — completed assignment shows a check fat */
 .brightspace-asgn-rag.rag-complete {
-    background: #6ee7b7;
+    background: var(--positive);
     color: #0d2818;
     width: 14px; height: 14px;
     display: inline-flex; align-items: center; justify-content: center;
@@ -3801,8 +4005,8 @@ body.bk-fs-locked { overflow: hidden; }
 .brightspace-asgn-rag.rag-complete i { font-size: 9px; font-weight: 900; }
 .bk-fs-action-btn {
     display: inline-flex; align-items: center; gap: 0.45rem;
-    background: rgba(124, 92, 255, 0.18);
-    border: 1px solid rgba(124, 92, 255, 0.35);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-mid);
     color: #d6c8ff;
     padding: 0.5rem 0.85rem;
     border-radius: 8px;
@@ -3810,7 +4014,7 @@ body.bk-fs-locked { overflow: hidden; }
     cursor: pointer;
     transition: background 0.15s, transform 0.1s;
 }
-.bk-fs-action-btn:hover { background: rgba(124, 92, 255, 0.32); }
+.bk-fs-action-btn:hover { background: var(--accent-mid); }
 .bk-fs-action-btn:active { transform: translateY(1px); }
 .bk-fs-action-btn i { font-size: 1rem; }
 
@@ -3823,10 +4027,10 @@ body.bk-fs-locked { overflow: hidden; }
     flex-shrink: 0;
     margin-left: 0.4rem;
 }
-.bk-fs-ref-item.open .bk-fs-ref-caret { transform: rotate(180deg); color: #b9a8ff; }
+.bk-fs-ref-item.open .bk-fs-ref-caret { transform: rotate(180deg); color: var(--accent-strong); }
 .bk-fs-ref-drawer {
     background: rgba(0, 0, 0, 0.25);
-    border: 1px solid rgba(124, 92, 255, 0.20);
+    border: 1px solid var(--accent-soft);
     border-top: none;
     border-radius: 0 0 10px 10px;
     margin: -1px 0 0.5rem 0;
@@ -3848,7 +4052,7 @@ body.bk-fs-locked { overflow: hidden; }
     color: rgba(255, 255, 255, 0.78);
     padding: 0.55rem 0.7rem;
     background: rgba(255, 255, 255, 0.03);
-    border-left: 2px solid rgba(124, 92, 255, 0.45);
+    border-left: 2px solid var(--accent-glow);
     border-radius: 0 6px 6px 0;
 }
 .bk-fs-ref-text {
@@ -3878,7 +4082,7 @@ body.bk-fs-locked { overflow: hidden; }
     color: rgba(255, 255, 255, 0.55);
     font-variant-numeric: tabular-nums;
 }
-.bk-fs-ref-stat-warn { color: #fcd34d; }
+.bk-fs-ref-stat-warn { color: var(--warning); }
 .bk-fs-ref-section-label {
     font-size: 0.68rem; font-weight: 700;
     color: rgba(255, 255, 255, 0.6);
@@ -3895,10 +4099,10 @@ body.bk-fs-locked { overflow: hidden; }
 
 /* Reference row in coach panel — clickable for "discuss this" */
 .bk-asg-ref { cursor: pointer; transition: background 0.15s; }
-.bk-asg-ref:hover { background: rgba(124, 92, 255, 0.06); border-color: rgba(124, 92, 255, 0.25); }
+.bk-asg-ref:hover { background: var(--accent-faint); border-color: var(--accent-soft); }
 .bk-asg-ref-action {
     font-size: 0.68rem; font-weight: 600;
-    color: #b9a8ff;
+    color: var(--accent-strong);
     flex-shrink: 0;
     padding: 1px 6px;
     border-radius: 999px;
@@ -3936,7 +4140,7 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .bk-asg-ref-open {
     font-size: 0.68rem; font-weight: 600;
-    color: #b9a8ff;
+    color: var(--accent-strong);
     text-decoration: none;
     flex-shrink: 0;
     padding: 1px 6px;
@@ -3952,7 +4156,7 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .bk-asg-ref-reason {
     font-size: 0.66rem;
-    color: #6ee7b7;
+    color: var(--positive);
     font-weight: 500;
     letter-spacing: 0.02em;
 }
@@ -3971,7 +4175,7 @@ body.bk-fs-locked { overflow: hidden; }
     outline: none;
     transition: border-color 0.15s;
 }
-.bk-asg-chat-form input:focus { border-color: rgba(124, 92, 255, 0.55); }
+.bk-asg-chat-form input:focus { border-color: var(--accent-strong-bg); }
 .bk-asg-chat-form input:disabled { opacity: 0.6; }
 .bk-asg-chat-send {
     background: rgba(124, 92, 255, 0.85);
@@ -3998,10 +4202,10 @@ body.bk-fs-locked { overflow: hidden; }
     color: rgba(255, 255, 255, 0.55);
     flex-shrink: 0;
 }
-.bk-kind-lecture     { background: rgba(155, 135, 245, 0.18); color: #b9a8ff; }
-.bk-kind-reading     { background: rgba(52, 211, 153, 0.15); color: #6ee7b7; }
-.bk-kind-assignment  { background: rgba(248, 113, 113, 0.15); color: #fca5a5; }
-.bk-kind-syllabus    { background: rgba(245, 158, 11, 0.15); color: #fcd34d; }
+.bk-kind-lecture     { background: rgba(155, 135, 245, 0.18); color: var(--accent-strong); }
+.bk-kind-reading     { background: rgba(52, 211, 153, 0.15); color: var(--positive); }
+.bk-kind-assignment  { background: rgba(248, 113, 113, 0.15); color: var(--risk); }
+.bk-kind-syllabus    { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
 .bk-kind-exam        { background: rgba(239, 68, 68, 0.18); color: #fb7185; }
 .bk-kind-reference   { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
 .bk-resource-summary {
@@ -4018,37 +4222,37 @@ body.bk-fs-locked { overflow: hidden; }
     margin-top: 0.3rem;
 }
 .bk-chip-mini {
-    background: rgba(124, 92, 255, 0.08);
-    border: 1px solid rgba(124, 92, 255, 0.22);
-    color: #b9a8ff;
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-soft);
+    color: var(--accent-strong);
     font-size: 0.62rem; line-height: 1.3;
     padding: 1px 6px; border-radius: 999px;
 }
 
 /* ── Study Coach — proactive card dashboard ─────────────────────────────── */
-.coach-view { background: #0d0820; }
+.coach-view { background: var(--bg-base); }
 .coach-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 14px 18px;
-    border-bottom: 1px solid #1e1e3a;
+    border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
 }
 .coach-header-title {
     display: flex; align-items: center; gap: 0.5rem;
     font-size: 0.95rem; font-weight: 600; color: #e0e0ff;
 }
-.coach-header-title i { font-size: 1.2rem; color: #b9a8ff; }
+.coach-header-title i { font-size: 1.2rem; color: var(--accent-strong); }
 .coach-btn-refresh {
     background: rgba(124, 92, 255, 0.12);
-    border: 1px solid rgba(124, 92, 255, 0.28);
-    color: #b9a8ff;
+    border: 1px solid var(--accent-mid);
+    color: var(--accent-strong);
     font-size: 0.78rem; font-weight: 600;
     padding: 5px 12px; border-radius: 6px;
     cursor: pointer; font-family: inherit;
     display: inline-flex; align-items: center; gap: 0.3rem;
     transition: background 0.15s;
 }
-.coach-btn-refresh:hover { background: rgba(124, 92, 255, 0.25); }
+.coach-btn-refresh:hover { background: var(--accent-soft); }
 
 .coach-cards {
     flex: 1; overflow-y: auto;
@@ -4060,12 +4264,12 @@ body.bk-fs-locked { overflow: hidden; }
     text-align: center; padding: 40px 20px;
     color: rgba(255, 255, 255, 0.55); font-size: 0.9rem;
 }
-.coach-loading i { font-size: 1.4rem; color: #b9a8ff; }
+.coach-loading i { font-size: 1.4rem; color: var(--accent-strong); }
 .coach-empty {
     text-align: center; padding: 60px 30px;
     color: rgba(255, 255, 255, 0.55); font-size: 0.92rem;
 }
-.coach-empty i { font-size: 2rem; color: #b9a8ff; opacity: 0.5; margin-bottom: 0.7rem; }
+.coach-empty i { font-size: 2rem; color: var(--accent-strong); opacity: 0.5; margin-bottom: 0.7rem; }
 .coach-empty p { margin: 0.4rem 0; }
 .coach-empty-hint { font-size: 0.78rem; color: rgba(255, 255, 255, 0.35); }
 
@@ -4075,8 +4279,8 @@ body.bk-fs-locked { overflow: hidden; }
     gap: 14px;
 }
 .coach-card {
-    background: linear-gradient(145deg, rgba(124, 92, 255, 0.08) 0%, rgba(124, 92, 255, 0.02) 100%);
-    border: 1px solid rgba(124, 92, 255, 0.22);
+    background: linear-gradient(145deg, var(--accent-faint) 0%, rgba(124, 92, 255, 0.02) 100%);
+    border: 1px solid var(--accent-soft);
     border-radius: 14px;
     padding: 14px 16px;
     cursor: pointer;
@@ -4087,7 +4291,7 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .coach-card:hover {
     transform: translateY(-2px);
-    border-color: rgba(124, 92, 255, 0.55);
+    border-color: var(--accent-strong-bg);
     box-shadow: 0 8px 24px rgba(124, 92, 255, 0.15);
 }
 .coach-card-weak {
@@ -4125,7 +4329,7 @@ body.bk-fs-locked { overflow: hidden; }
     color: rgba(255, 255, 255, 0.85);
     padding: 2px 9px; border-radius: 999px;
 }
-.coach-card-weak .coach-card-pct { background: rgba(248, 113, 113, 0.18); color: #fca5a5; }
+.coach-card-weak .coach-card-pct { background: rgba(248, 113, 113, 0.18); color: var(--risk); }
 .coach-card-cross .coach-card-pct { background: rgba(96, 165, 250, 0.18); color: #93c5fd; }
 .coach-card-title {
     font-size: 1rem; font-weight: 700;
@@ -4140,7 +4344,7 @@ body.bk-fs-locked { overflow: hidden; }
 .coach-card-cta {
     margin-top: auto; padding-top: 0.5rem;
     font-size: 0.78rem; font-weight: 600;
-    color: #b9a8ff;
+    color: var(--accent-strong);
     display: inline-flex; align-items: center; gap: 0.3rem;
     opacity: 0.8;
 }
@@ -4184,8 +4388,8 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .coach-focus-body {
     flex: none;
-    background: rgba(124, 92, 255, 0.05);
-    border: 1px solid rgba(124, 92, 255, 0.18);
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-soft);
     border-radius: 10px;
     padding: 12px 14px;
     margin-bottom: 0.85rem;
@@ -4226,7 +4430,7 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .coach-focus-sample-title { color: rgba(255, 255, 255, 0.78); }
 .coach-focus-sample-score {
-    color: #fcd34d; font-weight: 600;
+    color: var(--warning); font-weight: 600;
     font-family: 'JetBrains Mono', monospace; font-size: 0.74rem;
 }
 
@@ -4262,8 +4466,8 @@ body.bk-fs-locked { overflow: hidden; }
     transition: background 0.12s, border-color 0.12s;
 }
 .coach-reading-card:hover {
-    background: rgba(124, 92, 255, 0.08);
-    border-color: rgba(124, 92, 255, 0.35);
+    background: var(--accent-faint);
+    border-color: var(--accent-mid);
 }
 .coach-reading-card.is-required {
     border-color: rgba(255, 199, 95, 0.35);
@@ -4273,11 +4477,11 @@ body.bk-fs-locked { overflow: hidden; }
     background: rgba(255, 199, 95, 0.10);
 }
 .coach-reading-card.open {
-    border-color: rgba(124, 92, 255, 0.55);
-    background: rgba(124, 92, 255, 0.10);
+    border-color: var(--accent-strong-bg);
+    background: var(--accent-faint);
 }
 .coach-reading-card-row { display: flex; gap: 0.55rem; align-items: flex-start; }
-.coach-reading-icon { color: #b9a8ff; font-size: 1.1rem; flex: none; margin-top: 2px; }
+.coach-reading-icon { color: var(--accent-strong); font-size: 1.1rem; flex: none; margin-top: 2px; }
 .coach-reading-card-body { flex: 1; min-width: 0; }
 .coach-reading-card-title {
     font-size: 0.86rem; font-weight: 600; color: #fff;
@@ -4291,7 +4495,7 @@ body.bk-fs-locked { overflow: hidden; }
     overflow: hidden;
 }
 .coach-reading-why {
-    font-size: 0.74rem; color: #ffd07a;
+    font-size: 0.74rem; color: var(--warning);
     margin-top: 0.3rem;
     display: flex; align-items: center; gap: 0.3rem;
 }
@@ -4299,7 +4503,7 @@ body.bk-fs-locked { overflow: hidden; }
     margin-top: 0.3rem; font-size: 0.7rem;
     color: rgba(255, 255, 255, 0.4);
 }
-.coach-reading-stat-warn { color: #fca5a5; }
+.coach-reading-stat-warn { color: var(--risk); }
 .coach-reading-caret {
     color: rgba(255, 255, 255, 0.3);
     font-size: 0.95rem; flex: none; margin-top: 2px;
@@ -4313,7 +4517,7 @@ body.bk-fs-locked { overflow: hidden; }
     display: flex; flex-direction: column; gap: 0.35rem;
     color: #fff;
 }
-.coach-question-list li::marker { color: #b9a8ff; font-weight: 700; }
+.coach-question-list li::marker { color: var(--accent-strong); font-weight: 700; }
 .coach-question-btn {
     width: 100%; text-align: left;
     background: rgba(255, 255, 255, 0.03);
@@ -4328,10 +4532,10 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .coach-question-btn:hover {
     background: rgba(124, 92, 255, 0.12);
-    border-color: rgba(124, 92, 255, 0.35);
+    border-color: var(--accent-mid);
     color: #fff;
 }
-.coach-question-btn i { color: #b9a8ff; font-size: 0.95rem; flex: none; }
+.coach-question-btn i { color: var(--accent-strong); font-size: 0.95rem; flex: none; }
 .coach-question-text { flex: 1; min-width: 0; }
 .coach-question-hint {
     font-size: 0.7rem; color: rgba(255, 255, 255, 0.4);
@@ -4353,8 +4557,8 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .coach-focus-quickreplies:empty { display: none; }
 .coach-quickreply-btn {
-    background: rgba(124, 92, 255, 0.10);
-    border: 1px solid rgba(124, 92, 255, 0.28);
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-mid);
     color: #cfc4ff;
     padding: 0.32rem 0.7rem;
     border-radius: 999px;
@@ -4365,7 +4569,7 @@ body.bk-fs-locked { overflow: hidden; }
     font-family: inherit;
 }
 .coach-quickreply-btn:hover {
-    background: rgba(124, 92, 255, 0.22);
+    background: var(--accent-soft);
     color: #fff;
     border-color: rgba(124, 92, 255, 0.5);
 }
@@ -4374,7 +4578,7 @@ body.bk-fs-locked { overflow: hidden; }
 /* RAG citation footer inside coach replies. */
 .coach-msg-cites {
     margin-top: 0.5rem;
-    border-top: 1px dashed rgba(124, 92, 255, 0.25);
+    border-top: 1px dashed var(--accent-soft);
     padding-top: 0.4rem;
 }
 .coach-msg-cites summary {
@@ -4383,7 +4587,7 @@ body.bk-fs-locked { overflow: hidden; }
     font-size: 0.72rem; font-weight: 600;
     text-transform: uppercase; letter-spacing: 0.04em;
 }
-.coach-msg-cites summary:hover { color: #b9a8ff; }
+.coach-msg-cites summary:hover { color: var(--accent-strong); }
 .coach-msg-cite {
     margin-top: 0.35rem;
     padding: 0.4rem 0.55rem;
@@ -4401,9 +4605,9 @@ body.bk-fs-locked { overflow: hidden; }
 .coach-msg-user { align-self: flex-end; flex-direction: row-reverse; }
 .coach-msg-avatar {
     width: 28px; height: 28px; border-radius: 50%;
-    background: rgba(124, 92, 255, 0.18);
+    background: var(--accent-soft);
     display: flex; align-items: center; justify-content: center;
-    color: #b9a8ff; font-size: 0.95rem; flex-shrink: 0;
+    color: var(--accent-strong); font-size: 0.95rem; flex-shrink: 0;
 }
 .coach-msg-body {
     background: rgba(255, 255, 255, 0.04);
@@ -4414,8 +4618,8 @@ body.bk-fs-locked { overflow: hidden; }
     color: rgba(255, 255, 255, 0.85);
 }
 .coach-msg-user .coach-msg-body {
-    background: rgba(124, 92, 255, 0.18);
-    border-color: rgba(124, 92, 255, 0.30);
+    background: var(--accent-soft);
+    border-color: var(--accent-mid);
     color: white;
 }
 
@@ -4435,14 +4639,14 @@ body.bk-fs-locked { overflow: hidden; }
     padding: 9px 12px; outline: none;
     transition: border-color 0.15s;
 }
-.coach-focus-compose input:focus { border-color: rgba(124, 92, 255, 0.55); }
+.coach-focus-compose input:focus { border-color: var(--accent-strong-bg); }
 .coach-focus-compose button {
-    background: #7c5cff; color: white; border: none;
+    background: var(--accent); color: white; border: none;
     border-radius: 8px; padding: 0 14px;
     cursor: pointer; font-size: 1rem;
     transition: background 0.15s;
 }
-.coach-focus-compose button:hover { background: #8b6dff; }
+.coach-focus-compose button:hover { background: var(--accent-hover); }
 
 /* ── Re-auth banner (shown when an account's OAuth token expired) ────────── */
 .reauth-banner {
@@ -4490,9 +4694,9 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .email-account-chip {
     display: inline-flex; align-items: center; gap: 0.35rem;
-    background: rgba(124, 92, 255, 0.10);
-    border: 1px solid rgba(124, 92, 255, 0.25);
-    color: #b9a8ff;
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-soft);
+    color: var(--accent-strong);
     font-size: 0.72rem; font-weight: 600;
     padding: 3px 9px; border-radius: 999px;
     white-space: nowrap;
@@ -4587,7 +4791,7 @@ body.bk-fs-locked { overflow: hidden; }
 .email-row-action {
     margin-top: 0.35rem;
     font-size: 0.74rem; font-weight: 600;
-    color: #b9a8ff;
+    color: var(--accent-strong);
     display: inline-flex; align-items: center; gap: 0.3rem;
 }
 .email-row-meta {
@@ -4600,6 +4804,2364 @@ body.bk-fs-locked { overflow: hidden; }
 }
 .email-row-unread-dot {
     width: 7px; height: 7px; border-radius: 50%;
-    background: #7c5cff;
-    box-shadow: 0 0 0 2px rgba(124, 92, 255, 0.18);
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* ──────────────────────────────────────────────────────────────────────
+   Dio overview — landing tab.  Three buckets, analytics, sticky chat.
+   ────────────────────────────────────────────────────────────────────── */
+.dio-view { background: var(--bg-base); }
+.dio-scroll {
+    flex: 1; min-height: 0;
+    overflow-y: auto; overflow-x: hidden;
+    padding: 18px 22px 8px;
+    display: flex; flex-direction: column; gap: 1.1rem;
+}
+.dio-loading, .dio-empty {
+    color: rgba(255, 255, 255, 0.55); font-size: 0.85rem;
+    padding: 1rem 0.5rem;
+    display: flex; align-items: center; gap: 0.4rem;
+}
+
+/* Greeting block */
+.dio-greeting { flex: none; }
+.dio-hello {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 0.75rem;
+}
+.dio-hello-name {
+    font-family: var(--font-display);
+    font-size: 1.85rem; font-weight: 700;
+    letter-spacing: -0.02em;
+    background: linear-gradient(120deg, var(--text-primary) 0%, var(--accent-strong) 100%);
+    -webkit-background-clip: text; background-clip: text;
+    color: transparent;
+    line-height: 1.15;
+}
+.dio-hello-date {
+    font-family: var(--font-eyebrow);
+    font-size: 0.78rem; font-weight: 600;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+    margin-top: 6px;
+}
+.dio-refresh-btn {
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-mid);
+    color: var(--accent-strong);
+    width: 34px; height: 34px; border-radius: 50%;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    flex: none; transition: background 0.15s, transform 0.15s;
+    box-shadow: var(--lacquer-top);
+}
+.dio-refresh-btn:hover { transform: rotate(90deg); }
+.dio-refresh-btn:hover { background: var(--accent-soft); color: #fff; }
+.dio-hero {
+    margin-top: 0.7rem;
+    padding: 0.65rem 0.95rem;
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-soft);
+    border-radius: 0.6rem;
+    color: rgba(255, 255, 255, 0.82);
+    font-size: 0.88rem; line-height: 1.5;
+}
+.dio-hero strong { color: #fff; font-weight: 700; }
+.dio-hero-streak {
+    color: #ffb86b; font-weight: 700;
+    margin-left: 0.5rem;
+}
+
+/* Three buckets */
+.dio-buckets {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 0.85rem;
+}
+@media (max-width: 1100px) {
+    .dio-buckets { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 720px) {
+    .dio-buckets { grid-template-columns: 1fr; }
+}
+.dio-bucket {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 0.7rem;
+    padding: 0.85rem 0.95rem;
+    display: flex; flex-direction: column; min-width: 0;
+}
+.dio-bucket-today { background: rgba(255, 199, 95, 0.06); border-color: rgba(255, 199, 95, 0.22); }
+.dio-bucket-today-empty { background: rgba(110, 231, 183, 0.05); border-color: rgba(110, 231, 183, 0.20); }
+.dio-bucket-week  { background: var(--accent-faint); border-color: var(--accent-soft); }
+.dio-bucket-month { background: rgba(255, 255, 255, 0.025); }
+.dio-bucket-head {
+    display: flex; align-items: center; gap: 0.5rem;
+    font-size: 0.78rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.7);
+    margin-bottom: 0.6rem;
+}
+.dio-bucket-head i { font-size: 1.05rem; color: var(--accent-strong); }
+.dio-bucket-today .dio-bucket-head i { color: var(--warning); }
+.dio-bucket-today-empty .dio-bucket-head i { color: var(--positive); }
+.dio-bucket-count {
+    margin-left: auto;
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff; font-weight: 600;
+    padding: 1px 8px; border-radius: 999px;
+    font-size: 0.7rem;
+}
+.dio-bucket-body { display: flex; flex-direction: column; gap: 0.4rem; }
+.dio-sub-label {
+    font-size: 0.66rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    color: rgba(255, 255, 255, 0.4);
+    margin: 0.3rem 0 0.15rem;
+}
+.dio-item {
+    background: rgba(255, 255, 255, 0.04);
+    border-left: 3px solid var(--course-fallback);
+    border-radius: 0.4rem;
+    padding: 0.45rem 0.6rem;
+    cursor: pointer;
+    transition: background 0.12s;
+}
+.dio-item:hover { background: rgba(255, 255, 255, 0.08); }
+.dio-block-item { cursor: default; }
+.dio-block-item:hover { background: rgba(255, 255, 255, 0.04); }
+.dio-item-title {
+    font-size: 0.84rem; color: #fff; font-weight: 600;
+    line-height: 1.35;
+    overflow: hidden; text-overflow: ellipsis;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.dio-item-meta {
+    display: flex; gap: 0.5rem; flex-wrap: wrap;
+    margin-top: 0.2rem;
+    font-size: 0.7rem; color: rgba(255, 255, 255, 0.55);
+}
+.dio-item-meta i { font-size: 0.78rem; }
+.dio-bucket-empty {
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 0.8rem; line-height: 1.5;
+    padding: 0.4rem 0.2rem;
+    font-style: italic;
+}
+.dio-more {
+    font-size: 0.72rem; color: var(--accent-strong);
+    text-align: center;
+    padding: 0.3rem;
+    font-weight: 600;
+}
+
+/* Analytics strip */
+.dio-analytics { display: flex; flex-direction: column; gap: 0.85rem; }
+.dio-section-label {
+    font-size: 0.66rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.45);
+    margin-bottom: 0.4rem;
+    display: flex; align-items: center; gap: 0.35rem;
+}
+
+/* Collapsible section chrome — wraps Skills + Portfolio so the user can
+   tuck the dense panels away.  State is persisted to localStorage. */
+.dio-collapse {
+    display: flex; flex-direction: column;
+}
+.dio-collapse-toggle {
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 0.25rem 0;
+    margin: 0 0 0.4rem 0;
+    cursor: pointer;
+    text-align: left;
+    color: inherit;
+    border-radius: var(--radius-sm);
+    transition: color 0.15s, background 0.15s;
+}
+.dio-collapse-toggle:hover {
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.02);
+}
+.dio-collapse-toggle .dio-collapse-title { flex: 0 0 auto; }
+.dio-collapse-toggle .dio-section-meta { margin-left: 0.4rem; }
+.dio-collapse-chevron {
+    margin-left: auto;
+    color: var(--text-tertiary);
+    font-size: 0.85rem;
+    transition: transform 0.2s ease;
+}
+.dio-collapse.is-collapsed .dio-collapse-chevron {
+    transform: rotate(-90deg);
+}
+.dio-collapse.is-collapsed .dio-collapse-body {
+    display: none;
+}
+.dio-collapse-body {
+    animation: dioCollapseFadeIn 0.18s ease;
+}
+@keyframes dioCollapseFadeIn {
+    from { opacity: 0; transform: translateY(-2px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+.dio-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 0.55rem;
+}
+.dio-stat {
+    display: flex; align-items: center; gap: 0.65rem;
+    padding: 0.7rem 0.85rem;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 0.6rem;
+    transition: background 0.12s;
+}
+.dio-stat-icon {
+    width: 36px; height: 36px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    flex: none; font-size: 1.1rem;
+}
+.dio-stat-positive { border-color: rgba(110, 231, 183, 0.28); }
+.dio-stat-positive .dio-stat-icon { background: rgba(110, 231, 183, 0.14); color: var(--positive); }
+.dio-stat-positive .dio-stat-value { color: var(--positive); }
+.dio-stat-neutral { border-color: var(--accent-mid); }
+.dio-stat-neutral .dio-stat-icon { background: rgba(124, 92, 255, 0.16); color: var(--accent-strong); }
+.dio-stat-neutral .dio-stat-value { color: #cfc4ff; }
+.dio-stat-risk { border-color: rgba(255, 99, 99, 0.30); }
+.dio-stat-risk .dio-stat-icon { background: rgba(255, 99, 99, 0.16); color: var(--risk); }
+.dio-stat-risk .dio-stat-value { color: var(--risk); }
+.dio-stat-body { min-width: 0; flex: 1; }
+.dio-stat-value {
+    font-size: 1.35rem; font-weight: 700; line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+.dio-stat-unit {
+    font-size: 0.72rem; font-weight: 600;
+    color: rgba(255, 255, 255, 0.5);
+    margin-left: 0.15rem;
+}
+.dio-stat-label {
+    font-size: 0.74rem; font-weight: 600;
+    color: rgba(255, 255, 255, 0.85);
+    margin-top: 1px;
+}
+.dio-stat-sub {
+    font-size: 0.7rem; color: rgba(255, 255, 255, 0.45);
+    margin-top: 1px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.dio-bar-wrap { padding-top: 0.2rem; }
+.dio-bar {
+    display: flex; height: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 999px; overflow: hidden;
+}
+.dio-bar-seg { height: 100%; transition: filter 0.15s; }
+.dio-bar-seg:hover { filter: brightness(1.2); }
+.dio-bar-legend {
+    display: flex; flex-wrap: wrap; gap: 0.65rem;
+    margin-top: 0.5rem;
+    font-size: 0.72rem; color: rgba(255, 255, 255, 0.6);
+}
+.dio-bar-legend span { display: inline-flex; align-items: center; gap: 0.3rem; }
+.dio-bar-dot {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+}
+
+.dio-course-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.4rem;
+}
+.dio-course-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 0.45rem 0.65rem;
+    background: rgba(255, 255, 255, 0.03);
+    border-left: 3px solid var(--course-fallback);
+    border-radius: 0.4rem;
+    cursor: pointer;
+    transition: background 0.12s;
+}
+.dio-course-row:hover { background: rgba(255, 255, 255, 0.07); }
+.dio-course-name {
+    font-size: 0.82rem; color: rgba(255, 255, 255, 0.85); font-weight: 500;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: 1; min-width: 0;
+}
+.dio-course-pct {
+    font-size: 0.95rem; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    margin-left: 0.5rem;
+}
+.dio-course-positive .dio-course-pct { color: var(--positive); }
+.dio-course-neutral  .dio-course-pct { color: var(--warning); }
+.dio-course-risk     .dio-course-pct { color: var(--risk); }
+
+.dio-completed-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.dio-completed-pill {
+    display: inline-flex; align-items: center; gap: 0.5rem;
+    padding: 0.35rem 0.7rem;
+    background: rgba(110, 231, 183, 0.08);
+    border-left: 3px solid var(--positive);
+    border-radius: 0.45rem;
+    cursor: pointer;
+    transition: background 0.12s;
+    font-size: 0.78rem; color: rgba(255, 255, 255, 0.85);
+    max-width: 320px;
+}
+.dio-completed-pill:hover { background: rgba(110, 231, 183, 0.15); }
+.dio-completed-pill > span:first-child {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dio-completed-course {
+    font-size: 0.7rem;
+    color: rgba(255, 255, 255, 0.5);
+    flex: none;
+}
+
+/* Student North Star — goals + value (OECD Learning Compass, Phase 3).
+   Compact card at the top of the Dio scroll — accent-bordered. */
+.dio-agency:empty { display: none; }
+.dio-northstar {
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-mid);
+    border-radius: var(--radius-lg);
+    padding: 0.85rem 1rem;
+    display: flex; flex-direction: column; gap: 0.55rem;
+}
+.dio-northstar-onboard { background: var(--surface-1); border-style: dashed; border-color: var(--accent-mid); }
+.dio-northstar-head {
+    display: flex; align-items: center; gap: 0.55rem;
+    font-size: 0.78rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-secondary);
+}
+.dio-northstar-head i { color: var(--accent); font-size: 1.05rem; }
+.dio-northstar-edit {
+    margin-left: auto;
+    background: var(--surface-2); border: 1px solid var(--border-mid);
+    color: var(--text-tertiary); font-family: inherit;
+    font-size: 0.7rem; font-weight: 600;
+    padding: 0.2rem 0.6rem; border-radius: var(--radius-pill);
+    cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;
+    transition: background 0.12s, color 0.12s;
+}
+.dio-northstar-edit:hover { background: var(--surface-3); color: var(--text-primary); }
+.dio-northstar-value {
+    font-style: italic;
+    font-size: 1rem;
+    color: var(--text-primary);
+    line-height: 1.5;
+    padding: 0.3rem 0;
+    border-left: 3px solid var(--accent);
+    padding-left: 0.85rem;
+}
+.dio-northstar-goals {
+    display: flex; flex-direction: column; gap: 0.4rem;
+    margin-top: 0.2rem;
+}
+.dio-northstar-goal {
+    display: flex; gap: 0.55rem; align-items: flex-start;
+    background: var(--surface-1);
+    border-radius: var(--radius-md);
+    padding: 0.45rem 0.7rem;
+    color: var(--text-secondary);
+    font-size: 0.86rem;
+    line-height: 1.5;
+}
+.dio-northstar-num {
+    flex: none;
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.75rem; font-weight: 700;
+    margin-top: 1px;
+}
+.dio-northstar-text { flex: 1; min-width: 0; }
+.dio-northstar-goal-body {
+    flex: 1; min-width: 0;
+    display: flex; flex-direction: column; gap: 0.35rem;
+}
+.dio-northstar-chip {
+    align-self: flex-start;
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    background: var(--surface-3);
+    border: 1px solid var(--accent-faint);
+    color: var(--accent);
+    font-size: 0.72rem; font-weight: 600;
+    padding: 0.18rem 0.55rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.dio-northstar-chip:hover {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+}
+.dio-northstar-chip i { font-size: 0.85rem; }
+.dio-northstar-chip-pending {
+    background: transparent;
+    border-style: dashed;
+    color: var(--text-tertiary);
+    cursor: default;
+}
+.dio-northstar-chip-pending:hover {
+    background: transparent;
+    color: var(--text-tertiary);
+    border-color: var(--accent-faint);
+}
+
+/* Goal alignment modal — shared with other dio-modal use sites. */
+.dio-modal-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(8, 11, 20, 0.62);
+    backdrop-filter: blur(3px);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 9000;
+    padding: 1.2rem;
+}
+.dio-modal {
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    width: 100%; max-width: 560px;
+    max-height: 82vh;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+}
+.dio-modal-head {
+    display: flex; align-items: flex-start; gap: 0.7rem;
+    padding: 1rem 1.15rem;
+    border-bottom: 1px solid var(--border);
+}
+.dio-modal-head > i { color: var(--accent); font-size: 1.4rem; margin-top: 2px; }
+.dio-modal-eyebrow {
+    font-size: 0.66rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--text-tertiary);
+    margin-bottom: 2px;
+}
+.dio-modal-title {
+    font-size: 0.98rem; font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.4;
+}
+.dio-modal-close {
+    margin-left: auto;
+    background: transparent; border: none; cursor: pointer;
+    color: var(--text-tertiary);
+    width: 30px; height: 30px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: var(--radius-sm);
+}
+.dio-modal-close:hover { color: var(--text-primary); background: var(--surface-3); }
+.dio-modal-body {
+    padding: 0.9rem 1.15rem 1.15rem;
+    overflow-y: auto;
+}
+.dio-align-section-label {
+    font-size: 0.7rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    margin-bottom: 0.55rem;
+    display: flex; align-items: center; gap: 0.4rem;
+}
+.dio-align-section-label i { color: var(--accent); font-size: 0.95rem; }
+.dio-align-item {
+    background: var(--surface-1);
+    border-radius: var(--radius-md);
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.4rem;
+}
+.dio-align-item-head {
+    display: flex; align-items: center; gap: 0.5rem;
+    margin-bottom: 2px;
+}
+.dio-align-name {
+    font-size: 0.86rem; font-weight: 600;
+    color: var(--text-primary);
+    flex: 1; min-width: 0;
+}
+.dio-align-conf {
+    font-size: 0.7rem; font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-faint);
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+}
+.dio-align-why {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+.dio-empty-mini {
+    color: var(--text-tertiary);
+    font-size: 0.82rem;
+    padding: 0.4rem 0;
+}
+.dio-northstar-intro {
+    font-size: 0.8rem; color: var(--text-tertiary);
+    line-height: 1.55;
+    padding-bottom: 0.3rem;
+}
+.dio-northstar-form { display: flex; flex-direction: column; gap: 0.5rem; }
+.dio-northstar-section-label {
+    font-size: 0.66rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    margin-top: 0.3rem;
+}
+.dio-northstar-hint {
+    font-size: 0.74rem; color: var(--text-muted);
+    margin-bottom: 0.1rem;
+}
+.dio-northstar-input-row {
+    display: flex; gap: 0.55rem; align-items: center;
+}
+.dio-northstar-input-row input,
+.dio-northstar-value-input {
+    flex: 1;
+    background: var(--bg-base);
+    border: 1px solid var(--border-mid);
+    color: var(--text-primary);
+    padding: 0.5rem 0.7rem;
+    border-radius: var(--radius-md);
+    font-family: inherit;
+    font-size: 0.86rem;
+    transition: border-color 0.12s;
+}
+.dio-northstar-input-row input:focus,
+.dio-northstar-value-input:focus {
+    border-color: var(--accent);
+    outline: none;
+}
+.dio-northstar-actions {
+    display: flex; gap: 0.45rem; justify-content: flex-end;
+    margin-top: 0.4rem;
+}
+.dio-northstar-save {
+    background: var(--accent); border: 0; color: #fff;
+    font-weight: 600; font-size: 0.8rem;
+    padding: 0.45rem 0.95rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer; font-family: inherit;
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    transition: background 0.15s;
+}
+.dio-northstar-save:hover { background: var(--accent-hover); }
+.dio-northstar-cancel {
+    background: var(--surface-2); border: 1px solid var(--border-mid);
+    color: var(--text-tertiary);
+    font-weight: 600; font-size: 0.78rem;
+    padding: 0.4rem 0.85rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer; font-family: inherit;
+    transition: background 0.12s, color 0.12s;
+}
+.dio-northstar-cancel:hover { background: var(--surface-3); color: var(--text-primary); }
+
+/* Skills cloud (KSAV "S" — OECD Learning Compass 2030).
+   Concept-style chips grouped by category, sized by evidence count. */
+.dio-skills:empty { display: none; }
+.dio-section-meta {
+    margin-left: auto;
+    font-weight: 500; font-size: 0.7rem;
+    color: var(--text-muted);
+    text-transform: none; letter-spacing: 0;
+}
+.dio-skills-empty {
+    color: var(--text-tertiary); font-size: 0.82rem;
+    padding: 0.7rem 0.4rem;
+    font-style: italic;
+}
+.dio-skills-categories { display: flex; flex-direction: column; gap: 0.7rem; }
+.dio-skill-cat-label {
+    font-size: 0.66rem; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-tertiary);
+    margin-bottom: 0.35rem;
+}
+.dio-skill-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.dio-skill-chip {
+    background: var(--surface-2);
+    border: 1px solid var(--border-mid);
+    color: var(--text-primary);
+    padding: 0.32rem 0.7rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    font-family: inherit;
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    transition: background 0.12s, border-color 0.12s, transform 0.08s;
+    line-height: 1.3;
+}
+.dio-skill-chip:hover { transform: translateY(-1px); border-color: var(--accent-mid); }
+.dio-skill-count {
+    font-variant-numeric: tabular-nums;
+    background: var(--surface-3);
+    color: var(--text-tertiary);
+    border-radius: var(--radius-pill);
+    padding: 0 0.45em;
+    font-size: 0.72em;
+    font-weight: 600;
+}
+/* Per-category accent border. */
+.dio-skill-cognitive       { border-color: rgba(124, 92, 255, 0.40); }
+.dio-skill-self_regulation { border-color: rgba(110, 220, 140, 0.40); }
+.dio-skill-social          { border-color: rgba(255, 199, 95, 0.40); }
+.dio-skill-practical       { border-color: rgba(127, 170, 255, 0.40); }
+.dio-skill-transformative  { border-color: rgba(255, 142, 125, 0.45); background: rgba(255, 142, 125, 0.08); }
+.dio-skill-cognitive       .dio-skill-count { color: var(--accent-strong); background: var(--accent-faint); }
+.dio-skill-self_regulation .dio-skill-count { color: var(--positive); background: var(--positive-soft); }
+.dio-skill-social          .dio-skill-count { color: var(--warning); background: var(--warning-soft); }
+.dio-skill-transformative  .dio-skill-count { color: var(--risk); background: var(--risk-soft); }
+
+/* Transformative competencies portfolio (OECD Compass, Phase 4).
+   Three large cards with one-line stats + expand-to-evidence modal. */
+.dio-portfolio:empty { display: none; }
+.dio-portfolio-empty {
+    color: var(--text-tertiary); font-size: 0.85rem;
+    background: var(--surface-1); border: 1px dashed var(--border-mid);
+    padding: 1rem 1.25rem;
+    border-radius: var(--radius-lg);
+    line-height: 1.55;
+}
+.dio-portfolio-empty em { color: var(--text-secondary); font-style: italic; }
+.dio-portfolio-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.65rem;
+}
+.dio-portfolio-card {
+    --portfolio-accent: var(--accent);
+    background: var(--surface-1);
+    border: 1px solid var(--border-mid);
+    border-top: 3px solid var(--portfolio-accent);
+    border-radius: var(--radius-lg);
+    padding: 0.85rem 1rem;
+    display: flex; flex-direction: column; gap: 0.65rem;
+    transition: background 0.12s, transform 0.08s;
+}
+.dio-portfolio-card:hover { background: var(--surface-2); transform: translateY(-1px); }
+.dio-portfolio-card-head { display: flex; gap: 0.65rem; align-items: flex-start; }
+.dio-portfolio-icon {
+    width: 36px; height: 36px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--portfolio-accent) 20%, transparent);
+    display: flex; align-items: center; justify-content: center;
+    color: var(--portfolio-accent);
+    font-size: 1.2rem;
+    flex: none;
+}
+.dio-portfolio-card-titles { flex: 1; min-width: 0; }
+.dio-portfolio-card-name {
+    font-size: 0.95rem; font-weight: 700; color: var(--text-primary);
+    line-height: 1.3;
+}
+.dio-portfolio-card-sub {
+    font-size: 0.74rem; color: var(--text-tertiary);
+    line-height: 1.45;
+    margin-top: 0.2rem;
+}
+.dio-portfolio-stats {
+    display: flex; gap: 0.85rem; flex-wrap: wrap;
+    font-size: 0.74rem;
+    color: var(--text-tertiary);
+}
+.dio-portfolio-stats strong {
+    color: var(--portfolio-accent); font-size: 1.05rem; font-weight: 700;
+    margin-right: 0.2rem;
+    font-variant-numeric: tabular-nums;
+}
+.dio-portfolio-expand {
+    background: var(--surface-2); border: 1px solid var(--border-mid);
+    color: var(--text-secondary); font-family: inherit;
+    font-size: 0.78rem; font-weight: 600;
+    padding: 0.4rem 0.7rem;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    align-self: flex-start;
+    transition: background 0.12s, color 0.12s;
+}
+.dio-portfolio-expand:hover { background: var(--surface-3); color: var(--text-primary); }
+
+/* Portfolio evidence modal — richer than the skill modal because it
+   inlines anticipation + reflection text per assignment. */
+.dio-portfolio-modal-card { width: min(720px, 100%); }
+.dio-portfolio-evidence-list { display: flex; flex-direction: column; gap: 0.6rem; }
+.dio-portfolio-evidence {
+    background: var(--surface-1);
+    border-left: 3px solid var(--course-fallback);
+    border-radius: var(--radius-md);
+    padding: 0.7rem 0.95rem;
+    display: flex; flex-direction: column; gap: 0.45rem;
+}
+.dio-portfolio-evidence-head {
+    display: flex; gap: 0.55rem; align-items: baseline; flex-wrap: wrap;
+}
+.dio-portfolio-evidence-title {
+    font-weight: 600; color: var(--text-primary); font-size: 0.9rem;
+}
+.dio-portfolio-evidence-course {
+    font-size: 0.72rem; color: var(--text-tertiary);
+}
+.dio-portfolio-evidence-tag {
+    font-size: 0.78rem; color: var(--accent-strong);
+    display: flex; gap: 0.3rem; align-items: flex-start;
+    line-height: 1.5;
+}
+.dio-portfolio-evidence-tag i { color: var(--accent); flex: none; margin-top: 2px; }
+.dio-portfolio-evidence-aar {
+    font-size: 0.8rem; color: var(--text-secondary);
+    line-height: 1.55;
+    padding: 0.4rem 0.55rem;
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+}
+.dio-portfolio-evidence-aar strong {
+    color: var(--accent-strong); font-weight: 600;
+    font-size: 0.7rem;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    margin-right: 0.4rem;
+}
+.dio-portfolio-evidence-reflection { background: var(--accent-faint); }
+.dio-portfolio-evidence-actions { display: flex; }
+.dio-portfolio-evidence-open {
+    background: none; border: 0;
+    color: var(--accent); font-family: inherit;
+    font-size: 0.78rem; font-weight: 600;
+    cursor: pointer; padding: 0;
+    transition: color 0.12s;
+}
+.dio-portfolio-evidence-open:hover { color: var(--accent-hover); }
+
+/* Skill drilldown modal. */
+.dio-skill-modal {
+    position: fixed; inset: 0;
+    background: var(--bg-overlay);
+    z-index: 9999;
+    display: flex; align-items: center; justify-content: center;
+    padding: 1.5rem;
+    backdrop-filter: blur(8px);
+}
+.dio-skill-modal-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-mid);
+    border-radius: var(--radius-lg);
+    width: min(640px, 100%);
+    max-height: 80vh;
+    display: flex; flex-direction: column;
+    box-shadow: var(--shadow-lg);
+}
+.dio-skill-modal-header {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.dio-skill-modal-title {
+    font-size: 1.05rem; font-weight: 700; color: var(--text-primary);
+    display: flex; align-items: center; gap: 0.5rem;
+}
+.dio-skill-modal-title i { color: var(--accent); font-size: 1.2rem; }
+.dio-skill-modal-sub {
+    font-size: 0.78rem; color: var(--text-tertiary);
+    margin-top: 0.3rem; line-height: 1.5;
+}
+.dio-skill-modal-close {
+    background: var(--surface-2); border: 0;
+    color: var(--text-tertiary);
+    width: 32px; height: 32px; border-radius: 50%;
+    cursor: pointer; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.12s, color 0.12s;
+}
+.dio-skill-modal-close:hover { background: var(--surface-3); color: var(--text-primary); }
+.dio-skill-modal-body {
+    flex: 1; overflow-y: auto;
+    padding: 1rem 1.25rem 1.25rem;
+}
+.dio-skill-evidence-list { display: flex; flex-direction: column; gap: 0.55rem; }
+.dio-skill-evidence-row {
+    background: var(--surface-1);
+    border-left: 3px solid var(--course-fallback);
+    border-radius: var(--radius-md);
+    padding: 0.6rem 0.85rem;
+    cursor: pointer;
+    transition: background 0.12s;
+}
+.dio-skill-evidence-row:hover { background: var(--surface-2); }
+.dio-skill-evidence-title {
+    font-weight: 600; font-size: 0.88rem; color: var(--text-primary);
+    line-height: 1.35;
+}
+.dio-skill-evidence-meta {
+    display: flex; gap: 0.6rem; flex-wrap: wrap;
+    margin-top: 0.2rem;
+    font-size: 0.72rem; color: var(--text-tertiary);
+}
+.dio-skill-evidence-text {
+    margin-top: 0.4rem;
+    font-size: 0.78rem; color: var(--accent-strong);
+    line-height: 1.5;
+    display: flex; gap: 0.35rem; align-items: flex-start;
+}
+.dio-skill-evidence-text i { color: var(--accent); flex: none; margin-top: 2px; }
+
+/* Dio chat thread + compose (mirrors coach-focus pattern) */
+.dio-thread {
+    display: flex; flex-direction: column; gap: 0.55rem;
+    padding: 0.4rem 0;
+}
+.dio-msg {
+    max-width: 92%;
+    padding: 0.55rem 0.85rem;
+    border-radius: 0.7rem;
+    font-size: 0.85rem; line-height: 1.55;
+}
+.dio-msg-user {
+    align-self: flex-end;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-mid);
+    color: #fff;
+}
+.dio-msg-agent {
+    align-self: flex-start;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.dio-quickreplies {
+    display: flex; gap: 0.35rem; flex-wrap: wrap;
+    padding: 0.5rem 22px 0.4rem;
+    flex-shrink: 0;
+    background: var(--bg-base);
+}
+.dio-quickreplies:empty { display: none; }
+.dio-quickreply-btn {
+    background: var(--accent-faint);
+    border: 1px solid var(--accent-mid);
+    color: #cfc4ff;
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    font-size: 0.74rem; font-weight: 600;
+    cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.3rem;
+    transition: background 0.12s, color 0.12s;
+    font-family: inherit;
+}
+.dio-quickreply-btn:hover {
+    background: var(--accent-soft);
+    color: #fff;
+}
+.dio-quickreply-btn i { font-size: 0.85rem; }
+
+.dio-compose {
+    display: flex; gap: 0.4rem;
+    padding: 10px 22px 16px;
+    flex-shrink: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--bg-base);
+}
+.dio-compose input {
+    flex: 1;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    color: #fff;
+    padding: 0.55rem 0.85rem;
+    border-radius: 0.5rem;
+    font-size: 0.88rem;
+    font-family: inherit;
+}
+.dio-compose input:focus {
+    border-color: var(--accent-strong-bg);
+    outline: none;
+}
+.dio-compose button {
+    background: var(--accent);
+    border: 0;
+    color: #fff;
+    width: 38px; height: 38px;
+    border-radius: 0.5rem;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    transition: background 0.15s;
+}
+.dio-compose button:hover { background: var(--accent-hover); }
+
+
+/* ============================================================
+   Atrium Light — Udacity-pattern light theme overrides.  Applied at
+   the end of the file so they win the cascade.  Replaces the prior
+   dark/lacquer treatment.
+   ============================================================ */
+
+/* Top bar — light surface with a thin separator (was dark Teams chrome). */
+.teams-topbar,
+.navbar {
+    background: var(--bg-panel) !important;
+    background-image: none !important;
+    color: var(--text-primary) !important;
+    border-bottom: 1px solid var(--border-mid) !important;
+    box-shadow: var(--shadow-sm);
+    backdrop-filter: none !important;
+}
+.teams-logo,
+.logo {
+    color: var(--accent) !important;
+    background: none !important;
+    -webkit-text-fill-color: currentColor !important;
+    font-family: var(--font-display);
+    font-weight: 800;
+}
+.teams-user,
+.topbar-account,
+.topbar-account * {
+    color: var(--text-primary) !important;
+}
+.account-menu {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+}
+
+/* Sidebar — light panel with a subtle border, blue accent on active. */
+.teams-sidebar {
+    background: var(--bg-panel) !important;
+    border-right: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+}
+.sidebar-header {
+    color: var(--text-tertiary) !important;
+    font-family: var(--font-eyebrow);
+    font-weight: 700;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+}
+.agent-item {
+    background: transparent !important;
+    color: var(--text-primary) !important;
+    border: 1px solid transparent !important;
+    transition: background 0.15s, border-color 0.15s;
+}
+.agent-item:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--border-subtle) !important;
+}
+.agent-item.active {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+    color: var(--accent-strong) !important;
+}
+.agent-item.active .agent-icon i,
+.agent-item.active .agent-name {
+    color: var(--accent) !important;
+}
+.agent-name { color: var(--text-primary) !important; }
+.agent-desc { color: var(--text-tertiary) !important; }
+
+/* Body of every main view goes light. */
+.dio-view,
+.coach-view,
+.brightspace-view,
+.teams-main,
+.container {
+    background: var(--bg-base) !important;
+    color: var(--text-primary) !important;
+}
+
+/* Anything inside a main view that uses hardcoded white text gets
+   pulled back to the dark navy text color.  Targeted to text-only
+   classes, never to backgrounds or borders. */
+.dio-view, .coach-view, .brightspace-view,
+.dio-view p, .coach-view p, .brightspace-view p,
+.dio-view span, .coach-view span, .brightspace-view span,
+.dio-view div, .coach-view div, .brightspace-view div,
+.dio-view h1, .dio-view h2, .dio-view h3, .dio-view h4, .dio-view h5,
+.coach-view h1, .coach-view h2, .coach-view h3, .coach-view h4,
+.brightspace-view h1, .brightspace-view h2, .brightspace-view h3 {
+    color: inherit;
+}
+.dio-view, .coach-view, .brightspace-view { color: var(--text-primary); }
+
+/* Cards across the dashboard — white surfaces with the soft shadow. */
+.dio-bucket,
+.dio-stat,
+.dio-northstar,
+.dio-portfolio-card,
+.dio-skill-cat,
+.dio-modal,
+.dio-thread,
+.bk-fs-card,
+.coach-card,
+.coach-focus,
+.brightspace-card {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+    box-shadow: var(--shadow-sm);
+}
+
+/* Primary CTAs — solid Udacity blue, white text, soft shadow. */
+.btn-next,
+.btn-small,
+.dio-northstar-save,
+.dio-bucket-cta,
+.dio-coach-quick-reply,
+.bk-fs-aar-save,
+.dio-compose button,
+.btn-primary {
+    background: var(--accent) !important;
+    background-image: none !important;
+    color: var(--text-on-dark) !important;
+    border: 1px solid transparent !important;
+    box-shadow: var(--shadow-sm);
+    font-weight: 600;
+}
+.btn-next:hover:not(:disabled),
+.btn-small:hover,
+.dio-northstar-save:hover,
+.dio-bucket-cta:hover,
+.dio-coach-quick-reply:hover,
+.bk-fs-aar-save:hover,
+.dio-compose button:hover,
+.btn-primary:hover {
+    background: var(--accent-hover) !important;
+    box-shadow: var(--shadow);
+}
+
+/* Counter pills — solid blue chip with white numeric. */
+.dio-bucket-count,
+.dio-northstar-num,
+.dio-skill-count,
+.dio-northstar-chip:not(.dio-northstar-chip-pending) {
+    background: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
+}
+
+/* Progress bars — flat track + blue fill, no inset. */
+.brightspace-bar,
+.dio-bar,
+.coach-progress,
+progress {
+    background: var(--surface-3) !important;
+    box-shadow: none !important;
+    border: none !important;
+}
+.brightspace-bar > div,
+.dio-bar-seg,
+.coach-progress > div {
+    box-shadow: none !important;
+}
+
+/* Inputs — flat plates with focus halo. */
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="search"],
+textarea {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+    box-shadow: none !important;
+}
+input[type="text"]::placeholder,
+input[type="email"]::placeholder,
+input[type="password"]::placeholder,
+input[type="search"]::placeholder,
+textarea::placeholder { color: var(--text-muted) !important; }
+input[type="text"]:focus,
+input[type="email"]:focus,
+input[type="password"]:focus,
+input[type="search"]:focus,
+textarea:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-soft) !important;
+    outline: none;
+}
+
+/* Hero greeting name no longer needs a gradient — strong dark color reads
+   better on a light bg.  Lock the gradient text trick off. */
+.dio-hello-name {
+    background: none !important;
+    -webkit-background-clip: border-box !important;
+    -webkit-text-fill-color: var(--text-primary) !important;
+    color: var(--text-primary) !important;
+}
+.dio-hero {
+    background: var(--accent-faint) !important;
+    border: 1px solid var(--accent-soft) !important;
+    color: var(--text-primary) !important;
+}
+.dio-hero strong { color: var(--accent-strong) !important; }
+
+/* North Star value quote should read on a white card. */
+.dio-northstar-value { color: var(--text-secondary) !important; }
+.dio-northstar-text  { color: var(--text-primary) !important; }
+.dio-northstar-edit  { color: var(--accent) !important; }
+
+/* Stat tiles — white surface, big navy value, status pop on icon. */
+.dio-stat-value { color: var(--text-primary) !important; }
+.dio-stat-label { color: var(--text-tertiary) !important; }
+.dio-stat-icon i { color: var(--accent) !important; }
+.dio-stat-positive .dio-stat-icon i { color: var(--positive) !important; }
+.dio-stat-warning  .dio-stat-icon i { color: var(--warning)  !important; }
+.dio-stat-risk     .dio-stat-icon i { color: var(--risk)     !important; }
+
+/* Bucket headers / counts on white cards. */
+.dio-bucket-head span { color: var(--text-primary) !important; }
+.dio-bucket-head i    { color: var(--accent) !important; }
+
+/* Skill chip cloud — soft tinted pill, deep text. */
+.dio-skill-chip {
+    background: var(--accent-faint) !important;
+    color: var(--accent-strong) !important;
+    border: 1px solid var(--accent-soft) !important;
+}
+.dio-skill-chip:hover {
+    background: var(--accent-soft) !important;
+}
+
+/* Recently-completed pills + course-grade rows on white. */
+.dio-completed-pill,
+.dio-course-row {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+
+/* Coach + Brightspace dark surfaces flip to light. */
+.coach-thread,
+.coach-message,
+.brightspace-list,
+.bk-fs-overlay,
+.bk-fs-shell {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+
+/* Modal chrome — keep light surfaces. */
+.dio-modal-backdrop {
+    background: var(--bg-overlay) !important;
+    backdrop-filter: blur(2px);
+}
+.dio-modal { background: var(--bg-panel) !important; color: var(--text-primary) !important; }
+.dio-modal-title  { color: var(--text-primary) !important; }
+.dio-modal-eyebrow { color: var(--text-tertiary) !important; }
+
+/* Alignment evidence rows. */
+.dio-align-item    { background: var(--bg-elevated) !important; border: 1px solid var(--border-subtle); }
+.dio-align-name    { color: var(--text-primary) !important; }
+.dio-align-why     { color: var(--text-secondary) !important; }
+.dio-align-conf    { background: var(--accent-soft) !important; color: var(--accent-strong) !important; }
+
+/* Collapse-toggle hover — subtle tint instead of white-on-dark wash. */
+.dio-collapse-toggle:hover {
+    background: var(--surface-1) !important;
+    color: var(--text-primary) !important;
+}
+.dio-collapse-chevron { color: var(--text-tertiary) !important; }
+
+/* Scrollbars look better light. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg-base); }
+::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 8px;
+    border: 2px solid var(--bg-base);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+
+/* ============================================================
+   Atrium Light — pass 2: dark-locked elements that pass 1 missed.
+   Targets the assignment items inside bucket bodies, the quick-reply
+   chip strip, the chat compose bar, and dark coach/brightspace text.
+   ============================================================ */
+
+/* Assignment + study-block items inside Today/This Week/This Month. */
+.dio-item {
+    background: var(--bg-elevated) !important;
+    border: 1px solid var(--border-subtle) !important;
+    border-left: 3px solid var(--course-fallback);
+    color: var(--text-primary) !important;
+    transition: background 0.12s, border-color 0.12s, transform 0.12s;
+}
+.dio-item:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+    transform: translateY(-1px);
+}
+.dio-block-item:hover {
+    background: var(--bg-elevated) !important;
+    transform: none;
+}
+.dio-item-title {
+    color: var(--text-primary) !important;
+    font-weight: 600;
+}
+.dio-item-meta { color: var(--text-tertiary) !important; }
+.dio-item-meta i { color: var(--text-tertiary) !important; }
+.dio-bucket-empty { color: var(--text-tertiary) !important; }
+.dio-bucket-head .dio-bucket-count { color: var(--text-on-dark) !important; }
+
+/* "Recently completed" pills + course-grade rows. */
+.dio-completed-pill,
+.dio-completed-pill * { color: var(--text-primary) !important; }
+.dio-completed-pill:hover { background: var(--accent-faint) !important; }
+.dio-completed-course { color: var(--text-tertiary) !important; }
+.dio-course-name { color: var(--text-primary) !important; }
+.dio-course-pct  { color: var(--text-primary) !important; }
+
+/* Quick-reply chips — solid white pills with blue accent text + border.
+   Killing the lavender hold-over color was the clickability fix. */
+.dio-quickreplies {
+    background: var(--bg-base) !important;
+    border-top: 1px solid var(--border-mid);
+}
+.dio-quickreply-btn {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--accent) !important;
+    box-shadow: var(--shadow-sm);
+    font-weight: 600;
+}
+.dio-quickreply-btn:hover {
+    background: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+    border-color: var(--accent) !important;
+    transform: translateY(-1px);
+}
+.dio-quickreply-btn i { color: inherit !important; }
+
+/* Chat compose bar at the bottom of every view. */
+.dio-compose {
+    background: var(--bg-panel) !important;
+    border-top: 1px solid var(--border-mid) !important;
+}
+.dio-compose input {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+.dio-compose input::placeholder { color: var(--text-muted) !important; }
+.dio-compose input:focus {
+    background: var(--bg-panel) !important;
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-soft) !important;
+}
+.dio-compose button { color: var(--text-on-dark) !important; }
+
+/* Section labels living above the chip cloud / portfolio strip. */
+.dio-section-label,
+.dio-section-meta,
+.dio-skill-cat-label {
+    color: var(--text-tertiary) !important;
+}
+.dio-section-label i { color: var(--accent) !important; }
+
+/* Skill modal evidence cards. */
+.dio-evidence-row,
+.dio-evidence-row * { color: var(--text-primary); }
+.dio-evidence-meta { color: var(--text-tertiary) !important; }
+
+/* Coach view dark surfaces. */
+.coach-thread,
+.coach-message,
+.coach-message-content,
+.coach-card,
+.coach-focus,
+.coach-focus-body,
+.coach-section,
+.coach-prompt,
+.coach-input {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.coach-message-user {
+    background: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+}
+.coach-message-bot { background: var(--bg-elevated) !important; }
+.coach-meta, .coach-sub, .coach-time { color: var(--text-tertiary) !important; }
+.coach-input input,
+.coach-input textarea {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+
+/* Brightspace + full-screen assignment viewport — flip card surfaces. */
+.brightspace-list,
+.brightspace-course-card,
+.brightspace-assignment,
+.brightspace-resource-item,
+.bk-fs-overlay,
+.bk-fs-shell,
+.bk-fs-card,
+.bk-fs-section,
+.bk-fs-aar-card,
+.bk-fs-references,
+.bk-fs-completion {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.bk-fs-overlay { background: var(--bg-overlay) !important; }
+.bk-fs-shell  { background: var(--bg-base) !important; }
+.brightspace-course-card *,
+.brightspace-assignment *,
+.bk-fs-card * { color: inherit; }
+.bk-fs-title,
+.brightspace-course-title,
+.brightspace-assignment-title { color: var(--text-primary) !important; }
+.bk-fs-meta,
+.brightspace-course-meta,
+.brightspace-assignment-meta,
+.bk-fs-status { color: var(--text-tertiary) !important; }
+
+/* Dio thread bubbles (the chat that lives in the dashboard). */
+.dio-thread,
+.dio-thread-msg,
+.dio-msg-bot,
+.dio-msg-user,
+.dio-msg-content {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.dio-msg-user { background: var(--accent) !important; color: var(--text-on-dark) !important; }
+.dio-msg-bot  { background: var(--bg-elevated) !important; }
+.dio-msg-meta { color: var(--text-tertiary) !important; }
+
+/* Sidebar alerts panel — same light treatment. */
+.sidebar-alerts,
+.sidebar-alert-item {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.sidebar-alert-meta { color: var(--text-tertiary) !important; }
+
+/* Login + onboarding pages keep their layout but flip color. */
+.login-card,
+.onboarding-card {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+    box-shadow: var(--shadow);
+}
+
+/* Generic fallback — any element using rgba(255,255,255,*) for text
+   inside a main view inherits the dark-navy primary text instead.  This
+   catches micro-text we haven't enumerated above without breaking
+   intentionally-white text on accent buttons (which use color: var(--text-on-dark)). */
+.dio-view [style*="color:#fff"],
+.coach-view [style*="color:#fff"],
+.brightspace-view [style*="color:#fff"] {
+    color: var(--text-primary) !important;
+}
+
+
+/* ============================================================
+   Atrium Light — pass 3: calendar week grid + brightspace module
+   tree + the dark assignment full-screen quick-reply chips.  These
+   were holdouts because they used inline styles or class names not
+   covered by pass-1/2 selectors.
+   ============================================================ */
+
+/* — Calendar — */
+.cal-view {
+    background: var(--bg-base) !important;
+    color: var(--text-primary) !important;
+}
+.cal-toolbar {
+    border-bottom: 1px solid var(--border-mid) !important;
+    background: var(--bg-panel);
+}
+.cal-nav-btn {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+    border-radius: 6px;
+    padding: 4px 12px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    transition: background 0.12s, border-color 0.12s;
+}
+.cal-nav-btn:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+    color: var(--accent) !important;
+}
+.cal-week-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    flex: 1;
+    text-align: center;
+}
+.cal-auto-btn {
+    background: var(--accent) !important;
+    border: 1px solid var(--accent) !important;
+    color: var(--text-on-dark) !important;
+    border-radius: 6px;
+    padding: 4px 12px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    font-family: inherit;
+    transition: background 0.12s;
+}
+.cal-auto-btn:hover { background: var(--accent-hover) !important; }
+
+.cal-week-grid {
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border-subtle);
+}
+.cal-day {
+    border-right: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 6px 5px;
+    min-height: 100px;
+}
+.cal-day-today {
+    background: var(--accent-faint);
+}
+.cal-day-past { opacity: 0.65; }
+.cal-day-name {
+    font-size: 10px;
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 2px;
+    font-family: var(--font-eyebrow);
+    font-weight: 700;
+}
+.cal-day-today .cal-day-name { color: var(--accent); }
+.cal-day-num {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+}
+.cal-day-today .cal-day-num {
+    color: var(--accent-strong);
+    font-weight: 700;
+}
+.cal-day-empty { font-size: 10px; color: var(--text-faint); }
+.cal-loading { grid-column: 1/-1; text-align: center; color: var(--text-tertiary); padding: 40px; font-size: 13px; }
+.cal-undated {
+    border-top: 1px solid var(--border-mid);
+    background: var(--bg-panel);
+}
+.cal-undated-label {
+    font-size: 11px;
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 4px;
+    font-family: var(--font-eyebrow);
+    font-weight: 700;
+}
+
+/* Calendar mini-chat at the bottom. */
+.cal-chat-thread,
+.cal-chat-msg,
+.cal-chat-mini {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.cal-chat-user { color: var(--accent) !important; }
+.cal-chat-agent { color: var(--text-secondary) !important; }
+.cal-chat-mini input {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+.cal-chat-mini input::placeholder { color: var(--text-muted) !important; }
+.cal-chat-mini input:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.cal-chat-send {
+    background: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+}
+.cal-chat-send:hover { background: var(--accent-hover) !important; }
+
+/* — Brightspace module tree (the SpartanLearn course-navigator on
+   the left of the brightspace view). — */
+.brightspace-tree,
+.brightspace-tree-header,
+.brightspace-module,
+.brightspace-module-title,
+.brightspace-module-assignments {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-subtle) !important;
+}
+.brightspace-tree { border: 1px solid var(--border-mid) !important; border-radius: var(--radius-md); }
+.brightspace-module { border-bottom: 1px solid var(--border-subtle) !important; }
+.brightspace-tree-course-title { color: var(--text-primary) !important; font-weight: 700; }
+.brightspace-tree-course-meta { color: var(--text-tertiary) !important; }
+.brightspace-module-title {
+    color: var(--text-secondary) !important;
+    font-weight: 600;
+}
+.brightspace-module-title:hover {
+    background: var(--accent-faint) !important;
+    color: var(--accent-strong) !important;
+}
+.brightspace-tree-loading { color: var(--text-tertiary) !important; }
+.brightspace-module-locked .brightspace-module-title { color: var(--text-faint) !important; }
+.brightspace-asgn-rag { color: var(--text-secondary) !important; }
+.brightspace-asgn-rag.rag-complete { background: var(--positive-soft) !important; color: var(--positive) !important; }
+.brightspace-caret { color: var(--text-tertiary) !important; }
+
+/* Brightspace chat strip at the bottom. */
+.brightspace-chat-strip,
+.brightspace-chat-thread,
+.brightspace-chat-form {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.brightspace-chat-user  { color: var(--accent) !important; }
+.brightspace-chat-agent { color: var(--text-secondary) !important; }
+.brightspace-chat-form input {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+.brightspace-chat-form input::placeholder { color: var(--text-muted) !important; }
+.brightspace-chat-form input:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* — Full-screen assignment viewport quick-reply chips. — */
+.bk-fs-quick-btn {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--accent) !important;
+    box-shadow: var(--shadow-sm);
+    font-weight: 600;
+}
+.bk-fs-quick-btn:hover {
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+}
+.bk-fs-quick-btn i { color: inherit !important; }
+
+/* — Full-screen viewport overlay + shell — overrides for any of the
+   bk-fs subsections that didn't pick up pass-2 colors. — */
+.bk-fs-overlay { background: rgba(11, 11, 11, 0.55) !important; backdrop-filter: blur(2px); }
+.bk-fs-shell {
+    background: var(--bg-base) !important;
+    color: var(--text-primary) !important;
+}
+.bk-fs-header,
+.bk-fs-topbar,
+.bk-fs-body,
+.bk-fs-content,
+.bk-fs-aar,
+.bk-fs-tasks,
+.bk-fs-required,
+.bk-fs-references,
+.bk-fs-completion,
+.bk-fs-section,
+.bk-fs-card,
+.bk-fs-aar-card,
+.bk-fs-resource-row,
+.bk-fs-resource-card {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.bk-fs-eyebrow,
+.bk-fs-meta,
+.bk-fs-status,
+.bk-fs-resource-type,
+.bk-fs-resource-meta { color: var(--text-tertiary) !important; }
+.bk-fs-aar-card * { color: inherit; }
+.bk-fs-aar input,
+.bk-fs-aar textarea {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+.bk-fs-aar input::placeholder,
+.bk-fs-aar textarea::placeholder { color: var(--text-muted) !important; }
+.bk-fs-skip,
+.bk-fs-collapse,
+.bk-fs-close { color: var(--text-tertiary) !important; }
+.bk-fs-skip:hover,
+.bk-fs-close:hover { color: var(--accent) !important; }
+
+/* Tasks-to-complete numbered list. */
+.bk-fs-tasks ol li::marker,
+.bk-fs-tasks .bk-fs-task-num {
+    color: var(--accent) !important;
+    font-weight: 700;
+}
+
+/* Reference materials accordion rows. */
+.bk-fs-ref-card,
+.bk-fs-ref-row {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-subtle) !important;
+}
+.bk-fs-ref-title { color: var(--text-primary) !important; font-weight: 600; }
+.bk-fs-ref-summary { color: var(--text-secondary) !important; }
+.bk-fs-ref-shares  { color: var(--positive) !important; }
+.bk-fs-ref-relevance { color: var(--warning) !important; }
+
+/* Coach focus / weakness drill-in surfaces (the Income Statement
+   weakness page in the screenshot). */
+.coach-focus,
+.coach-focus-body,
+.coach-focus-shell,
+.coach-recent-doc,
+.coach-target-list,
+.coach-target-question,
+.coach-section,
+.coach-stone-card {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-color: var(--border-mid) !important;
+}
+.coach-target-question {
+    background: var(--bg-elevated) !important;
+    border-left: 3px solid var(--accent) !important;
+}
+.coach-final-stones,
+.coach-stone-pill {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+
+
+/* ============================================================
+   Atrium Light — pass 4: full-screen assignment viewport.  The
+   outer wrapper is .bk-asg-fullscreen (NOT .bk-fs-overlay), and
+   inner sections use .bk-asg-fs-* with -asg- in the middle.
+   ============================================================ */
+
+/* Outer overlay — was solid #0b0817 deep navy. */
+.bk-asg-fullscreen {
+    background: var(--bg-base) !important;
+    color: var(--text-primary) !important;
+}
+
+/* Sticky header + back button. */
+.bk-asg-fs-header {
+    background: var(--bg-panel) !important;
+    border-bottom: 1px solid var(--border-mid) !important;
+    box-shadow: var(--shadow-sm);
+    color: var(--text-primary) !important;
+}
+.bk-asg-fs-back {
+    background: var(--bg-elevated) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+}
+.bk-asg-fs-back:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+    color: var(--accent) !important;
+}
+.bk-asg-fs-title {
+    color: var(--text-primary) !important;
+    font-family: var(--font-display);
+}
+.bk-asg-fs-meta { color: var(--text-tertiary) !important; }
+.bk-asg-fs-meta i { color: var(--text-tertiary) !important; }
+.bk-asg-fs-canvas {
+    color: var(--accent) !important;
+    border: 1px solid var(--accent-soft) !important;
+    background: var(--bg-panel) !important;
+}
+.bk-asg-fs-canvas:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent) !important;
+}
+
+/* Body container + loading/error states. */
+.bk-asg-fs-body {
+    background: var(--bg-base) !important;
+    color: var(--text-primary) !important;
+}
+.bk-asg-fs-loading,
+.bk-asg-fs-error { color: var(--text-tertiary) !important; }
+.bk-asg-fs-error { color: var(--risk) !important; }
+
+/* Each section card — was rgba(255,255,255,0.02) which on dark looked
+   black; on light it would be barely visible.  Force opaque white. */
+.bk-asg-fs-section,
+.bk-asg-fs-thread {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+    box-shadow: var(--shadow-sm);
+}
+.bk-asg-fs-section-head {
+    color: var(--text-primary) !important;
+    font-family: var(--font-display);
+}
+.bk-asg-fs-section-head i { color: var(--accent) !important; }
+
+/* Coach-tinted variant + plan section both keep a soft blue tint. */
+.bk-asg-fs-coach,
+.bk-fs-plan {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+}
+
+/* Plan body + objectives — light-mode text. */
+.bk-fs-plan-body { color: var(--text-primary) !important; }
+.bk-fs-plan-objectives .bk-section-label,
+.bk-fs-tasks .bk-section-label {
+    color: var(--text-tertiary) !important;
+}
+.bk-fs-plan-objectives .bk-asg-objectives,
+.bk-fs-plan-objectives .bk-asg-objectives li {
+    color: var(--text-primary) !important;
+}
+
+/* Numbered task list (1. Review… 2. Practice…) — was lavender #d8d4ee
+   on dark; flip to navy on white. */
+.bk-fs-task-list {
+    color: var(--text-primary) !important;
+}
+.bk-fs-task-list li { color: var(--text-primary) !important; }
+.bk-fs-task-list li::marker { color: var(--accent) !important; }
+
+/* Required-reading section header tint — soft amber wash on light. */
+.bk-fs-required-section {
+    background: var(--warning-soft) !important;
+    border-color: var(--warning-mid) !important;
+}
+
+/* Reference cards (Required reading + All reference materials items). */
+.bk-fs-ref-card {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+    box-shadow: var(--shadow-sm);
+}
+.bk-fs-ref-card:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+}
+.bk-fs-ref-card.open {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent) !important;
+}
+.bk-fs-ref-card-icon { color: var(--accent) !important; }
+.bk-fs-ref-card-title { color: var(--text-primary) !important; }
+.bk-fs-ref-card-preview { color: var(--text-secondary) !important; }
+.bk-fs-ref-why {
+    color: var(--warning) !important;
+    background: var(--warning-soft);
+    padding: 0.25rem 0.5rem;
+    border-radius: 6px;
+    align-self: flex-start;
+}
+.bk-fs-ref-caret { color: var(--text-tertiary) !important; }
+
+/* Counter pill ("7 items"). */
+.bk-fs-refs-counter { color: var(--text-tertiary) !important; }
+
+/* Loading + empty states inside ref/task lists. */
+.bk-fs-refs-loading,
+.bk-fs-refs-empty,
+.bk-fs-tasks-loading { color: var(--text-tertiary) !important; }
+
+/* "synthesized" badge — soft amber pill. */
+.bk-asg-synth {
+    background: var(--warning-soft) !important;
+    color: var(--warning) !important;
+    border: 1px solid var(--warning-mid) !important;
+}
+
+/* Sticky chat bar at the bottom. */
+.bk-asg-fs-chat-bar {
+    background: var(--bg-panel) !important;
+    border-top: 1px solid var(--border-mid) !important;
+    box-shadow: 0 -1px 4px rgba(11, 33, 90, 0.04);
+}
+.bk-asg-fs-chat-form input {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+.bk-asg-fs-chat-form input::placeholder { color: var(--text-muted) !important; }
+.bk-asg-fs-chat-form input:focus {
+    background: var(--bg-panel) !important;
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.bk-asg-chat-send {
+    background: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+    border: none !important;
+    box-shadow: var(--shadow-sm);
+}
+.bk-asg-chat-send:hover { background: var(--accent-hover) !important; }
+
+/* AAR (Anticipation/Reflection) cards. */
+.bk-fs-aar-anticipation,
+.bk-fs-aar-reflection,
+.bk-fs-aar-ant,
+.bk-fs-aar-ref {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--accent-soft) !important;
+    color: var(--text-primary) !important;
+}
+.bk-fs-aar-prompt { color: var(--text-primary) !important; }
+.bk-fs-aar-help   { color: var(--text-tertiary) !important; }
+.bk-fs-aar-skip,
+.bk-fs-aar-skip:link,
+.bk-fs-aar-skip:visited { color: var(--text-tertiary) !important; }
+.bk-fs-aar-skip:hover { color: var(--accent) !important; }
+.bk-fs-aar textarea,
+.bk-fs-aar input[type="text"] {
+    background: var(--bg-base) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+.bk-fs-aar textarea:focus,
+.bk-fs-aar input[type="text"]:focus {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Native file viewer (PDF / video modal). */
+.bk-file-viewer {
+    background: rgba(11, 33, 90, 0.55) !important;
+    backdrop-filter: blur(8px);
+}
+.bk-file-viewer-header {
+    background: var(--bg-panel) !important;
+    border-bottom: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+}
+.bk-file-viewer-title { color: var(--text-primary) !important; }
+.bk-file-viewer-close {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+.bk-file-viewer-close:hover {
+    background: var(--accent-faint) !important;
+    color: var(--accent) !important;
+}
+
+
+/* ============================================================
+   Atrium Light — pass 5: Coach focus drilldown — stat row + target
+   questions list.  Stat tiles were grey-on-grey; target questions
+   were pale-blue ghost text.
+   ============================================================ */
+
+/* Stat row across the top — Avg score, Assignments, Courses. */
+.coach-focus-stat-row {
+    display: flex;
+    gap: 0.7rem;
+    margin: 0.5rem 0 0.85rem;
+}
+.coach-focus-stat {
+    flex: 1;
+    background: var(--bg-elevated) !important;
+    border: 1px solid var(--border-mid) !important;
+    border-radius: var(--radius-md);
+    padding: 0.6rem 0.85rem;
+    color: var(--text-primary) !important;
+    box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column; gap: 0.15rem;
+}
+.coach-focus-stat span {
+    font-family: var(--font-eyebrow);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: var(--text-tertiary) !important;
+}
+.coach-focus-stat strong {
+    font-family: var(--font-eyebrow);
+    font-size: 1.45rem;
+    font-weight: 700;
+    color: var(--text-primary) !important;
+    letter-spacing: 0.01em;
+}
+
+/* Target questions list — was pale blue (`--accent-soft`/lavender) on
+   white. */
+.coach-question-list {
+    margin: 0; padding: 0 0 0 1.4rem;
+    color: var(--text-primary);
+}
+.coach-question-list li { color: var(--text-primary) !important; margin-bottom: 0.55rem; }
+.coach-question-list li::marker { color: var(--accent) !important; font-weight: 700; }
+.coach-question-btn {
+    background: transparent !important;
+    border: none !important;
+    color: var(--text-primary) !important;
+    text-align: left;
+    cursor: pointer;
+    width: 100%;
+    padding: 0.25rem 0;
+    display: flex; align-items: flex-start; gap: 0.5rem;
+    transition: color 0.12s;
+}
+.coach-question-btn:hover { color: var(--accent) !important; }
+.coach-question-text { color: var(--text-primary) !important; line-height: 1.45; }
+.coach-question-btn:hover .coach-question-text { color: var(--accent) !important; }
+.coach-question-hint {
+    color: var(--text-tertiary) !important;
+    font-style: italic;
+    font-size: 0.82rem;
+    margin-top: 0.7rem;
+}
+.coach-question-list .ph-paper-plane-tilt,
+.coach-question-list i {
+    color: var(--accent) !important;
+    flex-shrink: 0;
+}
+
+/* Recent-assignments touching this concept list. */
+.coach-recent-list { color: var(--text-primary); }
+.coach-recent-row,
+.coach-recent-asg {
+    color: var(--text-primary) !important;
+}
+.coach-recent-score,
+.coach-recent-points {
+    color: var(--text-primary) !important;
+    font-family: var(--font-eyebrow);
+    font-weight: 700;
+}
+
+/* Reading material section ("Reading material to close the gap" + "Other
+   course material on this concept"). */
+.coach-reading-card,
+.coach-reading-item {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+    box-shadow: var(--shadow-sm);
+}
+.coach-reading-title { color: var(--text-primary) !important; font-weight: 600; }
+.coach-reading-summary { color: var(--text-secondary) !important; }
+.coach-reading-why { color: var(--warning) !important; }
+.coach-reading-empty { color: var(--text-tertiary) !important; }
+
+/* "ASSIGNMENT" / "QUIZ" / "EXAM" tag chips next to titles. */
+.coach-asg-kind,
+.bk-fs-ref-kind,
+.brightspace-kind-chip {
+    background: var(--risk-soft) !important;
+    color: var(--risk) !important;
+    border: 1px solid var(--risk-mid) !important;
+    font-family: var(--font-eyebrow);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+}
+
+/* The orange/red tone is for ASSIGNMENT/EXAM; quizzes get amber. */
+.coach-asg-kind[data-kind="quiz"],
+.bk-fs-ref-kind[data-kind="quiz"],
+.brightspace-kind-chip[data-kind="quiz"] {
+    background: var(--warning-soft) !important;
+    color: var(--warning) !important;
+    border-color: var(--warning-mid) !important;
+}
+
+
+/* ============================================================
+   Atrium Light — pass 6: Brightspace assignment detail panel —
+   Concepts cloud, Prerequisites pills, Learning Objectives bullets,
+   Linked Materials list, kind chips.
+   ============================================================ */
+
+.bk-asg-insights {
+    background: var(--accent-faint) !important;
+    border: 1px solid var(--accent-soft) !important;
+    color: var(--text-primary) !important;
+}
+.bk-asg-insights .bk-section-label {
+    color: var(--text-tertiary) !important;
+    font-family: var(--font-eyebrow);
+}
+.bk-asg-summary {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-left: 3px solid var(--accent);
+    padding: 0.6rem 0.85rem;
+    border-radius: 6px;
+}
+
+/* Concept cloud — soft blue chips with strong navy text. */
+.bk-asg-insights .bk-chip,
+.bk-chip {
+    background: var(--accent-soft) !important;
+    border: 1px solid var(--accent-mid) !important;
+    color: var(--accent-strong) !important;
+    font-weight: 600;
+}
+.bk-chip-clickable:hover { background: var(--accent-mid) !important; color: var(--accent-strong) !important; }
+.bk-chip-mini {
+    background: var(--surface-2) !important;
+    color: var(--text-secondary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+
+/* Prerequisite pills (.bk-obj). */
+.bk-asg-insights .bk-obj,
+.bk-obj {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-secondary) !important;
+}
+
+/* Learning Objectives bulleted list — bullets blue, text navy. */
+.bk-asg-objectives {
+    color: var(--text-primary) !important;
+}
+.bk-asg-objectives li { color: var(--text-primary) !important; }
+.bk-asg-objectives li::marker { color: var(--accent) !important; }
+
+/* "Build understanding" prompt for un-extracted assignments. */
+.bk-asg-extract {
+    background: var(--accent-faint) !important;
+    border: 1px dashed var(--accent-mid) !important;
+    color: var(--text-primary) !important;
+}
+.bk-extract-btn {
+    background: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+    border: none !important;
+    box-shadow: var(--shadow-sm);
+}
+.bk-extract-btn:hover { background: var(--accent-hover) !important; }
+
+/* Linked materials list — keep card pattern. */
+.brightspace-resource-list,
+.brightspace-resource-item {
+    background: var(--bg-panel) !important;
+    border: 1px solid var(--border-mid) !important;
+    color: var(--text-primary) !important;
+}
+.brightspace-resource-item:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+}
+.brightspace-resource-icon { color: var(--accent) !important; }
+.brightspace-resource-name { color: var(--text-primary) !important; font-weight: 600; }
+.brightspace-resource-size,
+.brightspace-resource-meta,
+.brightspace-resource-type-badge {
+    color: var(--text-tertiary) !important;
+    background: var(--bg-elevated) !important;
+}
+.bk-resource-summary { color: var(--text-secondary) !important; }
+.bk-resource-concepts { color: var(--text-tertiary) !important; }
+.brightspace-no-resources { color: var(--text-tertiary) !important; }
+
+/* Kind chips (LECTURE / READING / ASSIGNMENT / SYLLABUS / EXAM /
+   REFERENCE) — recolor for light bg. */
+.bk-kind {
+    border: 1px solid currentColor;
+    font-family: var(--font-eyebrow);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+.bk-kind-lecture    { background: var(--purple-soft) !important; color: #6D28D9 !important; border-color: var(--purple-mid) !important; }
+.bk-kind-reading    { background: var(--positive-soft) !important; color: var(--positive) !important; border-color: var(--positive-mid) !important; }
+.bk-kind-assignment { background: var(--risk-soft) !important; color: var(--risk) !important; border-color: var(--risk-mid) !important; }
+.bk-kind-syllabus   { background: var(--warning-soft) !important; color: var(--warning) !important; border-color: var(--warning-mid) !important; }
+.bk-kind-exam       { background: var(--risk-soft) !important; color: var(--risk) !important; border-color: var(--risk-mid) !important; }
+.bk-kind-reference  { background: var(--accent-faint) !important; color: var(--accent) !important; border-color: var(--accent-soft) !important; }
+
+/* Brightspace nested asgn rows (under each module). */
+.brightspace-asgn,
+.brightspace-asgn-row,
+.brightspace-asgn-list {
+    color: var(--text-primary) !important;
+}
+.brightspace-asgn-meta { color: var(--text-tertiary) !important; }
+.brightspace-asgn:hover {
+    background: var(--accent-faint) !important;
+}
+
+/* "Linked Materials (2)" + similar section labels in the right panel. */
+.bk-section-label {
+    font-family: var(--font-eyebrow) !important;
+    color: var(--text-tertiary) !important;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-weight: 700;
+}
+
+
+/* ============================================================
+   Atrium Light — pass 7: expanded reference-card drawer.  When a
+   reference card opens to show extracted text + objectives + concepts,
+   the body was a grey wash with white text.
+   ============================================================ */
+
+/* Drawer container — was rgba(0,0,0,0.25) dark wash. */
+.bk-fs-ref-drawer {
+    background: var(--bg-elevated) !important;
+    border: 1px solid var(--accent-soft) !important;
+    border-top: none !important;
+    color: var(--text-primary) !important;
+}
+.bk-fs-ref-drawer-loading,
+.bk-fs-ref-drawer-empty { color: var(--text-tertiary) !important; }
+
+/* "What this is" summary block. */
+.bk-fs-ref-summary {
+    background: var(--bg-panel) !important;
+    color: var(--text-primary) !important;
+    border-left: 2px solid var(--accent) !important;
+}
+.bk-fs-ref-summary strong { color: var(--text-primary) !important; }
+
+/* Extracted text body. */
+.bk-fs-ref-text {
+    color: var(--text-primary) !important;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 0.6rem 0.8rem;
+}
+
+/* Section eyebrows inside the drawer. */
+.bk-fs-ref-section-label {
+    color: var(--text-tertiary) !important;
+    font-family: var(--font-eyebrow);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+
+/* Learning objectives bullets. */
+.bk-fs-ref-objectives {
+    color: var(--text-primary) !important;
+}
+.bk-fs-ref-objectives li { color: var(--text-primary) !important; }
+.bk-fs-ref-objectives li::marker { color: var(--accent) !important; }
+
+/* Meta row + stat pills above the body. */
+.bk-fs-ref-meta-row {
+    border-bottom: 1px solid var(--border-subtle) !important;
+}
+.bk-fs-ref-stat { color: var(--text-tertiary) !important; }
+.bk-fs-ref-stat-warn { color: var(--warning) !important; }
+
+/* Action button row. */
+.bk-fs-ref-actions {
+    border-top: 1px solid var(--border-subtle) !important;
+}
+
+/* "View original document" / "Transcribe video" action buttons. */
+.bk-fs-action-btn {
+    background: var(--bg-panel) !important;
+    color: var(--accent) !important;
+    border: 1px solid var(--accent-soft) !important;
+    box-shadow: var(--shadow-sm);
+    font-weight: 600;
+}
+.bk-fs-action-btn:hover {
+    background: var(--accent) !important;
+    color: var(--text-on-dark) !important;
+    border-color: var(--accent) !important;
+}
+
+/* Concept chips inside the drawer use .bk-chip-mini — make sure they
+   read on the elevated drawer surface. */
+.bk-fs-ref-drawer .bk-chip-mini,
+.bk-fs-ref-concepts .bk-chip-mini {
+    background: var(--bg-panel) !important;
+    color: var(--text-secondary) !important;
+    border: 1px solid var(--border-mid) !important;
+}
+
+/* Reference rows inside the coach panel. */
+.bk-asg-ref { color: var(--text-primary) !important; }
+.bk-asg-ref:hover {
+    background: var(--accent-faint) !important;
+    border-color: var(--accent-soft) !important;
+}
+.bk-asg-ref-action { color: var(--accent) !important; }
+
+
+/* ============================================================
+   Udacity-pattern augmentations — typography hierarchy, section
+   rhythm, card hover lift, focus glow.  Layered on top of the
+   Athenaeum Lacquer palette without changing any colors.
+   ============================================================ */
+
+/* — Display + eyebrow typography — */
+h1, h2, h3, .dio-greeting-title, .dio-bucket-head span,
+.dio-northstar-head span, .bk-fs-title, .coach-title {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+}
+
+/* Promote the tiny grey section labels into proper Udacity-style
+   eyebrows: Barlow Condensed, slightly larger, brand-colored. */
+.dio-section-label,
+.dio-skill-cat-label,
+.dio-modal-eyebrow {
+    font-family: var(--font-eyebrow);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.10em;
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+}
+
+/* The Dio greeting (top of view) gets the display family so it reads
+   as a proper hero heading instead of body text. */
+.dio-greeting {
+    font-family: var(--font-display);
+}
+.dio-greeting > * { font-family: inherit; }
+
+/* — Section rhythm — give the dio-scroll a more generous gap so each
+   section breathes. */
+.dio-scroll {
+    gap: 1.75rem !important;
+    padding-bottom: 2rem;
+}
+.dio-scroll > * + * {
+    margin-top: 0;
+}
+
+/* — Card hover lift — the Udacity signature: cards rise 2px on hover
+   with a stronger shadow and brand rim.  Applied broadly but only
+   triggers when the surface is in fact interactive. */
+.dio-bucket,
+.dio-stat,
+.dio-portfolio-card,
+.dio-course-row,
+.dio-completed-pill,
+.bk-fs-card,
+.dio-skill-chip {
+    transition:
+        transform 0.18s ease,
+        box-shadow 0.18s ease,
+        border-color 0.18s ease;
+}
+.dio-bucket:hover,
+.dio-stat[style*="cursor:pointer"]:hover,
+.dio-portfolio-card:hover,
+.dio-course-row:hover,
+.dio-completed-pill:hover,
+.bk-fs-card[onclick]:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--lacquer-top-strong), var(--shadow);
+    border-color: var(--accent-soft);
+}
+
+/* Numeric/condensed treatment — Barlow Condensed makes counts feel
+   intentional rather than incidental. */
+.dio-bucket-count,
+.dio-stat-value,
+.dio-skill-count,
+.dio-northstar-num,
+.dio-align-conf,
+.bk-fs-count {
+    font-family: var(--font-eyebrow);
+    letter-spacing: 0.02em;
+    font-feature-settings: "tnum";
+}
+
+/* — Focus glow — accessibility polish.  Every interactive surface
+   gets the same indigo halo on keyboard focus. */
+.btn-next:focus-visible,
+.btn-small:focus-visible,
+.dio-northstar-save:focus-visible,
+.dio-bucket-cta:focus-visible,
+.dio-coach-quick-reply:focus-visible,
+.dio-collapse-toggle:focus-visible,
+.dio-skill-chip:focus-visible,
+.dio-northstar-chip:focus-visible,
+.dio-modal-close:focus-visible,
+button:focus-visible {
+    outline: none;
+    box-shadow:
+        var(--lacquer-top),
+        0 0 0 3px var(--accent-soft),
+        0 0 0 4px var(--accent-mid);
+}
+
+/* — Promoted section title pattern — opt-in via .dio-section-title /
+   .dio-section-eyebrow.  Use for any new section that wants the full
+   Udacity treatment: small uppercase eyebrow on top, large display
+   title below. */
+.dio-section-eyebrow {
+    font-family: var(--font-eyebrow);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--accent-strong);
+    margin-bottom: 0.3rem;
+}
+.dio-section-title {
+    font-family: var(--font-display);
+    font-size: 1.6rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--text-primary);
+    margin-bottom: 0.85rem;
+    line-height: 1.2;
+}
+
+/* — Subtle horizontal divider — used between major sections when a
+   simple gap isn't enough rhythm.  Mirrors Udacity's chakra-divider. */
+.dio-divider {
+    height: 1px;
+    background: linear-gradient(90deg,
+        transparent 0%,
+        var(--border-mid) 30%,
+        var(--border-mid) 70%,
+        transparent 100%);
+    margin: 0.4rem 0;
+    border: none;
+}
+
+/* — Card body inner padding bump — Udacity uses 16-24px.  Many of
+   our cards already do; this is just a backstop for ones that don't. */
+.dio-bucket,
+.dio-northstar,
+.dio-portfolio-card {
+    padding: 1.1rem 1.15rem;
 }

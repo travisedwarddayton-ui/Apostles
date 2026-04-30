@@ -22,6 +22,10 @@ from app.api.profile import router as profile_router
 from app.api.brightspace import router as brightspace_router
 from app.api.lms import router as lms_router
 from app.api.coach import router as coach_router
+from app.api.dio import router as dio_router
+from app.api.skills import router as skills_router
+from app.api.agency import router as agency_router
+from app.api.portfolio import router as portfolio_router
 from app.neo4j_driver import neo4j_driver, get_neo4j
 from app.config import settings
 from app.store import get_student_by_email
@@ -72,10 +76,82 @@ async def lifespan(app: FastAPI):
         grade_task = asyncio.create_task(_grade_loop())
         log.info("grade_sync daemon started")
 
+    # Goal-alignment daemon — re-runs Qwen alignment of every onboarded
+    # student's :LearningGoal nodes against their current coursework graph.
+    # Daily by default; new concepts/skills land on the right goals without
+    # requiring the student to re-save.
+    async def _align_loop():
+        from app.api.agency import _align_goals_to_graph
+        await asyncio.sleep(60)  # let extractor + grade-sync go first
+        while True:
+            try:
+                with neo4j_driver.session() as s:
+                    emails = [r["email"] for r in s.run(
+                        "MATCH (g:LearningGoal) "
+                        "RETURN DISTINCT g.student_email AS email"
+                    )]
+                aligned_total = edges_total = 0
+                for email in emails:
+                    try:
+                        out = await _align_goals_to_graph(email)
+                        aligned_total += out.get("goals_aligned", 0)
+                        edges_total += out.get("edges", 0)
+                    except Exception:
+                        log.exception("align loop failed for %s", email)
+                if emails:
+                    log.info("agency_realign: %d students, %d goals, %d edges",
+                             len(emails), aligned_total, edges_total)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("align loop error")
+            await asyncio.sleep(int(os.environ.get("AGENCY_REALIGN_INTERVAL", "86400")))
+
+    align_task = None
+    if os.environ.get("AGENCY_DAEMON", "1") != "0":
+        align_task = asyncio.create_task(_align_loop())
+        log.info("agency_realign daemon started")
+
+    # Calendar auto-scheduler daemon — re-runs the study-block scheduler
+    # for every onboarded student on a recurring cadence so new
+    # assignments + concept edges land in the calendar without the
+    # student having to click "Auto-schedule" by hand.  Idempotent:
+    # auto-source blocks are wiped and rewritten; manual edits survive.
+    async def _schedule_loop():
+        from app.sync.study_scheduler import auto_populate
+        await asyncio.sleep(20)  # let the app finish booting
+        while True:
+            try:
+                with neo4j_driver.session() as s:
+                    emails = [r["email"] for r in s.run(
+                        "MATCH (st:Student)-[:ENROLLED_IN]->(:LMSCourse) "
+                        "RETURN DISTINCT st.email AS email"
+                    )]
+                created_total = 0
+                for email in emails:
+                    try:
+                        out = auto_populate(email)
+                        created_total += int(out.get("created") or 0)
+                    except Exception:
+                        log.exception("auto_populate failed for %s", email)
+                if emails:
+                    log.info("study_scheduler swept %d students, %d blocks",
+                             len(emails), created_total)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("study_scheduler loop error")
+            await asyncio.sleep(int(os.environ.get("STUDY_SCHEDULER_INTERVAL", "3600")))
+
+    schedule_task = None
+    if os.environ.get("STUDY_SCHEDULER_DAEMON", "1") != "0":
+        schedule_task = asyncio.create_task(_schedule_loop())
+        log.info("study_scheduler daemon started")
+
     try:
         yield
     finally:
-        for t in (extractor_task, grade_task):
+        for t in (extractor_task, grade_task, align_task, schedule_task):
             if t is not None:
                 t.cancel()
                 try:
@@ -117,6 +193,10 @@ app.include_router(profile_router, prefix="/api", tags=["profile"])
 app.include_router(brightspace_router, prefix="/api", tags=["brightspace"])
 app.include_router(lms_router, prefix="/api", tags=["lms"])
 app.include_router(coach_router, prefix="/api", tags=["coach"])
+app.include_router(dio_router, prefix="/api", tags=["dio"])
+app.include_router(skills_router, prefix="/api", tags=["skills"])
+app.include_router(agency_router, prefix="/api", tags=["agency"])
+app.include_router(portfolio_router, prefix="/api", tags=["portfolio"])
 
 
 @app.get("/health")

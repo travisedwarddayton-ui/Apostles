@@ -119,21 +119,21 @@
         <!-- Calendar view — week grid -->
         <div class="cal-view" id="cal-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
             <!-- Week nav bar -->
-            <div style="display:flex;align-items:center;gap:10px;padding:10px 16px 6px;border-bottom:1px solid #1e1e3a;flex-shrink:0;">
-                <button onclick="calWeekNav(-1)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">‹</button>
-                <span id="cal-week-label" style="font-size:13px;font-weight:600;color:#c0c0e0;flex:1;text-align:center;"></span>
+            <div class="cal-toolbar" style="display:flex;align-items:center;gap:10px;padding:10px 16px 6px;flex-shrink:0;">
+                <button onclick="calWeekNav(-1)" class="cal-nav-btn">‹</button>
+                <span id="cal-week-label" class="cal-week-label"></span>
                 <button onclick="calAutoSchedule(this)" id="cal-auto-btn" title="Build a semantic study schedule from your courses, assignments, and concepts"
-                        style="background:rgba(124,92,255,0.18);border:1px solid rgba(124,92,255,0.45);color:#d6c8ff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;font-weight:600;">✨ Auto-schedule</button>
-                <button onclick="calWeekNav(0)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;">Today</button>
-                <button onclick="calWeekNav(1)" style="background:#1a1a2e;border:1px solid #2a2a4a;color:#aaa;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px;">›</button>
+                        class="cal-auto-btn">✨ Auto-schedule</button>
+                <button onclick="calWeekNav(0)" class="cal-nav-btn">Today</button>
+                <button onclick="calWeekNav(1)" class="cal-nav-btn">›</button>
             </div>
             <!-- Week grid -->
-            <div id="cal-week-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:0;flex:1;overflow-y:auto;min-height:0;">
-                <div style="grid-column:1/-1;text-align:center;color:#555;padding:40px;font-size:13px;" id="cal-week-loading">Loading calendar...</div>
+            <div id="cal-week-grid" class="cal-week-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:0;flex:1;overflow-y:auto;min-height:0;">
+                <div class="cal-loading" id="cal-week-loading">Loading calendar...</div>
             </div>
             <!-- Undated items -->
-            <div id="cal-undated" style="display:none;padding:8px 14px;border-top:1px solid #1e1e3a;flex-shrink:0;">
-                <div style="font-size:11px;color:#555;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;">Open tasks (no date)</div>
+            <div id="cal-undated" class="cal-undated" style="display:none;padding:8px 14px;flex-shrink:0;">
+                <div class="cal-undated-label">Open tasks (no date)</div>
                 <div id="cal-undated-items" style="display:flex;flex-wrap:wrap;gap:4px;"></div>
             </div>
             <!-- Chat strip -->
@@ -279,6 +279,27 @@
                     <button type="submit"><i class="ph ph-paper-plane-tilt"></i></button>
                 </form>
             </div>
+        </div>
+
+        <!-- Dio overview — landing tab.  Three time-bucket columns +
+             analytics strip + sticky chat at the bottom. -->
+        <div class="dio-view" id="dio-view" style="display:none;flex-direction:column;height:100%;overflow:hidden;">
+            <div class="dio-scroll" id="dio-scroll">
+                <div class="dio-greeting" id="dio-greeting"></div>
+                <div class="dio-agency" id="dio-agency"></div>
+                <div class="dio-buckets" id="dio-buckets">
+                    <div class="dio-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Reading your graph…</div>
+                </div>
+                <div class="dio-analytics" id="dio-analytics"></div>
+                <div class="dio-skills" id="dio-skills"></div>
+                <div class="dio-portfolio" id="dio-portfolio"></div>
+                <div class="dio-thread" id="dio-thread"></div>
+            </div>
+            <div class="dio-quickreplies" id="dio-quickreplies"></div>
+            <form class="dio-compose" id="dio-compose" onsubmit="dioSend(event)">
+                <input id="dio-input" type="text" placeholder="Ask Dio anything about your week…" autocomplete="off" />
+                <button type="submit"><i class="ph-duotone ph-paper-plane-tilt"></i></button>
+            </form>
         </div>
 
         <form class="chat-compose" id="chat-form" onsubmit="sendMessage(event)">
@@ -819,7 +840,9 @@ function switchAgent(btn) {
     // one it owns.  This keeps switching idempotent: leaving Study Coach
     // for SpartanLearn (or any other agent) drops the coach view too.
     const coachView = document.getElementById('coach-view');
+    const dioView = document.getElementById('dio-view');
     if (coachView) coachView.style.display = 'none';
+    if (dioView) dioView.style.display = 'none';
 
     if (agentId === 'calendar_agent') {
         calView.style.display = '';
@@ -845,6 +868,15 @@ function switchAgent(btn) {
         chatThread.style.display = 'none';
         chatForm.style.display = 'none';
         coachInit();
+        return;
+    } else if (agentId === 'assistant') {
+        if (dioView) dioView.style.display = 'flex';
+        calView.style.display = 'none';
+        calView.classList.remove('cal-active');
+        brightspaceView.style.display = 'none';
+        chatThread.style.display = 'none';
+        chatForm.style.display = 'none';
+        dioInit();
         return;
     } else {
         calView.style.display = 'none';
@@ -1846,6 +1878,946 @@ function openStudyBlockModal(blockId) {
 let _coachFocusContext = null;
 let _coachConversationId = null;
 
+// ──────────────────────────────────────────────────────────────────────────
+// Dio overview — the landing tab.  Time-bucketed work + analytics + chat.
+// ──────────────────────────────────────────────────────────────────────────
+
+let _dioLoadedOnce = false;
+const _dioChatHistory = [];
+
+async function dioInit() {
+    // Only fetch the overview once per session — cached across switches.
+    if (_dioLoadedOnce) return;
+    _dioLoadedOnce = true;
+    try {
+        const [overview, skills, agency, alignment, portfolio] = await Promise.all([
+            fetch('/api/dio/overview').then(r => r.json()).catch(() => ({})),
+            fetch('/api/skills/overview').then(r => r.json()).catch(() => ({})),
+            fetch('/api/agency/state').then(r => r.json()).catch(() => ({})),
+            fetch('/api/agency/alignment').then(r => r.json()).catch(() => ({})),
+            fetch('/api/portfolio/transformative').then(r => r.json()).catch(() => ({})),
+        ]);
+        if (!overview.ok) {
+            document.getElementById('dio-buckets').innerHTML =
+                `<div class="dio-empty">Couldn't build your overview: ${esc(overview.detail || 'HTTP error')}</div>`;
+            return;
+        }
+        dioRender(overview);
+        dioRenderSkills(skills);
+        dioRenderAgency(agency, alignment);
+        dioRenderPortfolio(portfolio);
+    } catch (e) {
+        document.getElementById('dio-buckets').innerHTML = `<div class="dio-empty">Network error loading overview.</div>`;
+    }
+    dioRenderQuickReplies();
+}
+
+function dioRefresh() {
+    _dioLoadedOnce = false;
+    document.getElementById('dio-buckets').innerHTML =
+        `<div class="dio-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Refreshing…</div>`;
+    document.getElementById('dio-analytics').innerHTML = '';
+    dioInit();
+}
+
+function dioRender(data) {
+    const buckets = data.buckets || {};
+    const analytics = data.analytics || {};
+    const completedRecent = data.completed_recent || [];
+
+    // ---- Greeting strip ----
+    const firstName = (typeof studentName !== 'undefined' && studentName) || 'Friend';
+    const today = new Date();
+    const dateLabel = today.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+    const heroLine = dioBuildHeroLine(buckets, analytics);
+    document.getElementById('dio-greeting').innerHTML = `
+        <div class="dio-hello">
+            <div>
+                <div class="dio-hello-name">Good ${dioPartOfDay()}, ${esc(firstName)}.</div>
+                <div class="dio-hello-date">${esc(dateLabel)}</div>
+            </div>
+            <button class="dio-refresh-btn" onclick="dioRefresh()" title="Refresh from your graph">
+                <i class="ph ph-arrows-clockwise"></i>
+            </button>
+        </div>
+        <div class="dio-hero">${heroLine}</div>
+    `;
+
+    // ---- Three-column buckets ----
+    const todayDue = buckets.today?.due || [];
+    const todayBlocks = buckets.today?.study_blocks || [];
+    const weekDue = buckets.this_week?.due || [];
+    const monthDue = buckets.this_month?.due || [];
+
+    const bucketsHtml = `
+        ${dioBucketCol({
+            label: 'Today',
+            icon: 'ph-target',
+            tone: todayDue.length || todayBlocks.length ? 'today' : 'today-empty',
+            assignments: todayDue,
+            blocks: todayBlocks,
+            emptyMsg: 'Clear today. Use the time to get ahead.',
+        })}
+        ${dioBucketCol({
+            label: 'This week',
+            icon: 'ph-calendar-blank',
+            tone: 'week',
+            assignments: weekDue,
+            emptyMsg: 'No more deadlines this week.',
+        })}
+        ${dioBucketCol({
+            label: 'This month',
+            icon: 'ph-calendar-dots',
+            tone: 'month',
+            assignments: monthDue,
+            emptyMsg: 'Nothing on the longer horizon.',
+        })}
+    `;
+    document.getElementById('dio-buckets').innerHTML = bucketsHtml;
+
+    // ---- Analytics strip ----
+    document.getElementById('dio-analytics').innerHTML = dioRenderAnalytics(analytics, completedRecent);
+}
+
+function dioPartOfDay() {
+    const h = new Date().getHours();
+    if (h < 12) return 'morning';
+    if (h < 17) return 'afternoon';
+    return 'evening';
+}
+
+function dioBuildHeroLine(buckets, analytics) {
+    // One-line punchline so the user knows what matters before they scan.
+    const todayDue = (buckets.today?.due || []).length;
+    const todayBlocks = (buckets.today?.study_blocks || []).length;
+    const weekDue = (buckets.this_week?.due || []).length;
+    const streak = analytics.streak_days || 0;
+
+    const parts = [];
+    if (todayDue) parts.push(`<strong>${todayDue}</strong> due today`);
+    if (todayBlocks) parts.push(`<strong>${todayBlocks}</strong> study block${todayBlocks > 1 ? 's' : ''} on the calendar`);
+    if (!todayDue && !todayBlocks && weekDue) parts.push(`Quiet today — <strong>${weekDue}</strong> due in the next 7 days`);
+    if (streak >= 2) parts.push(`<span class="dio-hero-streak">🔥 ${streak}-day streak</span>`);
+    if (!parts.length) return `Nothing pressing in your graph today. Ask me about your courses below.`;
+    return parts.join(' · ');
+}
+
+function dioBucketCol({ label, icon, tone, assignments, blocks, emptyMsg }) {
+    const total = (assignments?.length || 0) + (blocks?.length || 0);
+    let body = '';
+    if (blocks && blocks.length) {
+        body += `<div class="dio-sub-label">Study blocks</div>`;
+        blocks.slice(0, 4).forEach(b => {
+            const start = b.start ? new Date(b.start).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '';
+            body += `
+                <div class="dio-item dio-block-item" style="border-left-color:${esc(b.color)};">
+                    <div class="dio-item-title">${esc(b.title || 'Study')}</div>
+                    <div class="dio-item-meta">
+                        ${start ? `<span><i class="ph ph-clock"></i> ${esc(start)}</span>` : ''}
+                        ${b.duration_min ? `<span>${b.duration_min}m</span>` : ''}
+                        ${b.course_title ? `<span>${esc(b.course_title)}</span>` : ''}
+                    </div>
+                </div>`;
+        });
+    }
+    if (assignments && assignments.length) {
+        if (blocks && blocks.length) body += `<div class="dio-sub-label">Due</div>`;
+        assignments.slice(0, 6).forEach(a => {
+            const due = a.due_date ? dioFormatDue(a.due_date) : '';
+            body += `
+                <div class="dio-item dio-asg-item" onclick="brightspaceOpenAssignment('${esc(a.lms_id)}', '${esc(a.title)}')"
+                     style="border-left-color:${esc(a.course_color)};">
+                    <div class="dio-item-title">${esc(a.title)}</div>
+                    <div class="dio-item-meta">
+                        ${a.course_title ? `<span>${esc(a.course_title)}</span>` : ''}
+                        ${due ? `<span><i class="ph ph-clock"></i> ${esc(due)}</span>` : ''}
+                        ${a.points ? `<span>${a.points}pts</span>` : ''}
+                    </div>
+                </div>`;
+        });
+        const more = assignments.length - 6;
+        if (more > 0) body += `<div class="dio-more">+ ${more} more</div>`;
+    }
+    if (!total) body = `<div class="dio-bucket-empty">${esc(emptyMsg)}</div>`;
+    return `
+        <section class="dio-bucket dio-bucket-${esc(tone)}">
+            <header class="dio-bucket-head">
+                <i class="ph-duotone ${icon}"></i>
+                <span>${esc(label)}</span>
+                <span class="dio-bucket-count">${total}</span>
+            </header>
+            <div class="dio-bucket-body">${body}</div>
+        </section>`;
+}
+
+function dioFormatDue(iso) {
+    try {
+        const d = new Date(iso);
+        if (isNaN(d)) return '';
+        const today = new Date();
+        const diffDays = Math.round((d - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+        const time = d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+        if (diffDays === 0) return `Today ${time}`;
+        if (diffDays === 1) return `Tomorrow ${time}`;
+        if (diffDays > 1 && diffDays < 7) return d.toLocaleDateString(undefined, {weekday:'short'}) + ' ' + time;
+        return d.toLocaleDateString(undefined, {month:'short', day:'numeric'});
+    } catch { return ''; }
+}
+
+function dioRenderAnalytics(an, completedRecent) {
+    const tiles = [];
+    // Streak (positive)
+    if (an.streak_days >= 1) {
+        tiles.push(dioStatTile({
+            tone: 'positive', icon: 'ph-flame',
+            label: 'Active streak', value: `${an.streak_days}`,
+            unit: an.streak_days === 1 ? 'day' : 'days',
+            sub: 'consecutive active days',
+        }));
+    }
+    // Completion rate (last 30d)
+    if (an.completion_rate_30d !== null && an.completion_rate_30d !== undefined) {
+        const tone = an.completion_rate_30d >= 80 ? 'positive'
+                   : an.completion_rate_30d >= 60 ? 'neutral' : 'risk';
+        tiles.push(dioStatTile({
+            tone, icon: 'ph-check-circle',
+            label: 'Strong work last 30d', value: `${an.completion_rate_30d}%`,
+            sub: `${an.graded_30d || 0} graded · ≥ 80%`,
+        }));
+    }
+    // Hours studied this week
+    const hrs = (an.hours_studied_week_min || 0) / 60;
+    if (hrs > 0) {
+        tiles.push(dioStatTile({
+            tone: 'neutral', icon: 'ph-hourglass',
+            label: 'Time scheduled this week', value: hrs.toFixed(1),
+            unit: 'hrs', sub: 'across study blocks',
+        }));
+    }
+    // Weak spots
+    if (an.weak_spots !== undefined) {
+        const tone = an.weak_spots === 0 ? 'positive' : an.weak_spots <= 3 ? 'neutral' : 'risk';
+        tiles.push(dioStatTile({
+            tone, icon: 'ph-warning',
+            label: 'Weak spots', value: `${an.weak_spots}`,
+            sub: an.weak_spots === 0 ? 'none right now' : 'concepts < 75%',
+            onclick: 'switchAgent(document.querySelector(\'[data-agent=study_coach]\'))',
+        }));
+    }
+    // At-risk courses
+    if ((an.at_risk_courses || []).length) {
+        tiles.push(dioStatTile({
+            tone: 'risk', icon: 'ph-trending-down',
+            label: 'Courses at risk', value: `${an.at_risk_courses.length}`,
+            sub: an.at_risk_courses.map(c => c.title).slice(0, 2).join(', '),
+        }));
+    }
+    // Cross-course threads (positive — leverage)
+    if (an.cross_course_threads >= 1) {
+        tiles.push(dioStatTile({
+            tone: 'positive', icon: 'ph-arrows-out',
+            label: 'Cross-course threads', value: `${an.cross_course_threads}`,
+            sub: 'concepts spanning multiple courses',
+        }));
+    }
+
+    let html = `<div class="dio-stat-grid">${tiles.join('')}</div>`;
+
+    // Hours-by-course bar
+    if ((an.hours_by_course_week || []).length) {
+        const total = an.hours_by_course_week.reduce((s, c) => s + (c.minutes || 0), 0);
+        if (total > 0) {
+            html += `<div class="dio-bar-wrap">
+                <div class="dio-section-label">This week's study time by course</div>
+                <div class="dio-bar">
+                    ${an.hours_by_course_week.map(c =>
+                        `<div class="dio-bar-seg" style="flex:${c.minutes};background:${esc(c.color)};"
+                              title="${esc(c.course)} — ${(c.minutes / 60).toFixed(1)}h"></div>`
+                    ).join('')}
+                </div>
+                <div class="dio-bar-legend">
+                    ${an.hours_by_course_week.map(c =>
+                        `<span><span class="dio-bar-dot" style="background:${esc(c.color)};"></span>${esc(c.course)} · ${(c.minutes / 60).toFixed(1)}h</span>`
+                    ).join('')}
+                </div>
+            </div>`;
+        }
+    }
+
+    // Course grade strip — quick visual of where you stand
+    if ((an.course_grades || []).length) {
+        html += `<div class="dio-course-strip">
+            <div class="dio-section-label">Course averages (last 60 days)</div>
+            <div class="dio-course-list">
+                ${an.course_grades.map(c => {
+                    const tone = c.avg_pct >= 80 ? 'positive' : c.avg_pct >= 70 ? 'neutral' : 'risk';
+                    return `<div class="dio-course-row dio-course-${tone}" onclick="brightspaceOpenCourse('${esc(c.lms_id)}'); switchAgent(document.querySelector('[data-agent=brightspace_agent]'))" style="border-left-color:${esc(c.color)};">
+                        <div class="dio-course-name">${esc(c.title)}</div>
+                        <div class="dio-course-pct">${Math.round(c.avg_pct)}%</div>
+                    </div>`;
+                }).join('')}
+            </div>
+        </div>`;
+    }
+
+    // Recent completions — gentle dopamine
+    if ((completedRecent || []).length) {
+        html += `<div class="dio-completed-strip">
+            <div class="dio-section-label"><i class="ph-fill ph-check-fat" style="color:#6fdc8c;"></i> Recently completed</div>
+            <div class="dio-completed-list">
+                ${completedRecent.slice(0, 5).map(c =>
+                    `<div class="dio-completed-pill" onclick="brightspaceOpenAssignment('${esc(c.lms_id)}', '${esc(c.title)}')" style="border-left-color:${esc(c.course_color)};">
+                        <span>${esc(c.title)}</span>
+                        ${c.course_title ? `<span class="dio-completed-course">${esc(c.course_title)}</span>` : ''}
+                    </div>`
+                ).join('')}
+            </div>
+        </div>`;
+    }
+
+    return html;
+}
+
+function dioStatTile({ tone, icon, label, value, unit, sub, onclick }) {
+    const click = onclick ? `onclick="${onclick}"` : '';
+    const cursor = onclick ? 'cursor:pointer;' : '';
+    return `
+        <div class="dio-stat dio-stat-${esc(tone)}" ${click} style="${cursor}">
+            <div class="dio-stat-icon"><i class="ph-duotone ${icon}"></i></div>
+            <div class="dio-stat-body">
+                <div class="dio-stat-value">${esc(value)}${unit ? ` <span class="dio-stat-unit">${esc(unit)}</span>` : ''}</div>
+                <div class="dio-stat-label">${esc(label)}</div>
+                ${sub ? `<div class="dio-stat-sub">${esc(sub)}</div>` : ''}
+            </div>
+        </div>`;
+}
+
+// ──────────────────────────────────────────────────────────────────────
+// Student agency — North Star card (OECD Learning Compass, Phase 3).
+// Shows onboarding form if no goals/value set; otherwise a compact
+// summary with edit affordance.  Goals + value become Coach context.
+// ──────────────────────────────────────────────────────────────────────
+
+// Cache for alignment data so the chip-click modal doesn't need to refetch.
+let _dioAlignmentByGoal = {};
+
+function dioRenderAgency(data, alignment) {
+    const wrap = document.getElementById('dio-agency');
+    if (!wrap) return;
+    if (!data.is_onboarded) {
+        wrap.innerHTML = dioAgencyOnboardingForm();
+        return;
+    }
+    const goals = data.goals || [];
+    const value = data.value;
+    const alignByGoal = {};
+    for (const g of (alignment?.goals || [])) {
+        alignByGoal[g.goal_id] = g;
+    }
+    _dioAlignmentByGoal = alignByGoal;
+    wrap.innerHTML = `
+        <div class="dio-northstar">
+            <div class="dio-northstar-head">
+                <i class="ph-duotone ph-compass"></i>
+                <span>Your North Star</span>
+                <button class="dio-northstar-edit" onclick="dioAgencyEdit()">
+                    <i class="ph ph-pencil-simple"></i> Edit
+                </button>
+            </div>
+            ${value ? `<div class="dio-northstar-value">"${esc(value.text)}"</div>` : ''}
+            ${goals.length ? `
+                <div class="dio-northstar-goals">
+                    ${goals.map((g, i) => {
+                        const a = alignByGoal[g.id];
+                        const cn = a?.concept_count || 0;
+                        const sn = a?.skill_count || 0;
+                        const hasAlign = (cn + sn) > 0;
+                        const chip = hasAlign
+                            ? `<button class="dio-northstar-chip" onclick="dioAgencyOpenAlignment('${esc(g.id)}')">
+                                   <i class="ph ph-graph"></i>
+                                   ${cn} concept${cn === 1 ? '' : 's'} · ${sn} skill${sn === 1 ? '' : 's'}
+                               </button>`
+                            : `<span class="dio-northstar-chip dio-northstar-chip-pending">
+                                   <i class="ph-duotone ph-circle-notch brightspace-spin"></i>
+                                   Aligning…
+                               </span>`;
+                        return `
+                            <div class="dio-northstar-goal">
+                                <span class="dio-northstar-num">${i + 1}</span>
+                                <div class="dio-northstar-goal-body">
+                                    <span class="dio-northstar-text">${esc(g.text)}</span>
+                                    ${chip}
+                                </div>
+                            </div>`;
+                    }).join('')}
+                </div>
+            ` : ''}
+        </div>`;
+
+    // If any goal is still aligning, poll the alignment endpoint until it
+    // settles.  Cheap — the endpoint is a single Cypher hop.
+    const anyPending = goals.some(g => {
+        const a = alignByGoal[g.id];
+        return !a || (a.concept_count + a.skill_count) === 0;
+    });
+    if (anyPending) dioAgencyPollAlignment();
+}
+
+let _dioAlignmentPollHandle = null;
+async function dioAgencyPollAlignment() {
+    if (_dioAlignmentPollHandle) return;
+    let tries = 0;
+    _dioAlignmentPollHandle = setInterval(async () => {
+        tries++;
+        if (tries > 20) {
+            clearInterval(_dioAlignmentPollHandle);
+            _dioAlignmentPollHandle = null;
+            return;
+        }
+        try {
+            const [stateR, alignR] = await Promise.all([
+                fetch('/api/agency/state'),
+                fetch('/api/agency/alignment'),
+            ]);
+            const state = await stateR.json();
+            const align = await alignR.json();
+            const allDone = (state.goals || []).every(g => {
+                const a = (align.goals || []).find(x => x.goal_id === g.id);
+                return a && (a.concept_count + a.skill_count) > 0;
+            });
+            // Re-render every tick so the user sees chips fill in incrementally.
+            dioRenderAgency(state, align);
+            if (allDone) {
+                clearInterval(_dioAlignmentPollHandle);
+                _dioAlignmentPollHandle = null;
+            }
+        } catch (_) { /* ignore transient */ }
+    }, 4000);
+}
+
+function dioAgencyOpenAlignment(goalId) {
+    const g = _dioAlignmentByGoal[goalId];
+    if (!g) return;
+    const renderItem = (i) => `
+        <div class="dio-align-item">
+            <div class="dio-align-item-head">
+                <span class="dio-align-name">${esc(i.name)}</span>
+                ${i.confidence != null
+                    ? `<span class="dio-align-conf">${Math.round((i.confidence || 0) * 100)}%</span>`
+                    : ''}
+            </div>
+            ${i.why ? `<div class="dio-align-why">${esc(i.why)}</div>` : ''}
+        </div>`;
+    const html = `
+        <div class="dio-modal-backdrop" onclick="dioCloseModal(event)">
+            <div class="dio-modal" onclick="event.stopPropagation()">
+                <div class="dio-modal-head">
+                    <i class="ph-duotone ph-compass"></i>
+                    <div>
+                        <div class="dio-modal-eyebrow">Goal alignment</div>
+                        <div class="dio-modal-title">${esc(g.text)}</div>
+                    </div>
+                    <button class="dio-modal-close" onclick="dioCloseModal()"><i class="ph ph-x"></i></button>
+                </div>
+                <div class="dio-modal-body">
+                    ${g.concepts?.length ? `
+                        <div class="dio-align-section-label">
+                            <i class="ph-duotone ph-brain"></i> Concepts in your coursework (${g.concepts.length})
+                        </div>
+                        ${g.concepts.map(renderItem).join('')}
+                    ` : '<div class="dio-empty-mini">No concepts aligned yet.</div>'}
+                    ${g.skills?.length ? `
+                        <div class="dio-align-section-label" style="margin-top: 18px;">
+                            <i class="ph-duotone ph-lightning"></i> Skills you exercise (${g.skills.length})
+                        </div>
+                        ${g.skills.map(renderItem).join('')}
+                    ` : ''}
+                </div>
+            </div>
+        </div>`;
+    let mount = document.getElementById('dio-modal-mount');
+    if (!mount) {
+        mount = document.createElement('div');
+        mount.id = 'dio-modal-mount';
+        document.body.appendChild(mount);
+    }
+    mount.innerHTML = html;
+}
+
+function dioCloseModal(e) {
+    if (e && e.target.closest('.dio-modal') && !e.target.closest('.dio-modal-close')) return;
+    const mount = document.getElementById('dio-modal-mount');
+    if (mount) mount.innerHTML = '';
+}
+
+function dioAgencyOnboardingForm(prefillGoals = ['', '', ''], prefillValue = '') {
+    const exGoals = [
+        'Move from memorising definitions to applying them in real news stories.',
+        'Build a daily 30-minute habit of reading one chapter and journalling key takeaways.',
+        'Finish each course at 85%+ by reflecting after every major assignment.',
+    ];
+    const exValue = "I want to graduate with the skills to make decisions, not just pass tests.";
+    return `
+        <div class="dio-northstar dio-northstar-onboard">
+            <div class="dio-northstar-head">
+                <i class="ph-duotone ph-compass"></i>
+                <span>Set your North Star</span>
+            </div>
+            <div class="dio-northstar-intro">
+                Three learning goals + one personal value. The Study Coach will reference these
+                whenever it works with you. Edit anytime.
+            </div>
+            <div class="dio-northstar-form">
+                <div class="dio-northstar-section-label">Learning goals (1–3)</div>
+                ${[0, 1, 2].map(i => `
+                    <div class="dio-northstar-input-row">
+                        <span class="dio-northstar-num">${i + 1}</span>
+                        <input type="text" id="dio-goal-${i}" maxlength="200"
+                               placeholder="${esc(exGoals[i])}"
+                               value="${esc(prefillGoals[i] || '')}" />
+                    </div>
+                `).join('')}
+                <div class="dio-northstar-section-label">Your value statement</div>
+                <div class="dio-northstar-hint">Why are you doing all this?  One sentence.</div>
+                <input type="text" id="dio-value" maxlength="200"
+                       class="dio-northstar-value-input"
+                       placeholder="${esc(exValue)}"
+                       value="${esc(prefillValue)}" />
+                <div class="dio-northstar-actions">
+                    ${prefillValue || prefillGoals.some(g => g) ? `
+                        <button class="dio-northstar-cancel" onclick="dioAgencyCancelEdit()">Cancel</button>
+                    ` : ''}
+                    <button class="dio-northstar-save" onclick="dioAgencySave()">
+                        <i class="ph ph-check"></i> Save
+                    </button>
+                </div>
+            </div>
+        </div>`;
+}
+
+async function dioAgencySave() {
+    const goals = [0, 1, 2]
+        .map(i => document.getElementById(`dio-goal-${i}`)?.value || '')
+        .map(s => s.trim())
+        .filter(Boolean);
+    const value = (document.getElementById('dio-value')?.value || '').trim();
+    if (!goals.length && !value) {
+        const wrap = document.getElementById('dio-agency');
+        if (wrap) wrap.querySelector('.dio-northstar-hint').textContent = 'Add at least one goal or a value to save.';
+        return;
+    }
+    try {
+        const ops = [];
+        if (goals.length) {
+            ops.push(fetch('/api/agency/goals', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ goals }),
+            }));
+        }
+        if (value) {
+            ops.push(fetch('/api/agency/value', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ value }),
+            }));
+        }
+        await Promise.all(ops);
+        // Refetch and render.  Alignment is computed in the background on
+        // save_goals() — render now with empty edges, polling fills in chips.
+        const [stateR, alignR] = await Promise.all([
+            fetch('/api/agency/state'),
+            fetch('/api/agency/alignment'),
+        ]);
+        const data = await stateR.json();
+        const align = await alignR.json().catch(() => ({}));
+        dioRenderAgency(data, align);
+    } catch (e) {
+        const wrap = document.getElementById('dio-agency');
+        if (wrap) {
+            const hint = wrap.querySelector('.dio-northstar-hint');
+            if (hint) hint.textContent = 'Save failed — check your connection.';
+        }
+    }
+}
+
+async function dioAgencyEdit() {
+    // Refetch current state to prefill form (in case goals/value drifted).
+    const r = await fetch('/api/agency/state');
+    const data = await r.json().catch(() => ({}));
+    const goalTexts = (data.goals || []).map(g => g.text);
+    while (goalTexts.length < 3) goalTexts.push('');
+    const valueText = data.value?.text || '';
+    document.getElementById('dio-agency').innerHTML =
+        dioAgencyOnboardingForm(goalTexts, valueText);
+}
+
+async function dioAgencyCancelEdit() {
+    const [stateR, alignR] = await Promise.all([
+        fetch('/api/agency/state'),
+        fetch('/api/agency/alignment'),
+    ]);
+    const data = await stateR.json().catch(() => ({}));
+    const align = await alignR.json().catch(() => ({}));
+    dioRenderAgency(data, align);
+}
+
+// Generic collapsible section — used by Skills, Portfolio, and any future
+// dense panel.  State persisted in localStorage so a student's preferred
+// view sticks across reloads.
+function dioCollapsible({ id, icon, title, meta, bodyHtml, defaultCollapsed = false }) {
+    let collapsed = defaultCollapsed;
+    try {
+        const stored = localStorage.getItem(`dio.collapse.${id}`);
+        if (stored != null) collapsed = stored === '1';
+    } catch (_) {}
+    return `
+        <div class="dio-collapse${collapsed ? ' is-collapsed' : ''}" data-section="${id}">
+            <button class="dio-section-label dio-collapse-toggle" onclick="dioToggleCollapse('${id}')">
+                ${icon ? `<i class="ph-duotone ${icon}"></i>` : ''}
+                <span class="dio-collapse-title">${title}</span>
+                ${meta ? `<span class="dio-section-meta">${meta}</span>` : ''}
+                <i class="ph ph-caret-down dio-collapse-chevron"></i>
+            </button>
+            <div class="dio-collapse-body">${bodyHtml}</div>
+        </div>`;
+}
+
+function dioToggleCollapse(id) {
+    const el = document.querySelector(`.dio-collapse[data-section="${id}"]`);
+    if (!el) return;
+    const collapsed = el.classList.toggle('is-collapsed');
+    try { localStorage.setItem(`dio.collapse.${id}`, collapsed ? '1' : '0'); } catch (_) {}
+}
+
+// Skills cloud — KSAV "S" of the OECD Learning Compass.  Concepts answer
+// "what do I know", Skills answer "who am I becoming".  Sized by evidence
+// count, grouped by category.  Transformative competencies are intentionally
+// excluded here — they're the dedicated portfolio section below.
+function dioRenderSkills(data) {
+    const wrap = document.getElementById('dio-skills');
+    if (!wrap) return;
+    if (!data || !data.skills?.length) {
+        wrap.innerHTML = '';
+        return;
+    }
+    const totals = data.totals || {};
+    if (!totals.total_evidence) {
+        wrap.innerHTML = dioCollapsible({
+            id: 'skills',
+            icon: 'ph-graph',
+            title: 'Skills',
+            bodyHtml: `<div class="dio-skills-empty">Skill evidence is being tagged in the background — refresh in a few minutes to see your developing skills.</div>`,
+            defaultCollapsed: true,
+        });
+        return;
+    }
+    const catLabels = {
+        cognitive: 'Cognitive',
+        self_regulation: 'Self-regulation',
+        social: 'Social',
+        practical: 'Practical & digital',
+        other: 'Other',
+    };
+    // Render only categories that have ANY evidence — and skip transformative,
+    // which has its own portfolio section below.
+    const cats = (data.by_category || [])
+        .filter(c => c.category !== 'transformative' && c.total_evidence > 0);
+    let body = `<div class="dio-skills-categories">`;
+    cats.forEach(cat => {
+        const exercised = cat.skills.filter(s => (s.evidence_count || 0) > 0);
+        if (!exercised.length) return;
+        const maxN = Math.max(...exercised.map(s => s.evidence_count));
+        body += `
+            <div class="dio-skill-cat">
+                <div class="dio-skill-cat-label">${esc(catLabels[cat.category] || cat.category)}</div>
+                <div class="dio-skill-chips">
+                    ${exercised.map(sk => {
+                        const weight = Math.min(1.4, 0.85 + (sk.evidence_count / maxN) * 0.5);
+                        return `<button class="dio-skill-chip dio-skill-${esc(cat.category)}"
+                                       style="font-size:${weight}em"
+                                       title="${esc(sk.description || '')}"
+                                       onclick="dioOpenSkill(${attrJs(sk.name)})">
+                                  ${esc(sk.name)}<span class="dio-skill-count">${sk.evidence_count}</span>
+                                </button>`;
+                    }).join('')}
+                </div>
+            </div>`;
+    });
+    body += `</div>`;
+    wrap.innerHTML = dioCollapsible({
+        id: 'skills',
+        icon: 'ph-graph',
+        title: "Skills you're developing",
+        meta: `${totals.skills_with_evidence}/${totals.skills_seeded} skills · ${totals.total_evidence} evidence points`,
+        bodyHtml: body,
+        defaultCollapsed: true,
+    });
+}
+
+// ──────────────────────────────────────────────────────────────────────
+// Transformative Competencies portfolio (OECD Compass, Phase 4).
+// The signature output: three competencies (Creating New Value,
+// Reconciling Tensions, Taking Responsibility) backed by a chain of
+// evidence (assignments + reflections + courses).  Use this for
+// advisor meetings, scholarship apps, self-narrative.
+// ──────────────────────────────────────────────────────────────────────
+
+const _dioCompetencyMeta = {
+    'Creating New Value':      { icon: 'ph-lightbulb-filament', accent: '#a855f7',
+                                 sub: 'Producing original ideas, products, or solutions that benefit others.' },
+    'Reconciling Tensions':    { icon: 'ph-scales',             accent: '#fcd34d',
+                                 sub: 'Holding competing perspectives or priorities in productive tension.' },
+    'Taking Responsibility':   { icon: 'ph-hand-heart',         accent: '#ff8e7d',
+                                 sub: 'Acting ethically; owning the consequences of your actions.' },
+};
+
+function dioRenderPortfolio(data) {
+    const wrap = document.getElementById('dio-portfolio');
+    if (!wrap) return;
+    if (!data || !data.competencies?.length) {
+        wrap.innerHTML = '';
+        return;
+    }
+    const totals = data.totals || {};
+    if (!totals.total_evidence) {
+        wrap.innerHTML = dioCollapsible({
+            id: 'portfolio',
+            icon: 'ph-medal',
+            title: 'Transformative competencies',
+            bodyHtml: `<div class="dio-portfolio-empty">
+                Once your assignments are tagged, this becomes a portfolio of
+                evidence that you're <em>creating new value</em>, <em>reconciling tensions</em>,
+                and <em>taking responsibility</em> — the three OECD signature outcomes.
+            </div>`,
+            defaultCollapsed: true,
+        });
+        return;
+    }
+    const body = `<div class="dio-portfolio-grid">
+            ${data.competencies.map(c => dioRenderPortfolioCard(c)).join('')}
+        </div>`;
+    wrap.innerHTML = dioCollapsible({
+        id: 'portfolio',
+        icon: 'ph-medal',
+        title: 'Transformative competencies',
+        meta: `${totals.total_evidence} evidence · ${totals.total_reflected} with reflection`,
+        bodyHtml: body,
+        defaultCollapsed: true,
+    });
+}
+
+function dioRenderPortfolioCard(comp) {
+    const meta = _dioCompetencyMeta[comp.name] || {icon: 'ph-medal', accent: '#b9a8ff', sub: ''};
+    const reflectedPct = comp.evidence_count
+        ? Math.round((comp.reflected_count / comp.evidence_count) * 100)
+        : 0;
+    return `
+        <div class="dio-portfolio-card" style="--portfolio-accent: ${esc(meta.accent)};">
+            <div class="dio-portfolio-card-head">
+                <div class="dio-portfolio-icon"><i class="ph-duotone ${meta.icon}"></i></div>
+                <div class="dio-portfolio-card-titles">
+                    <div class="dio-portfolio-card-name">${esc(comp.name)}</div>
+                    <div class="dio-portfolio-card-sub">${esc(meta.sub)}</div>
+                </div>
+            </div>
+            <div class="dio-portfolio-stats">
+                <div class="dio-portfolio-stat"><strong>${comp.evidence_count}</strong> assignments</div>
+                <div class="dio-portfolio-stat"><strong>${comp.courses.length}</strong> course${comp.courses.length !== 1 ? 's' : ''}</div>
+                <div class="dio-portfolio-stat"><strong>${reflectedPct}%</strong> reflected</div>
+            </div>
+            <button class="dio-portfolio-expand" onclick="dioOpenPortfolio(${attrJs(comp.name)})">
+                See evidence →
+            </button>
+        </div>`;
+}
+
+async function dioOpenPortfolio(name) {
+    // Modal with full evidence chain — same modal-card pattern as skill
+    // drilldown but richer (anticipation + reflection text inline).
+    let modal = document.getElementById('dio-portfolio-modal');
+    if (modal) modal.remove();
+    modal = document.createElement('div');
+    modal.id = 'dio-portfolio-modal';
+    modal.className = 'dio-skill-modal'; // reuse styles
+    modal.innerHTML = `
+        <div class="dio-skill-modal-card dio-portfolio-modal-card">
+            <div class="dio-skill-modal-header">
+                <div>
+                    <div class="dio-skill-modal-title"><i class="ph-duotone ph-medal"></i> ${esc(name)}</div>
+                    <div id="dio-portfolio-modal-sub" class="dio-skill-modal-sub">Loading…</div>
+                </div>
+                <button class="dio-skill-modal-close" onclick="document.getElementById('dio-portfolio-modal')?.remove()">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="dio-skill-modal-body" id="dio-portfolio-modal-body">
+                <div class="dio-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>
+            </div>
+        </div>`;
+    document.body.appendChild(modal);
+    try {
+        const r = await fetch('/api/portfolio/transformative');
+        const data = await r.json().catch(() => ({}));
+        const comp = (data.competencies || []).find(c => c.name === name);
+        if (!comp) {
+            document.getElementById('dio-portfolio-modal-body').innerHTML =
+                '<div class="dio-empty">No data for this competency.</div>';
+            return;
+        }
+        const sub = document.getElementById('dio-portfolio-modal-sub');
+        if (sub) sub.textContent = `${comp.description} · ${comp.evidence_count} assignments across ${comp.courses.length} course${comp.courses.length !== 1 ? 's' : ''}`;
+        const body = document.getElementById('dio-portfolio-modal-body');
+        if (!comp.evidence?.length) {
+            body.innerHTML = '<div class="dio-empty">No assignments tagged yet.</div>';
+            return;
+        }
+        body.innerHTML = `
+            <div class="dio-portfolio-evidence-list">
+                ${comp.evidence.map(e => `
+                    <div class="dio-portfolio-evidence" style="border-left-color: ${esc(e.course_color || '#4A90D9')};">
+                        <div class="dio-portfolio-evidence-head">
+                            <span class="dio-portfolio-evidence-title">${esc(e.title)}</span>
+                            ${e.course_title ? `<span class="dio-portfolio-evidence-course">${esc(e.course_title)}</span>` : ''}
+                        </div>
+                        ${e.evidence ? `<div class="dio-portfolio-evidence-tag"><i class="ph-duotone ph-lightbulb"></i> ${esc(e.evidence)}</div>` : ''}
+                        ${e.anticipation ? `<div class="dio-portfolio-evidence-aar"><strong>Intention:</strong> ${esc(e.anticipation)}</div>` : ''}
+                        ${e.reflection ? `<div class="dio-portfolio-evidence-aar dio-portfolio-evidence-reflection"><strong>Reflection:</strong> ${esc(e.reflection)}</div>` : ''}
+                        <div class="dio-portfolio-evidence-actions">
+                            <button class="dio-portfolio-evidence-open" onclick="document.getElementById('dio-portfolio-modal')?.remove(); brightspaceOpenAssignment('${esc(e.lms_id)}', '${esc(e.title)}')">
+                                Open assignment →
+                            </button>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>`;
+    } catch (e) {
+        document.getElementById('dio-portfolio-modal-body').innerHTML =
+            '<div class="dio-empty">Network error.</div>';
+    }
+}
+
+async function dioOpenSkill(name) {
+    // Lightweight modal: drilldown of a single skill — every assignment
+    // that exercised it, with the evidence Qwen attached.  No overlay, just
+    // an inline expand that scrolls into view.
+    let modal = document.getElementById('dio-skill-modal');
+    if (modal) modal.remove();
+    modal = document.createElement('div');
+    modal.id = 'dio-skill-modal';
+    modal.className = 'dio-skill-modal';
+    modal.innerHTML = `
+        <div class="dio-skill-modal-card">
+            <div class="dio-skill-modal-header">
+                <div>
+                    <div class="dio-skill-modal-title"><i class="ph-duotone ph-graph"></i> ${esc(name)}</div>
+                    <div id="dio-skill-modal-sub" class="dio-skill-modal-sub">Loading evidence…</div>
+                </div>
+                <button class="dio-skill-modal-close" onclick="document.getElementById('dio-skill-modal')?.remove()">
+                    <i class="ph ph-x"></i>
+                </button>
+            </div>
+            <div class="dio-skill-modal-body" id="dio-skill-modal-body">
+                <div class="dio-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>
+            </div>
+        </div>`;
+    document.body.appendChild(modal);
+    try {
+        const r = await fetch(`/api/skills/${encodeURIComponent(name)}`);
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            document.getElementById('dio-skill-modal-body').innerHTML =
+                `<div class="dio-empty">Couldn't load: ${esc(data.detail || 'HTTP ' + r.status)}</div>`;
+            return;
+        }
+        const sub = document.getElementById('dio-skill-modal-sub');
+        if (sub) sub.textContent = `${data.skill.description || ''} · ${data.counts.evidence} evidence · ${data.counts.courses} course${data.counts.courses !== 1 ? 's' : ''}`;
+        const body = document.getElementById('dio-skill-modal-body');
+        if (!data.evidence?.length) {
+            body.innerHTML = '<div class="dio-empty">No assignments tagged yet for this skill.</div>';
+            return;
+        }
+        body.innerHTML = `
+            <div class="dio-skill-evidence-list">
+                ${data.evidence.map(e => `
+                    <div class="dio-skill-evidence-row" style="border-left-color:${esc(e.course_color || '#4A90D9')};"
+                         onclick="document.getElementById('dio-skill-modal')?.remove(); brightspaceOpenAssignment('${esc(e.lms_id)}', '${esc(e.title)}')">
+                        <div class="dio-skill-evidence-title">${esc(e.title)}</div>
+                        <div class="dio-skill-evidence-meta">
+                            ${e.course_title ? `<span>${esc(e.course_title)}</span>` : ''}
+                            ${e.due_date ? `<span>${esc(e.due_date.slice(0,10))}</span>` : ''}
+                        </div>
+                        ${e.evidence ? `<div class="dio-skill-evidence-text"><i class="ph-duotone ph-lightbulb"></i> ${esc(e.evidence)}</div>` : ''}
+                    </div>
+                `).join('')}
+            </div>`;
+    } catch (e) {
+        document.getElementById('dio-skill-modal-body').innerHTML =
+            '<div class="dio-empty">Network error.</div>';
+    }
+}
+
+function dioRenderQuickReplies() {
+    const wrap = document.getElementById('dio-quickreplies');
+    if (!wrap) return;
+    const chips = [
+        { icon: 'ph-list-checks', label: "What should I focus on today?",
+          prompt: 'What should I focus on today, given everything due in my courses and my recent grades?  Give me a prioritized 3-item plan.' },
+        { icon: 'ph-target', label: "Where am I weakest?",
+          prompt: "What's my weakest concept right now, and what's the single best move I could make in the next hour to improve on it?" },
+        { icon: 'ph-trend-up', label: "How is my week going?",
+          prompt: "Summarize my week so far: what I've finished, what's coming up, and how I'm trending.  Be honest about anything I'm letting slip." },
+        { icon: 'ph-clock', label: "What's due tomorrow?",
+          prompt: "What do I have due tomorrow, what materials should I open tonight to prep, and how much time should I budget?" },
+    ];
+    wrap.innerHTML = chips.map(c => `
+        <button type="button" class="dio-quickreply-btn" onclick="dioAsk(${attrJs(c.prompt)})">
+            <i class="ph-duotone ${c.icon}"></i> ${esc(c.label)}
+        </button>
+    `).join('');
+}
+
+function dioAsk(prompt) {
+    const input = document.getElementById('dio-input');
+    if (!input) return;
+    input.value = prompt;
+    document.getElementById('dio-compose').dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+async function dioSend(e) {
+    e.preventDefault();
+    const input = document.getElementById('dio-input');
+    const msg = (input.value || '').trim();
+    if (!msg) return;
+    input.value = '';
+    const thread = document.getElementById('dio-thread');
+    const scroll = document.getElementById('dio-scroll');
+    thread.insertAdjacentHTML('beforeend', `<div class="dio-msg dio-msg-user">${esc(msg)}</div>`);
+    const tid = `dio-pending-${Date.now()}`;
+    thread.insertAdjacentHTML('beforeend',
+        `<div class="dio-msg dio-msg-agent" id="${tid}"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Thinking…</div>`);
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+
+    try {
+        const r = await fetch('/api/chat', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: msg, agent: 'assistant', conversation_id: window._dioConversationId }),
+        });
+        const data = await r.json().catch(() => ({}));
+        document.getElementById(tid)?.remove();
+        if (!r.ok) {
+            thread.insertAdjacentHTML('beforeend',
+                `<div class="dio-msg dio-msg-agent">Error: ${esc(data.detail || ('HTTP ' + r.status))}</div>`);
+        } else {
+            window._dioConversationId = data.conversation_id || window._dioConversationId;
+            thread.insertAdjacentHTML('beforeend',
+                `<div class="dio-msg dio-msg-agent">${formatMarkdown(data.response || '')}</div>`);
+        }
+        if (scroll) scroll.scrollTop = scroll.scrollHeight;
+    } catch (err) {
+        document.getElementById(tid)?.remove();
+        thread.insertAdjacentHTML('beforeend', `<div class="dio-msg dio-msg-agent">Network error.</div>`);
+    }
+}
+
 async function coachInit() {
     const cards = document.getElementById('coach-cards');
     cards.innerHTML = '<div class="coach-loading"><i class="ph-duotone ph-circle-notch coach-spin"></i> Reading your graph…</div>';
@@ -2340,13 +3312,13 @@ function calWeekRender(data) {
 
     let html = '';
     data.days.forEach(day => {
-        const todayStyle = day.is_today ? 'background:#1a1a3a;' : '';
-        const pastStyle = day.is_past ? 'opacity:.55;' : '';
-        html += `<div style="border-right:1px solid #1e1e3a;border-bottom:1px solid #1e1e3a;padding:6px 5px;min-height:100px;${todayStyle}${pastStyle}">`;
-        html += `<div style="font-size:10px;color:${day.is_today ? '#7b8cff' : '#555'};text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;">${day.day_name}</div>`;
-        html += `<div style="font-size:13px;font-weight:${day.is_today ? '700' : '500'};color:${day.is_today ? '#fff' : '#aaa'};margin-bottom:6px;">${day.day_label.split(' ')[1] || day.day_label}</div>`;
+        const todayClass = day.is_today ? ' cal-day-today' : '';
+        const pastClass  = day.is_past  ? ' cal-day-past'  : '';
+        html += `<div class="cal-day${todayClass}${pastClass}">`;
+        html += `<div class="cal-day-name">${day.day_name}</div>`;
+        html += `<div class="cal-day-num">${day.day_label.split(' ')[1] || day.day_label}</div>`;
         if (day.items.length === 0) {
-            html += `<div style="font-size:10px;color:#333;">—</div>`;
+            html += `<div class="cal-day-empty">—</div>`;
         } else {
             day.items.forEach(item => { html += calItemHtml(item); });
         }
@@ -3081,6 +4053,170 @@ async function brightspaceOpenAssignmentFullscreen(lmsId, title) {
     // open.  The student can trigger a coach-built plan via the button.
 }
 
+// ──────────────────────────────────────────────────────────────────────
+// AAR (Anticipation–Action–Reflection) — OECD Learning Compass 2030.
+// Lightweight pre/post prompts wrapped around assignments.  Skipping is
+// allowed by design: agency means the option to opt out.
+// ──────────────────────────────────────────────────────────────────────
+
+function brightspaceFsAnticipationBlock(lmsId, savedText) {
+    if (savedText) {
+        // Already filled — show a small read-only chip with edit affordance.
+        return `
+            <section class="bk-asg-fs-section bk-fs-aar bk-fs-aar-set">
+                <div class="bk-asg-fs-section-head">
+                    <i class="ph-duotone ph-target"></i>
+                    <span>Your intention</span>
+                    <button class="bk-fs-aar-edit" onclick="brightspaceFsEditAnticipation(this, ${attrJs(lmsId)}, ${attrJs(savedText)})">Edit</button>
+                </div>
+                <div class="bk-fs-aar-body bk-fs-aar-saved">${esc(savedText)}</div>
+            </section>`;
+    }
+    // Empty — show the prompt.  Skip button doesn't save anything; the section
+    // simply collapses in this session via dismissed flag in localStorage.
+    const dismissKey = `bk-aar-ant-skip-${lmsId}`;
+    if (sessionStorage.getItem(dismissKey)) return '';
+    return `
+        <section class="bk-asg-fs-section bk-fs-aar bk-fs-aar-prompt" id="bk-fs-aar-ant-section">
+            <div class="bk-asg-fs-section-head">
+                <i class="ph-duotone ph-target"></i>
+                <span>Before you start — what do you expect to learn?</span>
+                <button class="bk-fs-aar-skip" onclick="brightspaceFsSkipAnticipation(${attrJs(lmsId)})" title="Optional — skip if you don't want to set an intention">Skip</button>
+            </div>
+            <div class="bk-fs-aar-hint">One sentence is enough. Setting an intention turns work into learning.</div>
+            <textarea id="bk-fs-aar-ant-input" class="bk-fs-aar-textarea"
+                      placeholder="e.g. I want to understand why the Fed adjusts interest rates and what indicators trigger it."
+                      rows="2"></textarea>
+            <div class="bk-fs-aar-actions">
+                <button class="bk-fs-aar-save" onclick="brightspaceFsSaveAnticipation(${attrJs(lmsId)})">
+                    <i class="ph-duotone ph-check"></i> Save intention
+                </button>
+            </div>
+        </section>`;
+}
+
+function brightspaceFsReflectionBlock(lmsId, anticipationText, reflectionText, isComplete) {
+    if (reflectionText) {
+        return `
+            <section class="bk-asg-fs-section bk-fs-aar bk-fs-aar-set bk-fs-aar-reflected">
+                <div class="bk-asg-fs-section-head">
+                    <i class="ph-duotone ph-lightbulb-filament"></i>
+                    <span>Your reflection</span>
+                    <button class="bk-fs-aar-edit" onclick="brightspaceFsEditReflection(this, ${attrJs(lmsId)}, ${attrJs(reflectionText)})">Edit</button>
+                </div>
+                ${anticipationText ? `<div class="bk-fs-aar-then-row"><span class="bk-fs-aar-then-label">You hoped to:</span> ${esc(anticipationText)}</div>` : ''}
+                <div class="bk-fs-aar-body bk-fs-aar-saved">${esc(reflectionText)}</div>
+            </section>`;
+    }
+    // Reflection prompt always renders — even before completion — since
+    // sometimes reflection-on-the-fly produces the best learning.  But the
+    // styling shifts to "active" once the assignment is marked complete.
+    const promptText = isComplete
+        ? "You've marked this complete. What did you actually learn? What surprised you?"
+        : "Once you've worked on this, jot a reflection here. What clicked? What's still fuzzy?";
+    return `
+        <section class="bk-asg-fs-section bk-fs-aar bk-fs-aar-prompt ${isComplete ? 'bk-fs-aar-active' : ''}">
+            <div class="bk-asg-fs-section-head">
+                <i class="ph-duotone ph-lightbulb-filament"></i>
+                <span>Reflect on this</span>
+            </div>
+            <div class="bk-fs-aar-hint">${esc(promptText)}</div>
+            ${anticipationText ? `<div class="bk-fs-aar-then-row"><span class="bk-fs-aar-then-label">You hoped to:</span> ${esc(anticipationText)}</div>` : ''}
+            <textarea id="bk-fs-aar-ref-input" class="bk-fs-aar-textarea"
+                      placeholder="e.g. I expected to learn about indicators but ended up understanding why interest rate timing matters more than the rate itself."
+                      rows="3"></textarea>
+            <div class="bk-fs-aar-actions">
+                <button class="bk-fs-aar-save" onclick="brightspaceFsSaveReflection(${attrJs(lmsId)})">
+                    <i class="ph-duotone ph-check"></i> Save reflection
+                </button>
+            </div>
+        </section>`;
+}
+
+async function brightspaceFsSaveAnticipation(lmsId) {
+    const input = document.getElementById('bk-fs-aar-ant-input');
+    if (!input) return;
+    const text = (input.value || '').trim();
+    if (!text) {
+        input.focus();
+        return;
+    }
+    try {
+        const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/aar`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ anticipation: text }),
+        });
+        if (!r.ok) throw new Error('save failed');
+        // Replace the section in place.
+        const section = document.getElementById('bk-fs-aar-ant-section');
+        if (section) {
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML = brightspaceFsAnticipationBlock(lmsId, text);
+            section.replaceWith(wrapper.firstElementChild);
+        }
+    } catch (e) {
+        input.placeholder = 'Save failed — try again';
+    }
+}
+
+function brightspaceFsSkipAnticipation(lmsId) {
+    sessionStorage.setItem(`bk-aar-ant-skip-${lmsId}`, '1');
+    document.getElementById('bk-fs-aar-ant-section')?.remove();
+}
+
+async function brightspaceFsSaveReflection(lmsId) {
+    const input = document.getElementById('bk-fs-aar-ref-input');
+    if (!input) return;
+    const text = (input.value || '').trim();
+    if (!text) {
+        input.focus();
+        return;
+    }
+    try {
+        const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/aar`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reflection: text }),
+        });
+        if (!r.ok) throw new Error('save failed');
+        // Replace the section's content with the saved view.
+        const section = input.closest('.bk-fs-aar');
+        if (section) {
+            const wrapper = document.createElement('div');
+            // Look up the saved anticipation from the existing DOM if present.
+            const antRow = section.querySelector('.bk-fs-aar-then-row');
+            const antText = antRow ? antRow.textContent.replace(/^You hoped to:\s*/, '').trim() : '';
+            wrapper.innerHTML = brightspaceFsReflectionBlock(lmsId, antText, text, true);
+            section.replaceWith(wrapper.firstElementChild);
+        }
+    } catch (e) {
+        input.placeholder = 'Save failed — try again';
+    }
+}
+
+function brightspaceFsEditAnticipation(btn, lmsId, current) {
+    const section = btn.closest('.bk-fs-aar');
+    if (!section) return;
+    const wrapper = document.createElement('div');
+    // Force the prompt form even though savedText exists; clear sessionStorage skip too.
+    sessionStorage.removeItem(`bk-aar-ant-skip-${lmsId}`);
+    wrapper.innerHTML = brightspaceFsAnticipationBlock(lmsId, '');
+    section.replaceWith(wrapper.firstElementChild);
+    const input = document.getElementById('bk-fs-aar-ant-input');
+    if (input) { input.value = current; input.focus(); }
+}
+
+function brightspaceFsEditReflection(btn, lmsId, current) {
+    const section = btn.closest('.bk-fs-aar');
+    if (!section) return;
+    const antRow = section.querySelector('.bk-fs-aar-then-row');
+    const antText = antRow ? antRow.textContent.replace(/^You hoped to:\s*/, '').trim() : '';
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = brightspaceFsReflectionBlock(lmsId, antText, '', true);
+    section.replaceWith(wrapper.firstElementChild);
+    const input = document.getElementById('bk-fs-aar-ref-input');
+    if (input) { input.value = current; input.focus(); }
+}
+
 function brightspaceFsRender(resData, insData, lmsId) {
     const a = resData.assignment || {};
     const ins = (insData && insData.assignment) || {};
@@ -3103,11 +4239,18 @@ function brightspaceFsRender(resData, insData, lmsId) {
     const actionsEl = document.getElementById('bk-asg-fs-actions');
     actionsEl.innerHTML = '';
 
-    // Body sections (top-down): AI plan (tasks + required reading), then
-    // the full reference list.  Chat is anchored to the footer bar — no
-    // duplicate thread up here.  No notepad — the chat IS the workspace.
+    // Body sections (top-down): AAR Anticipation prompt → AI plan (tasks +
+    // required reading) → full reference list → AAR Reflection.  Chat is
+    // anchored to the footer bar.  AAR comes from the OECD Learning Compass
+    // 2030 framework: pre/post intentions turn doing into learning.
     const planSummary = (ins.summary || a.description || '').trim();
+    const aarAntText = (ins.aar_anticipation || '').trim();
+    const aarRefText = (ins.aar_reflection || '').trim();
+    const isComplete = !!ins.completed_at;
+
     let body = `
+        ${brightspaceFsAnticipationBlock(lmsId, aarAntText)}
+
         <section class="bk-asg-fs-section bk-fs-plan">
             <div class="bk-asg-fs-section-head">
                 <i class="ph-duotone ph-map-trifold"></i>
@@ -3155,7 +4298,9 @@ function brightspaceFsRender(resData, insData, lmsId) {
                 <span>Conversation with the coach</span>
             </div>
             <div class="bk-asg-fs-thread" id="bk-asg-fs-thread"></div>
-        </section>`;
+        </section>
+
+        ${brightspaceFsReflectionBlock(lmsId, aarAntText, aarRefText, isComplete)}`;
 
     document.getElementById('bk-asg-fs-body').innerHTML = body;
 
