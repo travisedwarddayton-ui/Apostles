@@ -3205,6 +3205,58 @@ body {
     color: rgba(252, 211, 77, 0.75);
     font-style: italic;
 }
+
+/* Auto-briefing — leading agent message + ranked references list */
+.bk-asg-refs {
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    display: flex; flex-direction: column; gap: 0.55rem;
+}
+.bk-asg-refs-label {
+    font-size: 0.72rem; font-weight: 700;
+    color: rgba(255, 255, 255, 0.7);
+    letter-spacing: 0.02em;
+}
+.bk-asg-ref {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 8px;
+    padding: 0.55rem 0.7rem;
+    display: flex; flex-direction: column; gap: 0.25rem;
+}
+.bk-asg-ref-row {
+    display: flex; align-items: center; gap: 0.5rem;
+    min-width: 0;
+}
+.bk-asg-ref-title {
+    flex: 1; min-width: 0;
+    font-size: 0.78rem; font-weight: 600;
+    color: rgba(255, 255, 255, 0.85);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bk-asg-ref-open {
+    font-size: 0.68rem; font-weight: 600;
+    color: #b9a8ff;
+    text-decoration: none;
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border: 1px solid rgba(185, 168, 255, 0.25);
+    border-radius: 999px;
+    transition: background 0.15s;
+}
+.bk-asg-ref-open:hover { background: rgba(185, 168, 255, 0.12); }
+.bk-asg-ref-preview {
+    font-size: 0.7rem; line-height: 1.4;
+    color: rgba(255, 255, 255, 0.5);
+    max-height: 2.8em; overflow: hidden;
+}
+.bk-asg-ref-reason {
+    font-size: 0.66rem;
+    color: #6ee7b7;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+}
 .bk-asg-chat-form {
     display: flex; gap: 0.4rem;
     margin-bottom: 0.2rem;

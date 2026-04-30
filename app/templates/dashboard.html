@@ -2478,9 +2478,13 @@ function brightspaceRenderAssignment(resData, insData, lmsId) {
         <div class="bk-asg-chat" data-lms-id="${esc(lmsId)}">
             <div class="bk-asg-chat-header">
                 <i class="ph-duotone ph-chat-circle-text"></i>
-                <span>Ask about this assignment</span>${synthBadge}
+                <span>Coach this assignment</span>${synthBadge}
             </div>
-            <div class="bk-asg-chat-thread" id="bk-asg-chat-thread"></div>
+            <div class="bk-asg-chat-thread" id="bk-asg-chat-thread">
+                <div class="bk-msg bk-msg-agent" id="bk-msg-briefing">
+                    <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Building your study plan…
+                </div>
+            </div>
             <form class="bk-asg-chat-form" onsubmit="brightspaceAskAssignment(event, '${esc(lmsId)}')">
                 <input id="bk-asg-chat-input" type="text"
                        placeholder="What's this assignment really about? How do I solve part 2?"
@@ -2489,7 +2493,55 @@ function brightspaceRenderAssignment(resData, insData, lmsId) {
             </form>
         </div>
     `;
+    // Kick off the briefing fetch — auto-greets the student with "what to do
+    // and which references matter most" so the chat starts with a plan.
+    setTimeout(() => brightspaceLoadBriefing(lmsId), 50);
     return html;
+}
+
+async function brightspaceLoadBriefing(lmsId) {
+    const el = document.getElementById('bk-msg-briefing');
+    if (!el) return;
+    try {
+        const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/briefing`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.ok) {
+            el.innerHTML = `<span style="color:#c05050;">Couldn't build a briefing: ${esc(data.detail || data.error || ('HTTP ' + r.status))}</span>`;
+            return;
+        }
+        // Render briefing message + ranked references list.
+        let html = `<div class="bk-msg-body">${esc(data.opening_message || '').replace(/\n/g, '<br>')}</div>`;
+        if (data.top_references && data.top_references.length) {
+            html += `<div class="bk-asg-refs">
+                <div class="bk-asg-refs-label">📚 Key references for this work</div>`;
+            data.top_references.forEach(ref => {
+                const open = ref.url ? `<a href="${esc(ref.url)}" target="_blank" class="bk-asg-ref-open">Open ↗</a>` : '';
+                const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
+                html += `<div class="bk-asg-ref">
+                    <div class="bk-asg-ref-row">
+                        ${kindChip}
+                        <span class="bk-asg-ref-title">${esc(ref.title)}</span>
+                        ${open}
+                    </div>
+                    ${ref.preview ? `<div class="bk-asg-ref-preview">${esc(ref.preview)}</div>` : ''}
+                    <div class="bk-asg-ref-reason">${esc(ref.reason || '')}</div>
+                </div>`;
+            });
+            html += `</div>`;
+        }
+        el.innerHTML = html;
+        // Seed the chat history with this opener so follow-up questions
+        // have context for Qwen.
+        _bkAsgHistory[lmsId] = [
+            { role: 'assistant', content: data.opening_message || '' },
+        ];
+    } catch (e) {
+        el.innerHTML = `<span style="color:#c05050;">Network error building briefing.</span>`;
+    }
 }
 
 // Per-assignment chat history — keyed by lms_id so switching assignments

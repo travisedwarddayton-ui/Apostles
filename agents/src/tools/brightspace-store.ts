@@ -107,8 +107,20 @@ After writing, mark items as verified (last_crawled_at = now).`,
       filename: z.string().optional(),
       content_text: z.string().optional(),
     })).optional().default([]),
+    // From /api/v1/courses/{cid}/modules?include[]=items — emit one entry
+    // per (module, item) pair so the writer can wire HAS_ITEM edges.  Even
+    // when the assignments[] list is collected separately via /assignments,
+    // these edges are what make the dashboard tree group correctly.
+    module_items: z.array(z.object({
+      module_lms_id: z.string(),
+      course_lms_id: z.string(),
+      content_id: z.string().describe('Canvas module item content_id (assignment/quiz/discussion id)'),
+      content_type: z.string().describe('Assignment|Quiz|Discussion|Page|File|ExternalUrl'),
+      title: z.string().optional().describe('Used as a fallback match when content_id ≠ assignment lms_id (Canvas Quiz items)'),
+      position: z.number().optional(),
+    })).optional().default([]),
   }),
-  execute: async ({ student_email, courses = [], modules = [], assignments = [], resources = [] }) => {
+  execute: async ({ student_email, courses = [], modules = [], assignments = [], resources = [], module_items = [] }) => {
     const driver = getNeo4jDriver()
     const session = driver.session({ defaultAccessMode: neo4j.session.WRITE as any })
     const now = new Date().toISOString()
@@ -316,9 +328,51 @@ After writing, mark items as verified (last_crawled_at = now).`,
         counts.resources++
       }
 
+      // ── Module items (HAS_ITEM edges from modules to assignments) ─────
+      // Canvas exposes module ↔ assignment linkage only via the
+      // /modules?include[]=items endpoint — assignment objects don't carry
+      // their parent module.  This block does the wiring.  Tries direct
+      // content_id match first; falls back to case-insensitive title match
+      // scoped to the course (Canvas Quiz items return quiz_id, not the
+      // matching assignment_id).
+      let item_links = 0
+      let item_misses = 0
+      for (const it of module_items) {
+        const ctype = (it.content_type || '').toLowerCase()
+        if (!['assignment', 'quiz', 'discussion'].includes(ctype)) continue
+        const direct = await session.run(
+          `MATCH (m:LMSModule {student_email: $email, lms_id: $mid})
+           MATCH (a:LMSAssignment {student_email: $email, lms_id: $aid})
+           MERGE (m)-[:HAS_ITEM]->(a)
+           SET a.module_lms_id = $mid
+           RETURN a.lms_id AS hit`,
+          { email: student_email, mid: it.module_lms_id, aid: it.content_id },
+        )
+        if (direct.records.length > 0) {
+          item_links++
+          continue
+        }
+        if (!it.title) {
+          item_misses++
+          continue
+        }
+        const fallback = await session.run(
+          `MATCH (c:LMSCourse {student_email: $email, lms_id: $cid})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+           WHERE toLower(trim(a.title)) = toLower($t)
+           WITH a LIMIT 1
+           MATCH (m:LMSModule {student_email: $email, lms_id: $mid})
+           MERGE (m)-[:HAS_ITEM]->(a)
+           SET a.module_lms_id = $mid
+           RETURN a.lms_id AS hit`,
+          { email: student_email, cid: it.course_lms_id, mid: it.module_lms_id, t: it.title },
+        )
+        if (fallback.records.length > 0) item_links++
+        else item_misses++
+      }
+
       return {
         data: JSON.stringify({
-          written: counts,
+          written: { ...counts, module_item_links: item_links, module_item_misses: item_misses },
           student_email,
           timestamp: now,
         }),

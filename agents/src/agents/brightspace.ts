@@ -84,6 +84,10 @@ Write everything to Neo4j via \`lms_graph_write\` incrementally — write after 
 **Pages:** title, url, body text, type="page", resources (ALL links found in body)
 **Syllabus:** type="page" under the course, resources (ALL links found in body)
 **External/Embedded:** YouTube/Vimeo/Panopto → type="video"; PDFs → type="pdf"; Drive → type="file"
+**Module items:** when /modules?include[]=items returns each module's \`items[]\`, write them to lms_graph_write under the new \`module_items\` field — one entry per (module, item) pair: \`{module_lms_id, course_lms_id, content_id, content_type, title, position}\`.
+   - This is **mandatory**.  Without it the dashboard tree shows assignments dumped into "Other Assignments" instead of grouped under their modules.
+   - Pass content_id as a string.  content_type is "Assignment", "Quiz", "Discussion", "Page", "File", or "ExternalUrl".
+   - Title is critical for the title-fallback wiring used when Canvas Quiz items return content_id = quiz_id (which doesn't match the assignment's lms_id).
 
 ---
 
