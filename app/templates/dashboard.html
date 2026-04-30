@@ -1697,8 +1697,14 @@ function calItemHtml(item) {
     // theme prominently + a tooltip with concept list and source course.
     if (item.type === 'study_block') {
         const concepts = (item.concepts || []).slice(0, 4).join(', ');
-        const tip = `${item.theme || title}\n${item.course || ''}${concepts ? '\nConcepts: ' + concepts : ''}\n${item.duration_min || 0} min · importance ${(item.importance || 0).toFixed(2)}`;
-        return `<div onclick="openStudyBlockModal('${item.id}')"
+        const tip = `${item.theme || title}\n${item.course || ''}${concepts ? '\nConcepts: ' + concepts : ''}\n${item.duration_min || 0} min · importance ${(item.importance || 0).toFixed(2)}\n\nClick to open the assignment & chat about it →`;
+        // Route the click through to the assignment drilldown when we know
+        // which assignment this block preps for.  Falls back to the modal
+        // stub when the relationship is missing (manual block, dropped link).
+        const onclick = item.assignment_lms_id
+            ? `openStudyBlockAssignment('${escapeJsString(item.assignment_lms_id)}', '${escapeJsString(item.course_lms_id || '')}', '${escapeJsString(title)}')`
+            : `openStudyBlockModal('${item.id}')`;
+        return `<div onclick="${onclick}"
             style="background:${item.color}26;border-left:3px solid ${item.color};color:${item.color};
                    border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;margin-bottom:3px;
                    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;
@@ -1716,9 +1722,45 @@ function calItemHtml(item) {
         title="${escapeHtml(title)}">${timeStr}${escapeHtml(short)}</div>`;
 }
 
-// Lightweight modal stub for study blocks — opens a scrollable card with
-// the block's theme, concept list, course, and links to its source
-// assignments. Phase 2 will let the student check off completed sessions.
+// Helper for safely embedding strings in onclick="" attribute values.
+function escapeJsString(s) {
+    return String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
+}
+
+// Calendar study block click — switch to the Brightspace agent and open
+// the assignment that this block preps for.  Lets the student go from
+// "what should I work on now" straight into "let me chat about it."
+function openStudyBlockAssignment(asgLmsId, courseLmsId, title) {
+    if (!asgLmsId) return;
+    // Switch agent
+    const btn = document.querySelector('[data-agent="brightspace_agent"]');
+    if (btn) switchAgent(btn);
+    // Then open course → assignment after the brightspaceInit settles.
+    setTimeout(() => {
+        if (courseLmsId) {
+            brightspaceOpenCourse(courseLmsId).then(() => {
+                setTimeout(() => brightspaceOpenAssignment(asgLmsId, title), 300);
+            });
+        } else {
+            // Without course context we can't open the tree, but we can hop
+            // directly to the assignment panel via a synthesized fetch.
+            brightspaceActiveAssignment = asgLmsId;
+            const panel = document.getElementById('brightspace-resource-panel');
+            if (panel) {
+                panel.innerHTML = '<div class="brightspace-resource-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>';
+                Promise.all([
+                    fetch(`/api/brightspace/assignment/${encodeURIComponent(asgLmsId)}/resources`).then(r => r.ok ? r.json() : { assignment: { title }, resources: [] }),
+                    fetch(`/api/lms/assignment/${encodeURIComponent(asgLmsId)}/insights`).then(r => r.ok ? r.json() : null),
+                ]).then(([resData, insData]) => {
+                    panel.innerHTML = brightspaceRenderAssignment(resData, insData, asgLmsId);
+                });
+            }
+        }
+    }, 200);
+}
+
+// Lightweight modal stub for study blocks without a linked assignment —
+// opens a scrollable card with the block's theme, concept list, course.
 function openStudyBlockModal(blockId) {
     // For v1 just route to the chat with a contextual question — later we'll
     // add a dedicated drawer.  This avoids needing a new endpoint right now.

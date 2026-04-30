@@ -563,12 +563,16 @@ async def get_week(request: Request, offset: int = 0):
                 """
                 MATCH (b:StudyBlock {student_email: $email})
                 WHERE b.block_date = $date
+                OPTIONAL MATCH (b)-[:PREPS_FOR]->(a:LMSAssignment)
+                WITH b, collect(DISTINCT a.lms_id)[0] AS asg_lms_id,
+                     collect(DISTINCT a.course_lms_id)[0] AS asg_course_lms_id
                 RETURN b.id AS id, b.title AS title, b.theme AS theme,
                        b.start AS start, b.end AS end_time,
                        b.duration_min AS duration_min,
                        b.importance AS importance,
                        b.color AS color, b.course_title AS course_title,
-                       b.concepts AS concepts, b.source AS source
+                       b.concepts AS concepts, b.source AS source,
+                       asg_lms_id, asg_course_lms_id
                 ORDER BY b.start
                 """,
                 email=email, date=date_str,
@@ -586,6 +590,11 @@ async def get_week(request: Request, offset: int = 0):
                     "concepts": r["concepts"] or [],
                     "color": r["color"] or "#7c5cff",
                     "source": r["source"],
+                    # Click-through targets — let the calendar UI route the
+                    # student straight to the assignment drilldown so they
+                    # can chat-RAG against it.
+                    "assignment_lms_id": r["asg_lms_id"],
+                    "course_lms_id": r["asg_course_lms_id"],
                 })
 
         days_data.append({
