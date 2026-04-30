@@ -1,25 +1,35 @@
-"""Back-fill (:LMSModule)-[:HAS_ITEM]->(:LMSAssignment) edges using
-Canvas's module_items API.
+"""Pull every module item from Canvas into the graph.
 
-The original Brightspace crawler stored modules and assignments but did
-not call /api/v1/courses/{cid}/modules/{mid}/items, so every assignment
-ended up "standalone" in the dashboard tree.  This script:
+The original Brightspace crawler only stored modules + assignments + a
+handful of resources, leaving modules like "Lectures" and "Study Guides"
+visibly empty in the dashboard.  This script walks each course's modules
+endpoint with `?include[]=content_details` and creates / wires:
 
-  1. Lists every (course, module) for the student.
-  2. For each module, GETs ?per_page=100 worth of items via Canvas API
-     using the student's cookies (PortalSession).
-  3. For each item with content_type='Assignment' or 'Quiz' or
-     'Discussion', MERGEs HAS_ITEM from module to LMSAssignment whose
-     lms_id matches content_id.
+  - Assignment / Quiz / Discussion items → MERGE HAS_ITEM edge from
+    module to existing LMSAssignment.  Falls back to title match for
+    Canvas Quiz items where content_id ≠ assignment lms_id.
+  - File items                          → MERGE LMSResource (type=file)
+                                            with download URL, link to
+                                            module via HAS_RESOURCE.
+  - Page items                          → MERGE LMSResource (type=page)
+                                            with page_url.
+  - ExternalUrl / ExternalTool items    → MERGE LMSResource (type=link).
+  - SubHeader items                     → skipped (just visual labels).
 
-Idempotent.  Stamps a.module_lms_id on each linked assignment so future
-runs of the crawler don't have to re-do this.
+After this script runs, the material extractor daemon (background worker)
+will pick up any new LMSResource nodes and extract text + concepts.
+
+Idempotent.  Run after every fresh login.
+
+Usage:
+    docker exec pac-student-platform-web-1 python /app/scripts/link_assignments_to_modules.py
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
-import re
 import sys
 from datetime import datetime, timezone
 
@@ -33,8 +43,6 @@ USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) Dio/module-linker"
 
 
 def _course_host(course_lms_id: str) -> str:
-    """All UT courses live on utampa.instructure.com.  We could read this
-    from the course node but hard-coding the canvas host is fine here."""
     return "utampa.instructure.com"
 
 
@@ -85,9 +93,90 @@ def _list_modules() -> list[dict]:
     return rows
 
 
+def _stable_resource_id(course_id: str, item_type: str, identifier: str) -> str:
+    """Build a deterministic resource_id from (course, type, identifier).
+    Base64-encoded SHA-1 hash truncated to 22 chars — short, URL-safe,
+    collision-free across the student's graph."""
+    raw = f"{course_id}:{item_type}:{identifier}".encode("utf-8")
+    digest = hashlib.sha1(raw).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")[:22]
+
+
+def _link_assignment(module_lms_id: str, content_id: str,
+                    item_title: str | None, course_lms_id: str) -> bool:
+    """Wire (LMSModule)-[:HAS_ITEM]->(LMSAssignment) by id, with a
+    title-match fallback for Canvas Quiz items."""
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            """
+            MATCH (m:LMSModule {student_email: $e, lms_id: $mid})
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $aid})
+            MERGE (m)-[:HAS_ITEM]->(a)
+            SET a.module_lms_id = $mid
+            RETURN a.lms_id AS hit
+            """,
+            e=EMAIL, mid=module_lms_id, aid=content_id,
+        ).single()
+        if r:
+            return True
+        if not item_title:
+            return False
+        r2 = s.run(
+            """
+            MATCH (c:LMSCourse {student_email: $e, lms_id: $cid})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+            WHERE toLower(trim(a.title)) = toLower($t)
+            WITH a LIMIT 1
+            MATCH (m:LMSModule {student_email: $e, lms_id: $mid})
+            MERGE (m)-[:HAS_ITEM]->(a)
+            SET a.module_lms_id = $mid
+            RETURN a.lms_id AS hit
+            """,
+            e=EMAIL, mid=module_lms_id, cid=course_lms_id, t=item_title,
+        ).single()
+    return r2 is not None
+
+
+def _upsert_resource(*, resource_id: str, course_lms_id: str, module_lms_id: str,
+                    title: str, url: str, resource_type: str) -> bool:
+    """MERGE an LMSResource node and wire it under both its course and
+    its module.  Returns True if newly created."""
+    now = datetime.now(timezone.utc).isoformat()
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            """
+            MERGE (r:LMSResource {resource_id: $rid, student_email: $e})
+            ON CREATE SET r.title = $title, r.url = $url,
+                          r.resource_type = $rtype,
+                          r.course_lms_id = $cid,
+                          r.module_lms_id = $mid,
+                          r.created_at = $now,
+                          r.last_crawled_at = $now,
+                          r.created_by = 'module_items_linker'
+            ON MATCH  SET r.title = $title, r.url = $url,
+                          r.resource_type = $rtype,
+                          r.last_crawled_at = $now
+            WITH r
+            MATCH (c:LMSCourse {student_email: $e, lms_id: $cid})
+            MERGE (c)-[:HAS_RESOURCE]->(r)
+            WITH r
+            OPTIONAL MATCH (m:LMSModule {student_email: $e, lms_id: $mid})
+            FOREACH (mod IN CASE WHEN m IS NOT NULL THEN [m] ELSE [] END |
+              MERGE (mod)-[:HAS_RESOURCE]->(r)
+            )
+            RETURN r.created_at = $now AS is_new
+            """,
+            e=EMAIL, rid=resource_id, cid=course_lms_id, mid=module_lms_id,
+            title=title, url=url, rtype=resource_type, now=now,
+        ).single()
+    return bool(r and r["is_new"])
+
+
 def _fetch_module_items(host: str, course_id: str, module_id: str,
                        cookies: dict[str, str]) -> list[dict]:
-    url = f"https://{host}/api/v1/courses/{course_id}/modules/{module_id}/items?per_page=100"
+    url = (f"https://{host}/api/v1/courses/{course_id}/modules/{module_id}"
+           f"/items?per_page=100&include[]=content_details")
     with httpx.Client(cookies=cookies, follow_redirects=True, timeout=30,
                       headers={"User-Agent": USER_AGENT, "Accept": "application/json"}) as c:
         r = c.get(url)
@@ -98,96 +187,109 @@ def _fetch_module_items(host: str, course_id: str, module_id: str,
         return []
 
 
-def _link(module_lms_id: str, content_id: str,
-          item_title: str | None = None,
-          course_lms_id: str | None = None) -> bool:
-    """MERGE (m)-[:HAS_ITEM]->(a).
-
-    Tries by lms_id first.  If no match — common for Canvas Quiz items
-    where module_items.content_id is the quiz_id but the assignment node
-    keys on assignment_id — falls back to a case-insensitive title match
-    scoped to the course.
-    """
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run(
-            """
-            MATCH (m:LMSModule {student_email: $e, lms_id: $mid})
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $aid})
-            MERGE (m)-[:HAS_ITEM]->(a)
-            SET a.module_lms_id = $mid
-            RETURN m, a
-            """,
-            e=EMAIL, mid=module_lms_id, aid=str(content_id),
-        ).single()
-        if r:
-            return True
-        if not item_title or not course_lms_id:
-            return False
-        # Title fallback — pick the closest match within the course
-        # whose lowercased title equals the item's lowercased title.
-        r2 = s.run(
-            """
-            MATCH (c:LMSCourse {student_email: $e, lms_id: $cid})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
-            WHERE toLower(a.title) = toLower($title)
-            WITH a LIMIT 1
-            MATCH (m:LMSModule {student_email: $e, lms_id: $mid})
-            MERGE (m)-[:HAS_ITEM]->(a)
-            SET a.module_lms_id = $mid
-            RETURN a
-            """,
-            e=EMAIL, mid=module_lms_id, cid=course_lms_id, title=item_title,
-        ).single()
-    return r2 is not None
-
-
 def main() -> None:
     modules = _list_modules()
-    print(f"[modules] {len(modules)} modules to inspect")
-
-    by_host: dict[str, dict[str, str]] = {}  # host -> cookies
-    linked = skipped = no_node = 0
+    print(f"[modules] {len(modules)} modules to inspect\n")
+    cookies_cache: dict[str, dict[str, str]] = {}
+    counts = {
+        "assignments_linked": 0, "assignments_missed": 0,
+        "files_added": 0, "pages_added": 0, "links_added": 0,
+        "subheaders_skipped": 0, "unknown_skipped": 0,
+    }
 
     for m in modules:
         host = _course_host(m["course_lms_id"])
-        if host not in by_host:
-            by_host[host] = _cookies_for(EMAIL, host)
-        cookies = by_host[host]
-
+        if host not in cookies_cache:
+            cookies_cache[host] = _cookies_for(EMAIL, host)
         try:
-            items = _fetch_module_items(
-                host, m["course_lms_id"], m["module_lms_id"], cookies,
-            )
+            items = _fetch_module_items(host, m["course_lms_id"],
+                                        m["module_lms_id"], cookies_cache[host])
         except httpx.HTTPError as e:
-            print(f"  [http-fail] {m['course_title']}/{m['module_title']}: {e}")
+            print(f"  [http-fail] {m['course_title'][:25]}/{m['module_title'][:30]}: {e}")
+            continue
+        if not items:
             continue
 
-        asg_items = [
-            it for it in items
-            if it.get("type") in ("Assignment", "Quiz", "Discussion")
-            and it.get("content_id")
-        ]
-        if not asg_items:
-            print(f"  [empty] {m['course_title'][:30]:30s} / {m['module_title'][:35]:35s} (0 items)")
-            continue
+        kind_counts: dict[str, int] = {}
+        for it in items:
+            t = (it.get("type") or "").strip()
+            kind_counts[t] = kind_counts.get(t, 0) + 1
+            title = (it.get("title") or "").strip()
 
-        for it in asg_items:
-            ok = _link(
-                m["module_lms_id"], str(it["content_id"]),
-                item_title=it.get("title"),
-                course_lms_id=m["course_lms_id"],
-            )
-            if ok:
-                linked += 1
+            if t in ("Assignment", "Quiz", "Discussion"):
+                ok = _link_assignment(
+                    m["module_lms_id"], str(it.get("content_id") or ""),
+                    item_title=title, course_lms_id=m["course_lms_id"],
+                )
+                counts["assignments_linked" if ok else "assignments_missed"] += 1
+
+            elif t == "File":
+                content_id = str(it.get("content_id") or "")
+                if not content_id:
+                    counts["unknown_skipped"] += 1
+                    continue
+                # Direct download URL — Canvas serves the file at this path.
+                url = it.get("url") or (
+                    f"https://{host}/courses/{m['course_lms_id']}/files/{content_id}/download?download_frd=1"
+                )
+                rid = _stable_resource_id(m["course_lms_id"], "file", content_id)
+                _upsert_resource(
+                    resource_id=rid,
+                    course_lms_id=m["course_lms_id"],
+                    module_lms_id=m["module_lms_id"],
+                    title=title or f"File {content_id}",
+                    url=url, resource_type="file",
+                )
+                counts["files_added"] += 1
+
+            elif t == "Page":
+                page_url_slug = it.get("page_url") or ""
+                url = it.get("url") or (
+                    f"https://{host}/api/v1/courses/{m['course_lms_id']}/pages/{page_url_slug}"
+                    if page_url_slug else None
+                )
+                if not url:
+                    counts["unknown_skipped"] += 1
+                    continue
+                rid = _stable_resource_id(
+                    m["course_lms_id"], "page", page_url_slug or url,
+                )
+                _upsert_resource(
+                    resource_id=rid,
+                    course_lms_id=m["course_lms_id"],
+                    module_lms_id=m["module_lms_id"],
+                    title=title or page_url_slug or "Untitled page",
+                    url=url, resource_type="page",
+                )
+                counts["pages_added"] += 1
+
+            elif t in ("ExternalUrl", "ExternalTool"):
+                url = it.get("external_url") or it.get("url") or ""
+                if not url:
+                    counts["unknown_skipped"] += 1
+                    continue
+                rid = _stable_resource_id(m["course_lms_id"], "link", url)
+                _upsert_resource(
+                    resource_id=rid,
+                    course_lms_id=m["course_lms_id"],
+                    module_lms_id=m["module_lms_id"],
+                    title=title or url,
+                    url=url, resource_type="link",
+                )
+                counts["links_added"] += 1
+
+            elif t == "SubHeader":
+                counts["subheaders_skipped"] += 1
             else:
-                no_node += 1
+                counts["unknown_skipped"] += 1
 
-        titles = ", ".join(it.get("title", "?")[:25] for it in asg_items[:3])
-        more = f" +{len(asg_items) - 3} more" if len(asg_items) > 3 else ""
-        print(f"  [ok]   {m['course_title'][:30]:30s} / {m['module_title'][:35]:35s} → {len(asg_items)} items: {titles}{more}")
+        summary = ", ".join(f"{k}:{v}" for k, v in sorted(kind_counts.items()))
+        print(f"  [{m['course_title'][:25]:25s}] {m['module_title'][:30]:30s}  → {summary}")
 
     print()
-    print(f"[done] linked={linked}  no_matching_assignment_node={no_node}")
+    print("=== TOTALS ===")
+    for k, v in counts.items():
+        print(f"  {k}: {v}")
 
 
 if __name__ == "__main__":

@@ -190,9 +190,26 @@ async def get_course_detail(lms_id: str, request: Request):
                     concept_count: concept_count
                 } END
             ) AS assignments
+            OPTIONAL MATCH (m)-[:HAS_RESOURCE]->(r:LMSResource)
+            OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+            WITH m, assignments, r, count(DISTINCT ch) AS chunk_count
+            ORDER BY r.title ASC
+            WITH m, assignments, collect(
+                CASE WHEN r IS NOT NULL THEN {
+                    resource_id: r.resource_id,
+                    title: r.title,
+                    resource_type: r.resource_type,
+                    url: r.url,
+                    material_kind: r.material_kind,
+                    processed_at: r.processed_at,
+                    process_error: r.process_error,
+                    chunk_count: chunk_count
+                } END
+            ) AS resources
             RETURN m.lms_id AS lms_id, m.title AS title, m.position AS position,
                    m.state AS state, m.unlock_date AS unlock_date,
-                   [a IN assignments WHERE a IS NOT NULL] AS assignments
+                   [a IN assignments WHERE a IS NOT NULL] AS assignments,
+                   [r IN resources WHERE r IS NOT NULL] AS resources
             ORDER BY m.position ASC
             """,
             lms_id=lms_id,

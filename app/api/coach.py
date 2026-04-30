@@ -36,12 +36,17 @@ def _student_email(request: Request) -> str:
 
 
 @router.get("/coach/weaknesses")
-async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15):
+async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15,
+                     min_assignments: int = 2, min_points: float = 5.0):
     """Concepts where the student's average grade is < threshold percent.
 
-    Average is computed across every :LMSAssignment with a numeric score
-    that MENTIONS the concept's :LMSConcept, then rolled up to the global
-    :Concept node so cross-course evidence stacks.
+    Filters applied to keep "weak spot" signals meaningful:
+      - Only past-due assignments (future ones can't be a knowledge weakness yet).
+      - Only assignments worth at least `min_points` (default 5) — tiny
+        2-point "current events" busywork shouldn't drive the dashboard.
+      - At least `min_assignments` (default 2) graded assignments must
+        mention the concept — single-zero hits are noise, often "didn't do
+        the survey" rather than "doesn't understand the material."
     """
     email = _student_email(request)
     if not email:
@@ -54,14 +59,16 @@ async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15)
             MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
                   (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
             WHERE a.submission_score IS NOT NULL
-              AND coalesce(a.points_possible, a.points, 0) > 0
+              AND coalesce(a.points_possible, a.points, 0) >= $min_points
+              // Only past-due (or undated, which usually means pre-loaded/optional).
+              AND (a.due_date IS NULL OR a.due_date <= toString(date()))
             WITH g, a,
                  (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
             WITH g, count(DISTINCT a) AS asg_count, avg(pct) AS avg_pct,
                  collect(DISTINCT {title: a.title, course_lms_id: a.course_lms_id,
                                    score: a.submission_score,
                                    points: coalesce(a.points_possible, a.points)})[..6] AS samples
-            WHERE asg_count >= 1 AND avg_pct < $threshold
+            WHERE asg_count >= $min_assignments AND avg_pct < $threshold
             RETURN g.name AS concept,
                    round(avg_pct * 10) / 10.0 AS avg_pct,
                    asg_count, samples,
@@ -71,6 +78,7 @@ async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15)
             LIMIT $limit
             """,
             email=email, threshold=float(threshold), limit=int(limit),
+            min_assignments=int(min_assignments), min_points=float(min_points),
         ))
     return {
         "threshold": threshold,
@@ -126,14 +134,23 @@ async def concept_detail(name: str, request: Request):
             email=email, name=name,
         ))
 
+        # Materials: include resource_id so the UI can deep-link into the
+        # same inline drawer pattern used by the assignment viewport.
         materials = list(s.run(
             """
             MATCH (m)-[:MENTIONS]->(:LMSConcept)
               -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
             WHERE m:LMSResource OR m:LMSAssignment
-            RETURN DISTINCT m.title AS title, m.url AS url,
-                   coalesce(m.html_url, m.url) AS link,
-                   m.material_kind AS kind, m.summary AS summary
+            OPTIONAL MATCH (m)-[:HAS_CHUNK]->(ch:LMSChunk)
+            WITH m, count(DISTINCT ch) AS chunk_count
+            RETURN DISTINCT
+                   coalesce(m.resource_id, m.lms_id) AS id,
+                   labels(m)[0] AS node_label,
+                   m.title AS title,
+                   m.material_kind AS kind,
+                   m.summary AS summary,
+                   chunk_count
+            ORDER BY chunk_count DESC, m.title
             LIMIT 25
             """,
             email=email, name=name,
@@ -143,6 +160,187 @@ async def concept_detail(name: str, request: Request):
         "concept": dict(rec),
         "courses": [dict(c) for c in courses],
         "assignments": [dict(a) for a in assignments],
+        "materials": [dict(m) for m in materials],
+    }
+
+
+@router.post("/coach/concept/{name}/study-plan")
+async def concept_study_plan(name: str, request: Request):
+    """Build a Qwen-generated study plan for a single concept.
+
+    Returns:
+      - target_questions: 5 specific questions the student should be able
+        to answer to demonstrate mastery.  Click-to-chat from the dashboard.
+      - reading: ranked list of materials (resource_id, title, kind, why)
+        — same materials as /concept/{name} but each annotated with a
+        one-phrase "why this helps" by Qwen.
+
+    Cached on the :Concept node as study_plan_text + study_plan_built_at,
+    7-day TTL.
+    """
+    from datetime import datetime, timedelta, timezone
+    import json
+    from app.qwen import chat_json as qwen_chat_json, QwenError
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        rec = s.run(
+            """
+            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+            OPTIONAL MATCH (g)<-[:CANONICALIZES_AS]-(lc:LMSConcept)
+            WITH g, collect(DISTINCT lc.description)[0..3] AS descriptions
+            RETURN g.name AS name,
+                   g.study_plan_text AS cached,
+                   g.study_plan_built_at AS built_at,
+                   descriptions
+            """,
+            email=email, name=name,
+        ).single()
+        if not rec:
+            raise HTTPException(404, f"Concept not found: {name}")
+
+        # Pull the same materials list and a couple of low-scored
+        # assignments so Qwen knows what specifically tripped the student up.
+        materials = list(s.run(
+            """
+            MATCH (m)-[:MENTIONS]->(:LMSConcept)
+              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+            WHERE (m:LMSResource OR m:LMSAssignment)
+            OPTIONAL MATCH (m)-[:HAS_CHUNK]->(ch:LMSChunk)
+            WITH m, count(DISTINCT ch) AS chunk_count
+            RETURN DISTINCT
+                   coalesce(m.resource_id, m.lms_id) AS id,
+                   labels(m)[0] AS node_label,
+                   m.title AS title,
+                   m.material_kind AS kind,
+                   m.summary AS summary,
+                   chunk_count
+            ORDER BY chunk_count DESC, m.title
+            LIMIT 12
+            """,
+            email=email, name=name,
+        ))
+
+        weak_assignments = list(s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $email})
+              -[:MENTIONS]->(:LMSConcept)
+              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+            WHERE a.submission_score IS NOT NULL
+              AND coalesce(a.points_possible, a.points, 0) > 0
+            WITH a, (toFloat(a.submission_score) /
+                     toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
+            WHERE pct < 75
+            RETURN a.title AS title, pct
+            ORDER BY pct ASC LIMIT 4
+            """,
+            email=email, name=name,
+        ))
+
+    # Cache check.
+    if rec["cached"] and rec["built_at"]:
+        try:
+            built = datetime.fromisoformat(rec["built_at"].replace("Z", "+00:00"))
+            if datetime.now(timezone.utc) - built < timedelta(days=7):
+                cached = json.loads(rec["cached"])
+                if isinstance(cached, dict) and cached.get("target_questions"):
+                    return {
+                        "ok": True, "cached": True,
+                        "concept": rec["name"],
+                        "target_questions": cached.get("target_questions") or [],
+                        "reading": cached.get("reading") or [],
+                        "materials": [dict(m) for m in materials],
+                    }
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+    # Compose Qwen prompt.
+    description = next((d for d in (rec["descriptions"] or []) if d), "")
+    materials_block = "\n".join(
+        f"- id={m['id']} | title={m['title']} | kind={m['kind'] or 'material'}"
+        + (f" | summary: {(m['summary'] or '')[:140]}" if m["summary"] else "")
+        for m in materials[:8]
+    ) or "- (no materials linked yet)"
+    weak_block = "\n".join(
+        f"- {w['title']} ({w['pct']:.0f}%)"
+        for w in weak_assignments
+    ) or "- (no graded data yet)"
+
+    system = (
+        "You are an academic study coach.  For one specific concept, output "
+        "a focused study plan.  Use ONLY the materials provided — never "
+        "invent a citation.  Output strict JSON, no prose, no fences."
+    )
+    user = (
+        f"Concept: {rec['name']}\n"
+        f"Definition (from course materials): {description or '(none recorded)'}\n"
+        f"\nWhere the student has struggled:\n{weak_block}\n"
+        f"\nAvailable course materials linked to this concept:\n{materials_block}\n"
+        f"\nReturn JSON with these keys:\n"
+        f"  - target_questions: array of 5 specific questions the student "
+        f"should be able to answer to demonstrate mastery.  Sequence them "
+        f"from foundational to applied.  Each ≤ 140 chars, ends with '?'.\n"
+        f"  - reading: array of objects {{material_id, why}} pointing to "
+        f"the 1–4 materials most worth studying.  Use the EXACT id strings.  "
+        f"`why` is one short phrase ≤ 80 chars about what to focus on inside "
+        f"that material.  Empty array if no materials are useful.\n"
+        f"\nReturn ONLY the JSON object."
+    )
+
+    try:
+        bundle = await qwen_chat_json(
+            [{"role": "system", "content": system},
+             {"role": "user", "content": user}],
+            max_tokens=1200, temperature=0.3,
+        )
+    except QwenError as e:
+        raise HTTPException(503, f"Qwen unavailable: {e}")
+
+    if not isinstance(bundle, dict):
+        bundle = {}
+    target_questions = [str(q).strip() for q in (bundle.get("target_questions") or []) if str(q).strip()][:8]
+    valid_ids = {m["id"] for m in materials if m.get("id")}
+    reading_raw = bundle.get("reading") or []
+    reading: list[dict] = []
+    for item in reading_raw:
+        if not isinstance(item, dict):
+            continue
+        mid = str(item.get("material_id") or "").strip()
+        why = str(item.get("why") or "").strip()
+        if mid and mid in valid_ids:
+            reading.append({"material_id": mid, "why": why})
+
+    # Defensive fallback — at least show *something* if Qwen returned junk.
+    if not target_questions:
+        target_questions = [
+            f"In your own words, what does '{rec['name']}' mean?",
+            f"Where in your courses does '{rec['name']}' appear?",
+            f"Walk through one worked example involving '{rec['name']}'.",
+            f"What's the single most common mistake students make with '{rec['name']}'?",
+            f"How would you teach '{rec['name']}' to a classmate in two minutes?",
+        ]
+
+    blob = json.dumps({"target_questions": target_questions, "reading": reading})
+    with driver.session() as s:
+        s.run(
+            """
+            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+            SET g.study_plan_text = $blob,
+                g.study_plan_built_at = $now
+            """,
+            email=email, name=name, blob=blob,
+            now=datetime.now(timezone.utc).isoformat(),
+        )
+
+    return {
+        "ok": True, "cached": False,
+        "concept": rec["name"],
+        "target_questions": target_questions,
+        "reading": reading,
         "materials": [dict(m) for m in materials],
     }
 
@@ -186,3 +384,134 @@ async def trigger_grade_sync(request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
     return await sync_student_grades(email)
+
+
+from pydantic import BaseModel as _BaseModel
+
+
+class _ConceptChatBody(_BaseModel):
+    question: str
+    history: list[dict] | None = None
+    top_k: int = 6
+
+
+@router.post("/coach/concept/{name}/chat")
+async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
+    """RAG-grounded chat about one concept.
+
+    Pulls every :LMSChunk attached to materials/assignments that MENTION
+    the concept, scores by cosine against the question's Jina embedding,
+    and grounds Qwen on the top-K passages.  Returns the answer + the
+    citations used so the UI can show "where this came from".
+    """
+    import httpx
+    from app.qwen import chat_json as qwen_chat_json, QwenError
+    from app.api.lms import _embed_question, _cosine
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(400, "Empty question")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        concept = s.run(
+            """
+            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+            OPTIONAL MATCH (g)<-[:CANONICALIZES_AS]-(lc:LMSConcept)
+            RETURN g.name AS name,
+                   collect(DISTINCT lc.description)[0..3] AS descriptions
+            """,
+            email=email, name=name,
+        ).single()
+        if not concept:
+            raise HTTPException(404, f"Concept not found: {name}")
+
+        # Pull every chunk from materials/assignments tagged with this concept.
+        chunks = list(s.run(
+            """
+            MATCH (m)-[:MENTIONS]->(:LMSConcept)
+              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+            WHERE m:LMSResource OR m:LMSAssignment
+            MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk)
+            RETURN DISTINCT c.id AS id, c.text AS text, c.embedding AS embedding,
+                   coalesce(m.title, m.name) AS material_title,
+                   labels(m)[0] AS source
+            LIMIT 200
+            """,
+            email=email, name=name,
+        ))
+
+    citations: list[dict] = []
+    if chunks:
+        try:
+            qvec = await _embed_question(question)
+        except (httpx.HTTPError, KeyError) as e:
+            raise HTTPException(503, f"Embed service unavailable: {e}")
+        scored = [
+            {**dict(c), "score": _cosine(qvec, c.get("embedding") or [])}
+            for c in chunks
+        ]
+        scored.sort(key=lambda x: x["score"], reverse=True)
+        top = scored[: int(body.top_k)]
+        citations = [
+            {
+                "chunk_id": t["id"],
+                "material_title": t["material_title"],
+                "source": t["source"],
+                "score": round(t["score"], 4),
+                "preview": (t["text"] or "")[:200],
+            }
+            for t in top
+        ]
+        context_blocks = "\n\n".join(
+            f"[Source: {t['material_title']}]\n{t['text']}"
+            for t in top
+        )
+    else:
+        # No chunks for this concept — ground on its description + tell Qwen
+        # to explain from first principles.
+        descriptions = [d for d in (concept["descriptions"] or []) if d]
+        context_blocks = (
+            f"(No course materials are extracted for this concept yet.)\n\n"
+            f"Working definition: {descriptions[0] if descriptions else '(none recorded)'}"
+        )
+
+    system = (
+        "You are a study coach helping a college student master one specific "
+        "concept.  Use ONLY the retrieved context below — never invent a "
+        "citation or fact not present.  Be pedagogical: explain the underlying "
+        "idea, then give a concrete example.  When you cite, name the material "
+        "by its title.  If the context doesn't cover the question, say so "
+        "plainly and tell the student what to read.\n\n"
+        "Output ONLY a JSON object with key \"answer\" (string).  No reasoning, "
+        "no preamble, no code fences."
+    )
+    user_payload = (
+        f"Concept: {concept['name']}\n\n"
+        f"Retrieved context (course materials linked to this concept):\n---\n"
+        f"{context_blocks}\n---\n\n"
+        f"Student question: {question}\n\n"
+        f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
+    )
+    messages = [{"role": "system", "content": system}]
+    for h in (body.history or [])[-6:]:
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            messages.append({"role": h["role"], "content": h["content"]})
+    messages.append({"role": "user", "content": user_payload})
+
+    try:
+        bundle = await qwen_chat_json(messages, max_tokens=1500, temperature=0.3)
+    except QwenError as e:
+        raise HTTPException(503, f"Qwen unavailable: {e}")
+
+    answer = (bundle.get("answer") if isinstance(bundle, dict) else "") or ""
+    return {
+        "ok": True,
+        "answer": answer.strip(),
+        "citations": citations,
+        "concept": concept["name"],
+        "fallback": not bool(citations),
+    }

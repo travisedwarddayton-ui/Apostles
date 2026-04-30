@@ -8,6 +8,7 @@
                                           sibling materials
 """
 
+import json
 import os
 
 import httpx
@@ -214,6 +215,40 @@ class AssignmentChatRequest(BaseModel):
     question: str
     history: list[dict] | None = None  # [{role, content}, ...]
     top_k: int = 6
+
+
+def _join_chunks_dedupe_overlap(chunks: list[str]) -> str:
+    """Reassemble chunks into the original document by stripping the
+    sliding-window overlap.  Material extractor uses CHUNK_SIZE=1500 +
+    CHUNK_OVERLAP=150, so chunk[N+1] starts with the last 150 chars of
+    chunk[N].  Naively joining shows that overlap as repeated text.
+
+    Algorithm: for each adjacent pair, find the longest suffix of `prev`
+    that matches a prefix of `curr` (up to ~250 chars to be safe) and
+    drop it from `curr`.  Falls back to a 150-char trim if no overlap
+    is detected (e.g. chunks were stored from a different chunker).
+    """
+    chunks = [c for c in chunks if c]
+    if not chunks:
+        return ""
+    out = [chunks[0]]
+    # Search window is bounded by the known chunker overlap (150) + a small
+    # fudge in case chars shifted.  Bounding prevents repetitive document
+    # text (e.g. "Chapter 5" appearing in adjacent chunks for unrelated
+    # reasons) from being misdetected as overlap.
+    MAX_OVERLAP = 180
+    for curr in chunks[1:]:
+        prev = out[-1]
+        max_k = min(MAX_OVERLAP, len(prev), len(curr))
+        k = 0
+        for cand in range(max_k, 50, -1):
+            if prev[-cand:] == curr[:cand]:
+                k = cand
+                break
+        if k == 0:
+            k = min(150, len(curr))
+        out.append(curr[k:])
+    return "".join(out)
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -484,97 +519,125 @@ async def assignment_briefing(lms_id: str, request: Request):
     if not asg:
         raise HTTPException(404, "Assignment not found")
 
-    # Cache check — return cached briefing if fresh.
+    # Build references list first — used both as Qwen context and as the
+    # canonical list the UI links into via ref_id.
+    refs = _build_top_references(email, lms_id)
+
+    # Cache check — return cached structured briefing if fresh.
     if asg["briefing_cached"] and asg["briefing_built_at"]:
         try:
             built = datetime.fromisoformat(asg["briefing_built_at"].replace("Z", "+00:00"))
             if datetime.now(timezone.utc) - built < timedelta(days=7):
-                refs = _build_top_references(email, lms_id)
-                return {
-                    "ok": True,
-                    "opening_message": asg["briefing_cached"],
-                    "top_references": refs,
-                    "cached": True,
-                    "assignment": {"title": asg["title"], "kind": asg["kind"],
-                                   "synthesized": bool(asg["synthesized"])},
-                }
+                try:
+                    cached = json.loads(asg["briefing_cached"])
+                    if isinstance(cached, dict) and cached.get("completion_tasks") is not None:
+                        return {
+                            "ok": True,
+                            "completion_tasks": cached.get("completion_tasks") or [],
+                            "required_reading": cached.get("required_reading") or [],
+                            "summary": cached.get("summary") or "",
+                            "top_references": refs,
+                            "cached": True,
+                            "assignment": {"title": asg["title"], "kind": asg["kind"],
+                                           "synthesized": bool(asg["synthesized"])},
+                        }
+                except (ValueError, TypeError):
+                    pass  # Old free-text briefing → regenerate as structured
         except (ValueError, AttributeError):
             pass  # Stale or malformed — regenerate
 
-    # Build references list — these become both the prompt context AND the
-    # UI list of "key materials to open before starting."
-    refs = _build_top_references(email, lms_id)
-
     # Compose the prompt.  Pre-loaded with what we already know about the
     # assignment so Qwen doesn't have to retrieve from scratch.
-    summary = (asg["summary"] or "").strip()
+    summary_in = (asg["summary"] or "").strip()
     prereq = asg["prerequisites"] or []
     objectives = asg["objectives"] or []
+    refs_for_prompt = refs[:8]
     refs_block = "\n".join(
-        f"- [{r['title']}] ({r.get('kind') or 'material'})"
-        + (f": {r['preview'][:160]}" if r.get("preview") else "")
-        for r in refs[:6]
+        f"- ref_id={r.get('id')} | title={r['title']} | kind={r.get('kind') or 'material'}"
+        + (f" | preview: {r['preview'][:140]}" if r.get("preview") else "")
+        for r in refs_for_prompt
     ) or "- (no references found yet)"
 
     system = (
-        "You are an academic study coach.  Write a brief, action-oriented "
-        "briefing for a college student about to start an assignment.  Use "
-        "the assignment summary and the list of available reference "
-        "materials — do NOT invent content.  Output a JSON object with key "
-        "\"message\" (string).  No reasoning, no preamble, no code fences."
+        "You are an academic study coach.  Given an assignment and a list of "
+        "available reference materials, output a structured plan.  Do NOT "
+        "invent references — only use the ones provided.  Output strict JSON "
+        "matching the requested schema.  No prose, no reasoning, no code fences."
     )
     user = (
         f"Assignment: {asg['title']}\n"
         f"Type: {asg['kind'] or 'assignment'}\n"
         f"Points: {asg['points']}\n"
         f"Due: {asg['due']}\n"
-        f"\nSummary of the assignment:\n{summary or '(none recorded)'}\n"
+        f"\nSummary of the assignment:\n{summary_in or '(none recorded)'}\n"
         f"\nKey objectives:\n{chr(10).join('- ' + o for o in objectives[:4]) or '(none)'}\n"
-        f"\nPrerequisites a student should already know:\n{chr(10).join('- ' + p for p in prereq[:4]) or '(none)'}\n"
-        f"\nAvailable reference materials in the graph:\n{refs_block}\n"
-        f"\nWrite a 4–6 sentence briefing that:\n"
-        f"  1. States what the student needs to DO (in plain terms).\n"
-        f"  2. Calls out the 2–3 most important references by title, with one phrase each on why.\n"
-        f"  3. Notes the due date if soon, otherwise just acknowledges it.\n"
-        f"  4. Ends with an open prompt like 'Ask me anything — I can quiz you, walk through a tricky part, or compare against your past graded work.'\n"
-        f"\nReturn ONLY a JSON object: {{\"message\": \"...\"}}"
+        f"\nPrerequisites:\n{chr(10).join('- ' + p for p in prereq[:4]) or '(none)'}\n"
+        f"\nAvailable reference materials (use only these ref_ids):\n{refs_block}\n"
+        f"\nReturn a JSON object with these keys:\n"
+        f"  - summary: 1–2 sentence plain-English description of what the student must DO.\n"
+        f"  - completion_tasks: array of 3–6 short imperative steps (e.g. 'Read chapter 4', 'Draft 200 words on...', 'Submit by due date').  Each step is a string ≤ 100 chars.\n"
+        f"  - required_reading: array of objects {{ref_id, why}} pointing to the 1–4 most important references above.  Use the EXACT ref_id strings.  `why` is one short phrase (≤ 80 chars).  Empty array if no references are relevant.\n"
+        f"\nReturn ONLY the JSON object."
     )
 
     try:
         bundle = await qwen_chat_json(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            max_tokens=1200, temperature=0.3,
+            max_tokens=1500, temperature=0.3,
         )
     except QwenError as e:
         raise HTTPException(503, f"Qwen unavailable: {e}")
 
-    msg = (bundle.get("message") if isinstance(bundle, dict) else "") or ""
-    msg = msg.strip()
-    if not msg:
-        # Defensive fallback — never let an empty briefing land in the UI.
-        msg = (
-            f"Here's a quick plan for **{asg['title']}**: "
-            f"{summary or 'this assignment has no recorded summary yet.'} "
-            f"Open the references below and ask me anything — I can quiz "
-            f"you, walk through a tricky part, or compare against your past "
-            f"graded work."
-        )
+    if not isinstance(bundle, dict):
+        bundle = {}
+    completion_tasks = [str(t).strip() for t in (bundle.get("completion_tasks") or []) if str(t).strip()][:8]
+    required_reading_raw = bundle.get("required_reading") or []
+    valid_ids = {r.get("id") for r in refs_for_prompt if r.get("id")}
+    required_reading: list[dict] = []
+    for item in required_reading_raw:
+        if not isinstance(item, dict):
+            continue
+        rid = str(item.get("ref_id") or "").strip()
+        why = str(item.get("why") or "").strip()
+        if rid and rid in valid_ids:
+            required_reading.append({"ref_id": rid, "why": why})
+    summary_out = str(bundle.get("summary") or "").strip() or summary_in
 
-    # Cache it on the node.
+    # Defensive fallback — if Qwen returned nothing usable, derive tasks
+    # from objectives so the UI still has something to show.
+    if not completion_tasks:
+        if objectives:
+            completion_tasks = [f"Master: {o}" for o in objectives[:4]]
+        else:
+            completion_tasks = [
+                f"Read the assignment description for {asg['title']}",
+                "Open each reference material below before starting",
+                "Draft your response and use the chat coach for review",
+                "Submit before the due date",
+            ]
+
+    cached_blob = json.dumps({
+        "summary": summary_out,
+        "completion_tasks": completion_tasks,
+        "required_reading": required_reading,
+    })
+
     with driver.session() as s:
         s.run(
             """
             MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-            SET a.briefing_text = $msg,
+            SET a.briefing_text = $blob,
                 a.briefing_built_at = $now
             """,
-            e=email, lid=lms_id, msg=msg,
+            e=email, lid=lms_id, blob=cached_blob,
             now=datetime.now(timezone.utc).isoformat(),
         )
 
     return {
         "ok": True,
-        "opening_message": msg,
+        "completion_tasks": completion_tasks,
+        "required_reading": required_reading,
+        "summary": summary_out,
         "top_references": refs,
         "cached": False,
         "assignment": {"title": asg["title"], "kind": asg["kind"],
@@ -773,7 +836,7 @@ async def material_preview(material_id: str, request: Request):
         ).single()
     if not row:
         raise HTTPException(404, "Material not found")
-    full_text = "\n\n".join(t for t in (row["chunks"] or []) if t)
+    full_text = _join_chunks_dedupe_overlap(row["chunks"] or [])
     return {
         "id": row["resource_id"] or row["lms_id"],
         "title": row["title"],
@@ -786,6 +849,225 @@ async def material_preview(material_id: str, request: Request):
         "char_count": len(full_text),
         "chunk_count": len([c for c in (row["chunks"] or []) if c]),
     }
+
+
+@router.post("/lms/sync-modules")
+async def sync_modules(request: Request, background_tasks: BackgroundTasks):
+    """Run the module-items linker for the current student.  Fetches
+    every module's items list from Canvas and creates/wires LMSResource
+    nodes for Files, Pages, ExternalUrls.  Idempotent — safe to call
+    after each login.
+
+    Returns immediately; work runs in a background task.
+    """
+    import subprocess
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    def _run():
+        # Use the script that's already synced into /app/scripts.
+        try:
+            subprocess.run(
+                ["python", "/app/scripts/link_assignments_to_modules.py"],
+                check=False, capture_output=True, timeout=600,
+            )
+        except subprocess.TimeoutExpired:
+            pass
+
+    background_tasks.add_task(_run)
+    return {"ok": True, "queued": True}
+
+
+@router.get("/lms/material/{material_id}/file")
+async def material_file(material_id: str, request: Request):
+    """Stream the raw bytes of an LMSResource (PDF, Word, etc.) so the
+    browser can render it natively (PDF.js handles application/pdf, the
+    <iframe> tag handles HTML, etc.).
+
+    Auth: pulls the student's saved Canvas cookies and proxies the fetch.
+    Caches bytes in /tmp on first hit.  Streams back with the original
+    content-type so browsers do the right thing.
+    """
+    from fastapi.responses import Response
+    import hashlib
+    import os
+    from app.sync.material_extractor import _canvas_rewrite_url, _resource_host, _cookies_for
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (r:LMSResource {student_email: $e, resource_id: $rid})
+            RETURN r.url AS url, r.title AS title, r.resource_type AS type,
+                   r.mime_type AS mime
+            """,
+            e=email, rid=material_id,
+        ).single()
+    if not row or not row["url"]:
+        raise HTTPException(404, "Material not found or has no URL")
+
+    url = row["url"]
+    cache_key = hashlib.sha1(url.encode()).hexdigest()[:16]
+    cache_path = f"/tmp/lms-files/{cache_key}"
+    cache_meta = f"{cache_path}.ct"
+    os.makedirs("/tmp/lms-files", exist_ok=True)
+
+    if os.path.exists(cache_path) and os.path.exists(cache_meta):
+        with open(cache_path, "rb") as f:
+            body = f.read()
+        with open(cache_meta) as f:
+            content_type = f.read().strip()
+    else:
+        cookies = _cookies_for(email, _resource_host(url))
+        download_url = _canvas_rewrite_url(url)
+        try:
+            async with httpx.AsyncClient(
+                cookies=cookies, follow_redirects=True, timeout=60,
+                headers={"User-Agent": "Mozilla/5.0 Dio/file-proxy",
+                         "Accept": "*/*"},
+            ) as client:
+                r = await client.get(download_url)
+                r.raise_for_status()
+                body = r.content
+                content_type = (r.headers.get("content-type") or "application/octet-stream").split(";")[0].strip()
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"Could not fetch from Canvas: {e}")
+        with open(cache_path, "wb") as f:
+            f.write(body)
+        with open(cache_meta, "w") as f:
+            f.write(content_type)
+
+    # Detect PDF by magic bytes (Canvas sometimes lies in content-type).
+    if body[:4] == b"%PDF":
+        content_type = "application/pdf"
+
+    headers = {
+        "Content-Disposition": f'inline; filename="{(row["title"] or "file")}"',
+        "Cache-Control": "private, max-age=3600",
+    }
+    return Response(content=body, media_type=content_type, headers=headers)
+
+
+@router.post("/lms/material/{material_id}/transcribe")
+async def material_transcribe(material_id: str, request: Request):
+    """Transcribe a video :LMSResource via yt-dlp + faster-whisper.
+
+    Stores the transcript as :LMSChunk nodes (same shape as PDFs/Pages),
+    then runs the Qwen understand_material pass for summary + concepts.
+    Idempotent: returns cached chunks on second call.
+    """
+    from app.sync.material_extractor import (
+        _resource_host, _cookies_for, _chunk, _embed_batch,
+        _write_chunks, _write_concepts,
+    )
+    from app.qwen import understand_material, QwenError
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (r:LMSResource {student_email: $e, resource_id: $rid})
+            OPTIONAL MATCH (c:LMSCourse)-[:HAS_RESOURCE]->(r)
+            OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+            WITH r, c, count(ch) AS chunk_count
+            RETURN r.url AS url, r.title AS title, r.resource_type AS type,
+                   c.title AS course_title, c.lms_id AS course_lms_id,
+                   chunk_count
+            """,
+            e=email, rid=material_id,
+        ).single()
+    if not row:
+        raise HTTPException(404, "Material not found")
+    if row["chunk_count"]:
+        return {"ok": True, "cached": True, "chunks": row["chunk_count"]}
+
+    url = row["url"] or ""
+    if not url:
+        raise HTTPException(400, "Material has no URL to transcribe")
+
+    if not shutil.which("yt-dlp"):
+        raise HTTPException(503, "yt-dlp not installed in this container")
+
+    cookies = _cookies_for(email, _resource_host(url))
+    with tempfile.TemporaryDirectory() as tmp:
+        cookie_file = os.path.join(tmp, "cookies.txt")
+        with open(cookie_file, "w") as f:
+            f.write("# Netscape HTTP Cookie File\n")
+            host = _resource_host(url)
+            for k, v in cookies.items():
+                f.write(f".{host}\tTRUE\t/\tFALSE\t0\t{k}\t{v}\n")
+        audio_path = os.path.join(tmp, "audio.m4a")
+        try:
+            subprocess.run(
+                ["yt-dlp", "-q", "--no-warnings", "--cookies", cookie_file,
+                 "-f", "bestaudio[ext=m4a]/bestaudio/best",
+                 "-o", audio_path, url],
+                check=True, capture_output=True, timeout=600,
+            )
+        except subprocess.CalledProcessError as e:
+            raise HTTPException(502, f"yt-dlp failed: {e.stderr.decode()[:200]}")
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "yt-dlp timed out (>10min)")
+
+        if not os.path.exists(audio_path):
+            raise HTTPException(500, "yt-dlp produced no audio file")
+
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError:
+            raise HTTPException(503, "faster-whisper not installed")
+
+        model = WhisperModel("base.en", device="cpu", compute_type="int8")
+        segments, info = model.transcribe(audio_path, beam_size=1, vad_filter=True)
+        text_parts = [seg.text.strip() for seg in segments if seg.text.strip()]
+        text = " ".join(text_parts)
+
+    if len(text) < 50:
+        raise HTTPException(422, "Transcript too short — likely silent or failed")
+
+    chunks_text = _chunk(text)
+    embeddings = await _embed_batch(chunks_text, "")
+    chunk_records = [
+        {"id": f"{material_id}_chunk_{i}", "position": i,
+         "text": chunks_text[i], "embedding": embeddings[i] if i < len(embeddings) else None}
+        for i in range(len(chunks_text))
+    ]
+    _write_chunks(material_id, chunk_records)
+
+    try:
+        bundle = await understand_material(
+            course_title=row["course_title"] or "",
+            material_title=row["title"] or "",
+            content=text,
+        )
+        _write_concepts(
+            course_lms_id=row["course_lms_id"] or "",
+            material_id=material_id,
+            student_email=email,
+            summary=bundle.get("summary") or "",
+            concepts=bundle.get("concepts") or [],
+            prerequisites=bundle.get("prerequisites") or [],
+            learning_objectives=bundle.get("learning_objectives") or [],
+            material_kind=bundle.get("material_kind") or "video",
+        )
+    except QwenError:
+        pass  # text saved either way; concepts can backfill later
+
+    return {"ok": True, "chunks": len(chunks_text), "chars": len(text)}
 
 
 @router.get("/lms/course/{course_lms_id}/concepts")

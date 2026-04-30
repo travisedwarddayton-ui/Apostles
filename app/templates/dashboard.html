@@ -156,6 +156,13 @@
                 <div class="brightspace-crawl-banner" id="brightspace-crawl-banner" style="display:none;">
                     <i class="ph-duotone ph-spinner"></i> Crawling your Brightspace portal — materials appear as they're found.
                 </div>
+                <div class="brightspace-toolbar">
+                    <button class="brightspace-sync-btn" onclick="brightspaceSyncMaterials(this)"
+                            title="Pull every File / Page / link from your Canvas modules. Run this after re-logging in.">
+                        <i class="ph-duotone ph-arrows-clockwise"></i>
+                        <span>Sync materials</span>
+                    </button>
+                </div>
                 <ul class="brightspace-course-list" id="brightspace-course-grid">
                     <li class="brightspace-placeholder">Loading courses...</li>
                 </ul>
@@ -259,8 +266,14 @@
                     </button>
                     <div class="coach-focus-title" id="coach-focus-title"></div>
                 </div>
-                <div class="coach-focus-body" id="coach-focus-body"></div>
-                <div class="coach-focus-thread" id="coach-focus-thread"></div>
+                <!-- Scroll container — wraps body + thread so the compose
+                     form stays anchored at the bottom while everything
+                     above scrolls together. -->
+                <div class="coach-focus-scroll" id="coach-focus-scroll">
+                    <div class="coach-focus-body" id="coach-focus-body"></div>
+                    <div class="coach-focus-thread" id="coach-focus-thread"></div>
+                </div>
+                <div class="coach-focus-quickreplies" id="coach-focus-quickreplies"></div>
                 <form class="coach-focus-compose" onsubmit="coachFocusSend(event)">
                     <input id="coach-focus-input" type="text" placeholder="Ask the coach about this…" autocomplete="off" />
                     <button type="submit"><i class="ph ph-paper-plane-tilt"></i></button>
@@ -735,6 +748,11 @@ async function submitSmsMfaCode() {
         const data = await resp.json().catch(() => ({}));
         if (resp.ok && data.success) {
             hideSmsMfaModal();
+            // Fire the module-items linker now that fresh cookies exist.
+            // Pulls every File / Page / ExternalUrl from each module so
+            // Lectures/Study Guides/Practice Questions populate.  Runs
+            // in the background — we don't block reload on it.
+            fetch('/api/lms/sync-modules', { method: 'POST' }).catch(() => {});
             // Capture succeeded — let the dashboard reflect the freshly synced state.
             window.location.reload();
             return;
@@ -797,6 +815,12 @@ function switchAgent(btn) {
     const chatThread = document.getElementById('chat-thread');
     const chatForm = document.getElementById('chat-form');
 
+    // Hide all primary views by default — each branch below re-shows the
+    // one it owns.  This keeps switching idempotent: leaving Study Coach
+    // for SpartanLearn (or any other agent) drops the coach view too.
+    const coachView = document.getElementById('coach-view');
+    if (coachView) coachView.style.display = 'none';
+
     if (agentId === 'calendar_agent') {
         calView.style.display = '';
         calView.classList.add('cal-active');
@@ -814,8 +838,7 @@ function switchAgent(btn) {
         brightspaceInit();
         return;
     } else if (agentId === 'study_coach') {
-        const coachView = document.getElementById('coach-view');
-        coachView.style.display = '';
+        if (coachView) coachView.style.display = 'flex';
         calView.style.display = 'none';
         calView.classList.remove('cal-active');
         brightspaceView.style.display = 'none';
@@ -824,8 +847,6 @@ function switchAgent(btn) {
         coachInit();
         return;
     } else {
-        const coachView = document.getElementById('coach-view');
-        if (coachView) coachView.style.display = 'none';
         calView.style.display = 'none';
         calView.classList.remove('cal-active');
         brightspaceView.style.display = 'none';
@@ -1944,7 +1965,25 @@ function coachFocus(kind, payloadJson) {
                     `).join('')}
                 </div>
             ` : ''}
+            <div class="coach-focus-plan-row">
+                <div class="coach-focus-plan-col" id="coach-focus-reading">
+                    <div class="coach-focus-label">Reading material to close the gap</div>
+                    <div class="coach-focus-plan-loading">
+                        <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Pulling targeted material…
+                    </div>
+                </div>
+                <div class="coach-focus-plan-col" id="coach-focus-questions">
+                    <div class="coach-focus-label">Target questions to answer</div>
+                    <div class="coach-focus-plan-loading">
+                        <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Building your check-list…
+                    </div>
+                </div>
+            </div>
         `;
+        // Fire the plan endpoint — it builds reading + questions from
+        // the graph + Qwen, cached 7 days on the Concept node.
+        coachLoadConceptPlan(payload.concept);
+        coachRenderQuickReplies('weak', payload.concept);
         // Auto-seed the conversation with the coach's framing
         _coachStreamCoachOpener(`I'm pulling up "${payload.concept}" — your average here is ${Math.round(payload.avg_pct)}% across ${payload.asg_count} assignment${payload.asg_count > 1 ? 's' : ''}. Here's what's likely tripping you up and how we'll fix it:`);
     } else if (kind === 'cross') {
@@ -1959,10 +1998,35 @@ function coachFocus(kind, payloadJson) {
                 ${(payload.courses || []).map(c => `<div class="coach-focus-sample"><span class="coach-focus-sample-title">${esc(c)}</span></div>`).join('')}
             </div>
         `;
+        coachRenderQuickReplies('cross', payload.concept);
         _coachStreamCoachOpener(`"${payload.concept}" shows up in ${payload.course_count} of your courses. That's a leverage point — mastering it once pays off everywhere. Let me show you the connection:`);
     }
 
     setTimeout(() => document.getElementById('coach-focus-input').focus(), 50);
+}
+
+// Quick-reply chips above the compose input.  Helps a stuck student
+// know what to ask — each chip pre-fills the input + auto-submits.
+function coachRenderQuickReplies(kind, conceptName) {
+    const wrap = document.getElementById('coach-focus-quickreplies');
+    if (!wrap) return;
+    const chips = kind === 'weak' ? [
+        { icon: 'ph-lightbulb',     label: 'Why did I miss this?', prompt: `Looking at my low-scoring assignments on "${conceptName}", what specific mistakes was I likely making?  Be concrete — point to the kind of error, not just "review the material."` },
+        { icon: 'ph-graduation-cap', label: 'Teach me from scratch', prompt: `Teach me "${conceptName}" from the ground up.  Start with the simplest version, build up to where I'm getting tripped, and use a worked example from my course materials.` },
+        { icon: 'ph-question',       label: 'Quiz me',              prompt: `Quiz me on "${conceptName}".  Ask one focused question at a time.  After each answer, tell me if I'm right, where I'm off, and ask the next.  Start with question 1.` },
+        { icon: 'ph-list-checks',    label: 'Build a study plan',   prompt: `Build me a 3-step study plan for "${conceptName}" — what to read first, what to practice second, and what to test myself on third.  Cite specific course materials.` },
+        { icon: 'ph-sparkle',        label: 'Worked example',       prompt: `Walk me through one fully worked example for "${conceptName}", step by step, citing where in my course materials each step's logic comes from.` },
+    ] : [
+        { icon: 'ph-arrows-out',     label: 'How does it connect?', prompt: `Show me how "${conceptName}" is used differently in each of my courses.  One concrete example per course.` },
+        { icon: 'ph-graduation-cap', label: 'Teach me from scratch', prompt: `Teach me "${conceptName}" from the ground up — definition, why it matters, then how it appears across my different courses.` },
+        { icon: 'ph-list-checks',    label: 'What should I master?', prompt: `Of all the things I could learn about "${conceptName}", which 3 are most worth my time given the courses I'm taking?` },
+        { icon: 'ph-question',       label: 'Quiz me',              prompt: `Quiz me on "${conceptName}" with cross-course questions.  After each answer, point me to the course where this specific angle matters most.` },
+    ];
+    wrap.innerHTML = chips.map(c => `
+        <button type="button" class="coach-quickreply-btn" onclick="coachAskQuestion(${attrJs(c.prompt)})">
+            <i class="ph-duotone ${c.icon}"></i> ${esc(c.label)}
+        </button>
+    `).join('');
 }
 
 function coachExitFocus() {
@@ -1970,6 +2034,144 @@ function coachExitFocus() {
     _coachConversationId = null;
     document.getElementById('coach-focus').style.display = 'none';
     document.getElementById('coach-cards').style.display = '';
+}
+
+// Build + render the per-concept study plan: target questions + ranked
+// reading material.  Backed by /api/coach/concept/{name}/study-plan
+// (cached 7 days on the :Concept node).
+async function coachLoadConceptPlan(conceptName) {
+    const readingEl = document.getElementById('coach-focus-reading');
+    const questionsEl = document.getElementById('coach-focus-questions');
+    if (!readingEl || !questionsEl) return;
+    try {
+        const r = await fetch(`/api/coach/concept/${encodeURIComponent(conceptName)}/study-plan`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.ok) {
+            const msg = esc(data.detail || ('HTTP ' + r.status));
+            readingEl.innerHTML = `<div class="coach-focus-label">Reading material to close the gap</div><div class="coach-focus-empty">Couldn't build a plan: ${msg}</div>`;
+            questionsEl.innerHTML = `<div class="coach-focus-label">Target questions to answer</div><div class="coach-focus-empty">${msg}</div>`;
+            return;
+        }
+        // Index materials by id so the AI's `reading` array can resolve to
+        // full title/kind for each pick.  Falls through to "Other course
+        // materials" with the rest.
+        const matsById = {};
+        (data.materials || []).forEach(m => { if (m.id) matsById[m.id] = m; });
+
+        // Required reading — Qwen's selections, with a "why study this"
+        // phrase.  Click → open the same inline drawer used elsewhere.
+        const required = (data.reading || []).map(rr => {
+            const m = matsById[rr.material_id];
+            return m ? { mat: m, why: rr.why } : null;
+        }).filter(Boolean);
+        const requiredIds = new Set(required.map(r => r.mat.id));
+        const others = (data.materials || []).filter(m => !requiredIds.has(m.id)).slice(0, 6);
+
+        let readingHtml = `<div class="coach-focus-label">Reading material to close the gap</div>`;
+        if (required.length) {
+            readingHtml += `<div class="coach-reading-list">`;
+            required.forEach(({mat, why}) => {
+                readingHtml += coachRenderReadingCard(mat, why, true);
+            });
+            readingHtml += `</div>`;
+        }
+        if (others.length) {
+            readingHtml += `<div class="coach-focus-sublabel">Other course material on this concept</div>`;
+            readingHtml += `<div class="coach-reading-list">`;
+            others.forEach(mat => { readingHtml += coachRenderReadingCard(mat, '', false); });
+            readingHtml += `</div>`;
+        }
+        if (!required.length && !others.length) {
+            readingHtml += `<div class="coach-focus-empty">No course materials are tagged with this concept yet — open the chat below and we'll work through it together.</div>`;
+        }
+        readingEl.innerHTML = readingHtml;
+
+        // Target questions — click any one to send it to the coach.
+        const qs = data.target_questions || [];
+        if (qs.length) {
+            questionsEl.innerHTML = `
+                <div class="coach-focus-label">Target questions to answer</div>
+                <ol class="coach-question-list">
+                    ${qs.map(q => `
+                        <li>
+                            <button class="coach-question-btn" onclick="coachAskQuestion(${attrJs(q)})">
+                                <span class="coach-question-text">${esc(q)}</span>
+                                <i class="ph-duotone ph-paper-plane-tilt"></i>
+                            </button>
+                        </li>
+                    `).join('')}
+                </ol>
+                <div class="coach-question-hint">Tap a question to send it to the coach below.</div>
+            `;
+        } else {
+            questionsEl.innerHTML = `<div class="coach-focus-label">Target questions to answer</div><div class="coach-focus-empty">No questions generated.</div>`;
+        }
+    } catch (e) {
+        readingEl.innerHTML = `<div class="coach-focus-label">Reading material to close the gap</div><div class="coach-focus-empty">Network error.</div>`;
+        questionsEl.innerHTML = '';
+    }
+}
+
+function coachRenderReadingCard(mat, why, isRequired) {
+    const kindChip = mat.kind ? `<span class="bk-kind bk-kind-${esc(mat.kind)}">${esc(mat.kind)}</span>` : '';
+    const chunkBadge = mat.chunk_count
+        ? `<span class="coach-reading-stat">${mat.chunk_count} chunk${mat.chunk_count > 1 ? 's' : ''} extracted</span>`
+        : `<span class="coach-reading-stat coach-reading-stat-warn">no extracted text yet</span>`;
+    const whyLine = why
+        ? `<div class="coach-reading-why"><i class="ph-duotone ph-lightbulb"></i> ${esc(why)}</div>`
+        : '';
+    return `
+        <div class="coach-reading-card${isRequired ? ' is-required' : ''}"
+             onclick="coachOpenReading(this, ${attrJs(mat.id)}, ${attrJs(mat.title)})">
+            <div class="coach-reading-card-row">
+                <i class="ph-duotone ph-file-text coach-reading-icon"></i>
+                <div class="coach-reading-card-body">
+                    <div class="coach-reading-card-title">${esc(mat.title || '(untitled)')} ${kindChip}</div>
+                    ${mat.summary ? `<div class="coach-reading-card-preview">${esc(mat.summary)}</div>` : ''}
+                    ${whyLine}
+                    <div class="coach-reading-stats">${chunkBadge}</div>
+                </div>
+                <i class="ph-duotone ph-caret-down coach-reading-caret"></i>
+            </div>
+        </div>`;
+}
+
+// Open the same inline preview drawer used by the assignment viewport
+// and the brightspace tree.  Reuses brightspaceRenderMaterialDrawer.
+async function coachOpenReading(itemEl, refId, refTitle) {
+    let drawer = itemEl.nextElementSibling;
+    if (drawer && drawer.classList.contains('bk-fs-ref-drawer')) {
+        drawer.remove();
+        itemEl.classList.remove('open');
+        return;
+    }
+    drawer = document.createElement('div');
+    drawer.className = 'bk-fs-ref-drawer';
+    drawer.innerHTML = '<div class="bk-fs-ref-drawer-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading content…</div>';
+    itemEl.after(drawer);
+    itemEl.classList.add('open');
+    await brightspaceRenderMaterialDrawer(drawer, refId, refTitle);
+}
+
+// Send a target question into the coach chat input + auto-submit.
+function coachAskQuestion(question) {
+    const input = document.getElementById('coach-focus-input');
+    if (!input) return;
+    input.value = question;
+    const form = input.closest('form');
+    if (form) form.dispatchEvent(new Event('submit', { cancelable: true }));
+}
+
+// The thread no longer scrolls itself — the parent .coach-focus-scroll
+// is the scroll container.  This helper scrolls the parent down so new
+// messages stay visible.
+function _coachFocusScrollBottom() {
+    const scroll = document.getElementById('coach-focus-scroll');
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
 }
 
 function _coachStreamCoachOpener(text) {
@@ -1980,7 +2182,7 @@ function _coachStreamCoachOpener(text) {
             <div class="coach-msg-body">${esc(text)}</div>
         </div>
     `;
-    thread.scrollTop = thread.scrollHeight;
+    _coachFocusScrollBottom();
     // Then ask the coach to expand on it via the chat endpoint, grounded on
     // the focus context.
     if (!_coachFocusContext) return;
@@ -2001,11 +2203,15 @@ function _coachStreamCoachOpener(text) {
                         <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
                         <div class="coach-msg-body">${formatMarkdown(data.response)}</div>
                     </div>`;
-                thread.scrollTop = thread.scrollHeight;
+                _coachFocusScrollBottom();
             }
         })
         .catch(() => { /* silent */ });
 }
+
+// In-memory conversation history per concept — sent to the RAG endpoint
+// so follow-up questions stay coherent.
+const _coachConceptHistory = {};
 
 async function coachFocusSend(e) {
     e.preventDefault();
@@ -2019,34 +2225,76 @@ async function coachFocusSend(e) {
             <div class="coach-msg-body">${esc(msg)}</div>
         </div>
     `;
+    const tid = `coach-typing-${Date.now()}`;
     thread.innerHTML += `
-        <div class="coach-msg coach-msg-agent" id="coach-typing">
+        <div class="coach-msg coach-msg-agent" id="${tid}">
             <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
             <div class="coach-msg-body"><div class="typing-dots"><span></span><span></span><span></span></div></div>
         </div>
     `;
-    thread.scrollTop = thread.scrollHeight;
+    _coachFocusScrollBottom();
+
+    const ctx = _coachFocusContext;
+    // Cross-course threads still go through the generic chat agent — there's
+    // no single "this concept" RAG corpus when the concept spans courses.
+    // Weak-spot threads use the RAG endpoint grounded on the concept's chunks.
+    const useRag = ctx && ctx.kind === 'weak' && ctx.payload?.concept;
     try {
-        const r = await fetch('/api/chat', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: msg, agent: 'study_coach', conversation_id: _coachConversationId }),
-        });
-        const data = await r.json();
-        document.getElementById('coach-typing')?.remove();
-        if (r.ok) {
-            _coachConversationId = data.conversation_id || _coachConversationId;
-            thread.innerHTML += `
-                <div class="coach-msg coach-msg-agent">
-                    <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
-                    <div class="coach-msg-body">${formatMarkdown(data.response)}</div>
-                </div>`;
+        let response, citations = [];
+        if (useRag) {
+            const concept = ctx.payload.concept;
+            const history = (_coachConceptHistory[concept] || []).slice(-6);
+            const r = await fetch(`/api/coach/concept/${encodeURIComponent(concept)}/chat`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ question: msg, history, top_k: 6 }),
+            });
+            const data = await r.json().catch(() => ({}));
+            document.getElementById(tid)?.remove();
+            if (!r.ok || !data.ok) {
+                const err = data.detail || ('HTTP ' + r.status);
+                thread.innerHTML += `<div class="coach-msg coach-msg-agent"><div class="coach-msg-body">Error: ${esc(err)}</div></div>`;
+                _coachFocusScrollBottom();
+                return;
+            }
+            response = data.answer || '';
+            citations = data.citations || [];
+            _coachConceptHistory[concept] = [...history,
+                { role: 'user', content: msg },
+                { role: 'assistant', content: response }];
         } else {
-            thread.innerHTML += `<div class="coach-msg coach-msg-agent"><div class="coach-msg-body">Error: ${data.detail || 'Could not reach coach.'}</div></div>`;
+            const r = await fetch('/api/chat', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: msg, agent: 'study_coach', conversation_id: _coachConversationId }),
+            });
+            const data = await r.json().catch(() => ({}));
+            document.getElementById(tid)?.remove();
+            if (!r.ok) {
+                thread.innerHTML += `<div class="coach-msg coach-msg-agent"><div class="coach-msg-body">Error: ${esc(data.detail || 'Could not reach coach.')}</div></div>`;
+                _coachFocusScrollBottom();
+                return;
+            }
+            _coachConversationId = data.conversation_id || _coachConversationId;
+            response = data.response || '';
         }
-        thread.scrollTop = thread.scrollHeight;
-    } catch (e) {
-        document.getElementById('coach-typing')?.remove();
+        let bodyHtml = `<div class="coach-msg-body">${formatMarkdown(response)}`;
+        if (citations.length) {
+            bodyHtml += `<details class="coach-msg-cites"><summary>${citations.length} source${citations.length > 1 ? 's' : ''}</summary>`;
+            citations.forEach(c => {
+                bodyHtml += `<div class="coach-msg-cite"><strong>${esc(c.material_title || '')}</strong><div>${esc(c.preview || '')}</div></div>`;
+            });
+            bodyHtml += `</details>`;
+        }
+        bodyHtml += `</div>`;
+        thread.innerHTML += `
+            <div class="coach-msg coach-msg-agent">
+                <div class="coach-msg-avatar"><i class="ph-duotone ph-brain"></i></div>
+                ${bodyHtml}
+            </div>`;
+        _coachFocusScrollBottom();
+    } catch (err) {
+        document.getElementById(tid)?.remove();
         thread.innerHTML += `<div class="coach-msg coach-msg-agent"><div class="coach-msg-body">Network error.</div></div>`;
+        _coachFocusScrollBottom();
     }
 }
 
@@ -2229,70 +2477,8 @@ async function brightspaceOpenCourse(lmsId) {
         const resp = await fetch(`/api/brightspace/course/${encodeURIComponent(lmsId)}`);
         const data = await resp.json();
         tree.innerHTML = brightspaceRenderTree(data);
-        // Pull the Qwen-extracted concepts cloud + per-material summaries
-        // and render alongside the assignment tree.
-        brightspaceLoadKnowledge(lmsId);
     } catch (e) {
         tree.innerHTML = '<div style="color:#c05050;padding:16px;font-size:13px;">Failed to load course detail.</div>';
-    }
-}
-
-async function brightspaceLoadKnowledge(lmsId) {
-    let panel = document.getElementById('brightspace-knowledge');
-    if (!panel) {
-        // Inject a knowledge panel above the resource panel on first call.
-        const workspace = document.getElementById('brightspace-workspace');
-        if (!workspace) return;
-        panel = document.createElement('div');
-        panel.id = 'brightspace-knowledge';
-        panel.className = 'brightspace-knowledge';
-        workspace.insertBefore(panel, workspace.firstChild);
-    }
-    panel.innerHTML = `
-        <div class="bk-header">
-            <span class="bk-title">Knowledge</span>
-            <button class="bk-extract-btn" onclick="brightspaceExtract('${lmsId}')">Build understanding</button>
-        </div>
-        <div class="bk-body"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading…</div>
-    `;
-    try {
-        const r = await fetch(`/api/lms/course/${encodeURIComponent(lmsId)}/concepts`);
-        if (!r.ok) throw new Error('no data');
-        const data = await r.json();
-        const body = panel.querySelector('.bk-body');
-        if (!data.concepts?.length && !data.materials?.length) {
-            body.innerHTML = `<div class="bk-empty">No semantic understanding yet — click <strong>Build understanding</strong> to fetch each material, parse it, and extract concepts via Qwen 3.6.</div>`;
-            return;
-        }
-        let html = '';
-        if (data.concepts?.length) {
-            html += `<div class="bk-section-label">Concepts (${data.counts.concepts})</div>`;
-            html += `<div class="bk-concept-cloud">`;
-            data.concepts.forEach(c => {
-                const w = Math.min(1.5, 0.85 + (c.mentions || 1) * 0.08);
-                html += `<span class="bk-chip" title="${esc(c.description || '')}" style="font-size:${w}em">${esc(c.name)}<span class="bk-chip-count">${c.mentions || 1}</span></span>`;
-            });
-            html += `</div>`;
-        }
-        if (data.materials?.length) {
-            html += `<div class="bk-section-label">Material summaries (${data.counts.materials_processed})</div>`;
-            html += `<div class="bk-materials">`;
-            data.materials.forEach(m => {
-                html += `<div class="bk-material">
-                    <div class="bk-material-head">
-                        <span class="bk-kind bk-kind-${esc(m.kind || 'other')}">${esc(m.kind || 'other')}</span>
-                        ${m.url ? `<a href="${esc(m.url)}" target="_blank" class="bk-material-title">${esc(m.title || '(untitled)')}</a>` : `<span class="bk-material-title">${esc(m.title || '(untitled)')}</span>`}
-                    </div>
-                    <div class="bk-material-summary">${esc(m.summary || '')}</div>
-                    ${m.objectives?.length ? `<div class="bk-objectives">${m.objectives.map(o => `<span class="bk-obj">${esc(o)}</span>`).join('')}</div>` : ''}
-                </div>`;
-            });
-            html += `</div>`;
-        }
-        body.innerHTML = html;
-    } catch (e) {
-        const body = panel.querySelector('.bk-body');
-        if (body) body.innerHTML = `<div class="bk-empty">Could not load knowledge graph.</div>`;
     }
 }
 
@@ -2332,7 +2518,8 @@ function brightspaceRenderTree(data) {
                 </div>
                 <div class="brightspace-module-assignments">
                     ${(mod.assignments || []).map(a => brightspaceAssignmentRow(a)).join('')}
-                    ${!mod.assignments?.length ? '<div class="brightspace-no-items">No assignments</div>' : ''}
+                    ${(mod.resources || []).map(r => brightspaceResourceRow(r)).join('')}
+                    ${(!mod.assignments?.length && !mod.resources?.length) ? '<div class="brightspace-no-items">No items</div>' : ''}
                 </div>
             </div>
         `;
@@ -2399,6 +2586,178 @@ function brightspaceAssignmentRow(a) {
             <div class="brightspace-asgn-meta">${due}${pts}${conceptHint}</div>
         </div>
     `;
+}
+
+// Module-attached learning material (PDFs, pages, lecture notes, links).
+// Visually distinct from assignments — these are READING material, not work
+// to submit.  Click expands an inline drawer with extracted text + summary.
+function brightspaceResourceRow(r) {
+    const kind = r.resource_type || 'file';
+    const icon = kind === 'page' ? 'ph-file-doc'
+              : kind === 'link' ? 'ph-link'
+              : kind === 'file' ? 'ph-file-pdf'
+              : 'ph-file';
+    let statusBadge = '';
+    if (r.chunk_count > 0) {
+        statusBadge = `<span class="brightspace-res-status res-ready" title="Extracted — ${r.chunk_count} chunk${r.chunk_count !== 1 ? 's' : ''}"></span>`;
+    } else if (r.process_error) {
+        statusBadge = `<span class="brightspace-res-status res-error" title="Could not extract"></span>`;
+    } else {
+        statusBadge = `<span class="brightspace-res-status res-pending" title="Not yet extracted"></span>`;
+    }
+    return `
+        <div class="brightspace-resource brightspace-resource-${esc(kind)}" onclick="brightspaceTreeToggleResource(this, ${attrJs(r.resource_id)}, ${attrJs(r.title)})">
+            ${statusBadge}
+            <i class="ph-duotone ${icon} brightspace-res-icon"></i>
+            <div class="brightspace-res-title">${esc(r.title)}</div>
+        </div>
+    `;
+}
+
+// Manual sync trigger — pulls all File/Page/ExternalUrl module items
+// from Canvas via the /api/lms/sync-modules endpoint.  Background-tasked
+// so the button can flip to "syncing…" without blocking.
+async function brightspaceSyncMaterials(btn) {
+    btn.disabled = true;
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="ph-duotone ph-circle-notch brightspace-spin"></i> <span>Syncing…</span>';
+    try {
+        const r = await fetch('/api/lms/sync-modules', { method: 'POST' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            btn.innerHTML = `<i class="ph-duotone ph-warning"></i> <span>${esc(data.detail || 'Sync failed')}</span>`;
+        } else {
+            btn.innerHTML = '<i class="ph-duotone ph-check"></i> <span>Sync started — refreshing in 30s</span>';
+            setTimeout(() => { if (brightspaceActiveCourse) brightspaceOpenCourse(brightspaceActiveCourse); }, 30000);
+            setTimeout(() => { btn.innerHTML = orig; btn.disabled = false; }, 35000);
+            return;
+        }
+    } catch (e) {
+        btn.innerHTML = `<i class="ph-duotone ph-warning"></i> <span>Network error</span>`;
+    }
+    setTimeout(() => { btn.innerHTML = orig; btn.disabled = false; }, 4000);
+}
+
+// Inline drawer toggle for tree resource rows.  Reuses /api/lms/material/{id}/preview.
+async function brightspaceTreeToggleResource(itemEl, refId, refTitle) {
+    let drawer = itemEl.nextElementSibling;
+    if (drawer && drawer.classList.contains('bk-fs-ref-drawer')) {
+        drawer.remove();
+        itemEl.classList.remove('open');
+        return;
+    }
+    drawer = document.createElement('div');
+    drawer.className = 'bk-fs-ref-drawer';
+    drawer.innerHTML = '<div class="bk-fs-ref-drawer-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading content…</div>';
+    itemEl.after(drawer);
+    itemEl.classList.add('open');
+    await brightspaceRenderMaterialDrawer(drawer, refId, refTitle);
+}
+
+// Shared drawer renderer — used by both the tree resource rows and the
+// fullscreen viewport's reference cards.  Adds a "View original" button
+// for any material with a streamable file (PDF/Word/etc.) which opens
+// the dedicated /api/lms/material/{id}/file viewer in a modal iframe.
+async function brightspaceRenderMaterialDrawer(drawer, refId, refTitle) {
+    try {
+        const r = await fetch(`/api/lms/material/${encodeURIComponent(refId)}/preview`);
+        const data = await r.json();
+        if (!r.ok) {
+            drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">${esc(data.detail || 'Could not load this material.')}</div>`;
+            return;
+        }
+        let html = '';
+        if (data.kind) {
+            html += `<div class="bk-fs-ref-meta-row">
+                <span class="bk-kind bk-kind-${esc(data.kind)}">${esc(data.kind)}</span>
+                ${data.chunk_count ? `<span class="bk-fs-ref-stat">${data.char_count.toLocaleString()} chars</span>` : '<span class="bk-fs-ref-stat bk-fs-ref-stat-warn">no extracted text yet</span>'}
+            </div>`;
+        }
+        // Native viewer for resources that have a streamable file.  We
+        // only know the resource node has a URL when node_label is
+        // LMSResource.  Assignments (LMSAssignment) don't.
+        if (data.node_label === 'LMSResource') {
+            html += `<div class="bk-fs-ref-actions">
+                <button class="bk-fs-action-btn" onclick="brightspaceOpenFileViewer(${attrJs(refId)}, ${attrJs(refTitle)}, ${attrJs(data.kind || '')})">
+                    <i class="ph-duotone ph-file-magnifying-glass"></i> View original document
+                </button>
+                ${data.kind === 'video' && !data.chunk_count ? `
+                    <button class="bk-fs-action-btn" onclick="brightspaceTranscribeVideo(this, ${attrJs(refId)})">
+                        <i class="ph-duotone ph-microphone"></i> Transcribe video
+                    </button>` : ''}
+            </div>`;
+        }
+        if (data.summary) {
+            html += `<div class="bk-fs-ref-summary"><strong>What this is:</strong> ${esc(data.summary)}</div>`;
+        }
+        if (data.text) {
+            html += `<div class="bk-fs-ref-section-label">Extracted text</div>`;
+            html += `<div class="bk-fs-ref-text">${esc(data.text).replace(/\n/g, '<br>')}</div>`;
+        }
+        if ((data.objectives || []).length) {
+            html += `<div class="bk-fs-ref-section-label">Learning objectives</div>`;
+            html += `<ul class="bk-fs-ref-objectives">`;
+            data.objectives.forEach(o => { html += `<li>${esc(o)}</li>`; });
+            html += `</ul>`;
+        }
+        if ((data.concepts || []).length) {
+            html += `<div class="bk-fs-ref-section-label">Concepts</div>`;
+            html += `<div class="bk-fs-ref-concepts">${data.concepts.slice(0, 12).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>`;
+        }
+        if (!data.summary && !data.text && !(data.concepts || []).length) {
+            html += `<div class="bk-fs-ref-drawer-empty">
+                Source content for this material isn't extracted yet.  Click "View original" above to read it directly.
+            </div>`;
+        }
+        drawer.innerHTML = html;
+    } catch (e) {
+        drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">Network error.</div>`;
+    }
+}
+
+// Native file viewer — opens a fullscreen modal with an <iframe> pointed
+// at /api/lms/material/{id}/file.  The browser handles PDF natively;
+// Office docs render as a download prompt unless we proxy through Google
+// Docs Viewer (which we don't, to keep the consolidated-environment rule).
+function brightspaceOpenFileViewer(refId, refTitle, kind) {
+    const existing = document.getElementById('bk-file-viewer');
+    if (existing) existing.remove();
+    const modal = document.createElement('div');
+    modal.id = 'bk-file-viewer';
+    modal.className = 'bk-file-viewer';
+    modal.innerHTML = `
+        <div class="bk-file-viewer-header">
+            <div class="bk-file-viewer-title">
+                <i class="ph-duotone ph-file-text"></i> ${esc(refTitle)}
+            </div>
+            <button class="bk-file-viewer-close" onclick="document.getElementById('bk-file-viewer')?.remove()">
+                <i class="ph-duotone ph-x"></i>
+            </button>
+        </div>
+        <iframe class="bk-file-viewer-frame"
+                src="/api/lms/material/${encodeURIComponent(refId)}/file"
+                title="${esc(refTitle)}"></iframe>
+    `;
+    document.body.appendChild(modal);
+}
+
+async function brightspaceTranscribeVideo(btn, refId) {
+    btn.disabled = true;
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="ph-duotone ph-circle-notch brightspace-spin"></i> Transcribing — this can take a few minutes…';
+    try {
+        const r = await fetch(`/api/lms/material/${encodeURIComponent(refId)}/transcribe`, { method: 'POST' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            btn.innerHTML = `Failed: ${esc(data.detail || ('HTTP ' + r.status))}`;
+            return;
+        }
+        btn.innerHTML = `<i class="ph-duotone ph-check"></i> Transcribed (${data.chunks} chunks) — refresh to see`;
+    } catch (e) {
+        btn.innerHTML = orig + ' (network error)';
+    } finally {
+        btn.disabled = false;
+    }
 }
 
 async function brightspaceOpenAssignment(lmsId, title) {
@@ -2684,6 +3043,7 @@ async function brightspaceAskAssignment(event, lmsId) {
 // ──────────────────────────────────────────────────────────────────────────
 
 let _bkFsActive = null;
+let _bkFsRefIndex = {};  // refs by id — populated by brightspaceFsLoadReferences
 
 async function brightspaceOpenAssignmentFullscreen(lmsId, title) {
     _bkFsActive = lmsId;
@@ -2743,106 +3103,66 @@ function brightspaceFsRender(resData, insData, lmsId) {
     const actionsEl = document.getElementById('bk-asg-fs-actions');
     actionsEl.innerHTML = '';
 
-    // Body — chat thread first (briefing lands here), then collapsible
-    // sections for description, concepts, prerequisites, objectives,
-    // and linked materials.
-    const synthBadge = ins.synthesized
-        ? ` <span class="bk-asg-synth" title="No native description on Canvas — Dio inferred this from the title and course context.">synthesized</span>`
-        : '';
+    // Body sections (top-down): AI plan (tasks + required reading), then
+    // the full reference list.  Chat is anchored to the footer bar — no
+    // duplicate thread up here.  No notepad — the chat IS the workspace.
+    const planSummary = (ins.summary || a.description || '').trim();
     let body = `
-        <section class="bk-asg-fs-section bk-asg-fs-coach">
+        <section class="bk-asg-fs-section bk-fs-plan">
             <div class="bk-asg-fs-section-head">
-                <i class="ph-duotone ph-chat-circle-text"></i>
-                <span>Coach this assignment${synthBadge}</span>
+                <i class="ph-duotone ph-map-trifold"></i>
+                <span>What you need to do</span>
+                ${ins.synthesized ? '<span class="bk-asg-synth" title="No native description on Canvas — Dio inferred this from the title and course context.">synthesized</span>' : ''}
             </div>
-            <div class="bk-asg-fs-thread" id="bk-asg-fs-thread">
-                <div class="bk-msg bk-msg-agent" id="bk-asg-fs-briefing">
-                    <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Building your study plan…
+            <div class="bk-fs-plan-body" id="bk-asg-fs-plan-summary">
+                ${planSummary ? esc(planSummary).replace(/\n/g, '<br>') : '<em style="opacity:0.6;">Loading plan…</em>'}
+            </div>
+            <div class="bk-fs-tasks" id="bk-fs-tasks">
+                <div class="bk-fs-tasks-loading">
+                    <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Coach is laying out your tasks…
                 </div>
             </div>
+        </section>
+
+        <section class="bk-asg-fs-section bk-fs-required-section">
+            <div class="bk-asg-fs-section-head">
+                <i class="ph-duotone ph-bookmark-simple"></i>
+                <span>Required reading</span>
+            </div>
+            <div class="bk-fs-required-list" id="bk-fs-required-list">
+                <div class="bk-fs-tasks-loading">
+                    <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Selecting key materials…
+                </div>
+            </div>
+        </section>
+
+        <section class="bk-asg-fs-section bk-fs-refs-section">
+            <div class="bk-asg-fs-section-head">
+                <i class="ph-duotone ph-books"></i>
+                <span>All reference materials</span>
+                <span class="bk-fs-refs-counter" id="bk-fs-refs-counter">loading…</span>
+            </div>
+            <div class="bk-fs-refs-list" id="bk-fs-refs-list">
+                <div class="bk-fs-refs-loading">
+                    <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Pulling relevant materials…
+                </div>
+            </div>
+        </section>
+
+        <section class="bk-asg-fs-section bk-fs-chat-thread-section" id="bk-fs-chat-thread-section" style="display:none;">
+            <div class="bk-asg-fs-section-head">
+                <i class="ph-duotone ph-chat-circle-text"></i>
+                <span>Conversation with the coach</span>
+            </div>
+            <div class="bk-asg-fs-thread" id="bk-asg-fs-thread"></div>
         </section>`;
-
-    // Linear flow: 1) PLAN  2) REFERENCES  3) YOUR WORK.
-    // Mastery is dropped — completion comes from the work itself, not
-    // self-declared checkboxes.
-
-    // 1. PLAN — render the assignment's cached summary directly so it
-    // shows instantly (no waiting on Qwen).  A button below offers a
-    // deeper coach-built plan on demand for students who want one.
-    const planText = (ins.summary || a.description || '').trim();
-    body += `<section class="bk-asg-fs-section bk-fs-plan">
-        <div class="bk-asg-fs-section-head">
-            <i class="ph-duotone ph-map-trifold"></i> <span>What this assignment covers</span>
-            ${ins.synthesized ? '<span class="bk-asg-synth" title="No native description on Canvas — Dio inferred this from the title and course context.">synthesized</span>' : ''}
-        </div>
-        <div class="bk-fs-plan-body" id="bk-asg-fs-plan-body">
-            ${planText ? esc(planText).replace(/\n/g, '<br>') : '<em style="opacity:0.6;">No summary available yet.  Ask the coach a question below to get started.</em>'}
-        </div>
-        ${(ins.objectives || []).length ? `
-            <div class="bk-fs-plan-objectives">
-                <div class="bk-section-label">What you should walk away knowing</div>
-                <ul class="bk-asg-objectives">
-                    ${ins.objectives.map(o => `<li>${esc(o)}</li>`).join('')}
-                </ul>
-            </div>
-        ` : ''}
-        <button class="bk-fs-deepplan-btn" onclick="brightspaceFsDeepPlan('${esc(lmsId)}')">
-            <i class="ph-duotone ph-sparkle"></i> Have the coach build a tailored study plan
-        </button>
-    </section>`;
-
-    // 3. YOUR WORK — centerpiece.  Big notepad + Mark Complete button.
-    const completedAt = ins.completed_at;
-    const isComplete = !!completedAt;
-    body += `<section class="bk-asg-fs-section bk-fs-notepad-section${isComplete ? ' completed' : ''}">
-        <div class="bk-asg-fs-section-head">
-            <i class="ph-duotone ph-pencil-line"></i>
-            <span>Your work</span>
-            <span class="bk-fs-save-status" id="bk-fs-save-status">${ins.notepad_text ? 'Saved' : 'Empty'}</span>
-        </div>
-        <textarea id="bk-asg-fs-notepad" class="bk-fs-notepad"
-                  placeholder="Sketch your answer here. Use the buttons below the chat or just talk to the coach — they'll quiz you, review drafts, and walk through hard parts."
-                  oninput="brightspaceFsSaveNotepad('${esc(lmsId)}')">${esc(ins.notepad_text || '')}</textarea>
-        <div class="bk-fs-complete-row">
-            <button class="bk-fs-complete-btn ${isComplete ? 'is-complete' : ''}" id="bk-fs-complete-btn"
-                    onclick="brightspaceFsToggleComplete('${esc(lmsId)}')">
-                <i class="ph-duotone ${isComplete ? 'ph-check-circle' : 'ph-circle'}"></i>
-                <span id="bk-fs-complete-label">${isComplete ? 'Marked complete · click to undo' : 'Mark this work complete'}</span>
-            </button>
-            ${isComplete && completedAt ? `<span class="bk-fs-complete-when">on ${fmtLmsDate(completedAt)}</span>` : ''}
-        </div>
-    </section>`;
-
-    // 4. REFERENCES — pulls concept-linked siblings AND direct resources
-    // (the assignment's own attached files PLUS materials in the same
-    // course covering the same concepts).  Auto-expanded by default so
-    // the student sees them without an extra click.  Each row toggles a
-    // drawer with the cached chunk text — never opens an external tab.
-    body += `<section class="bk-asg-fs-section bk-fs-refs-section">
-        <div class="bk-asg-fs-section-head">
-            <i class="ph-duotone ph-books"></i>
-            <span>Reference materials</span>
-            <span class="bk-fs-refs-counter" id="bk-fs-refs-counter">loading…</span>
-        </div>
-        <div class="bk-fs-refs-list" id="bk-fs-refs-list">
-            <div class="bk-fs-refs-loading">
-                <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Pulling relevant materials…
-            </div>
-        </div>
-    </section>`;
 
     document.getElementById('bk-asg-fs-body').innerHTML = body;
 
-    // Restore notepad from localStorage if server didn't have one (first
-    // device).  Server text wins when present.
-    const np = document.getElementById('bk-asg-fs-notepad');
-    if (np && !ins.notepad_text) {
-        const saved = localStorage.getItem(`bk-notepad-${lmsId}`);
-        if (saved) np.value = saved;
-    }
-
-    // Hydrate the references list asynchronously — fast endpoint, no LLM.
+    // Fire both in parallel — references list is a fast no-LLM endpoint;
+    // the briefing is a Qwen call but we render it as soon as it lands.
     brightspaceFsLoadReferences(lmsId);
+    brightspaceFsLoadPlan(lmsId);
 }
 
 async function brightspaceFsLoadReferences(lmsId) {
@@ -2863,23 +3183,13 @@ async function brightspaceFsLoadReferences(lmsId) {
             list.innerHTML = `<div class="bk-fs-refs-empty">No related materials in your graph yet — the coach can still walk you through anything below.</div>`;
             return;
         }
+        // Cache references by id for the "required reading" matcher.
+        _bkFsRefIndex = {};
+        refs.forEach(ref => { _bkFsRefIndex[ref.id || ref.title] = ref; });
+
         let html = '';
         refs.forEach(ref => {
-            const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
-            const refId = ref.id || ref.title;
-            html += `
-                <div class="brightspace-resource-item bk-fs-ref-item" onclick="brightspaceFsToggleRef(this, ${attrJs(refId)}, ${attrJs(ref.title)})">
-                    <span class="brightspace-resource-icon"><i class="ph-duotone ph-file-text"></i></span>
-                    <div class="brightspace-resource-item-meta">
-                        <div class="brightspace-resource-name-row">
-                            <span class="brightspace-resource-name">${esc(ref.title)}</span>
-                            ${kindChip}
-                        </div>
-                        ${ref.preview ? `<div class="bk-resource-summary">${esc(ref.preview)}</div>` : ''}
-                        <div class="bk-asg-ref-reason">${esc(ref.reason || '')}</div>
-                    </div>
-                    <i class="ph-duotone ph-caret-down bk-fs-ref-caret"></i>
-                </div>`;
+            html += brightspaceFsRefCard(ref);
         });
         list.innerHTML = html;
     } catch (e) {
@@ -2887,13 +3197,37 @@ async function brightspaceFsLoadReferences(lmsId) {
     }
 }
 
-// On-demand deep plan — only fires when the student clicks "Build a
-// tailored study plan."  Avoids holding up the page on Qwen.
-async function brightspaceFsDeepPlan(lmsId) {
-    const planEl = document.getElementById('bk-asg-fs-plan-body');
-    if (!planEl) return;
-    const original = planEl.innerHTML;
-    planEl.innerHTML = `<i class="ph-duotone ph-circle-notch brightspace-spin"></i> Coach is building your plan…`;
+// Single source of truth for ref-card markup — used by both the full
+// reference list AND the AI-curated "required reading" section so they
+// look identical and behave identically (click to expand inline).
+function brightspaceFsRefCard(ref, opts = {}) {
+    const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
+    const refId = ref.id || ref.title;
+    const why = opts.why ? `<div class="bk-fs-ref-why"><i class="ph-duotone ph-lightbulb"></i> ${esc(opts.why)}</div>` : '';
+    const reason = (!opts.why && ref.reason) ? `<div class="bk-asg-ref-reason">${esc(ref.reason)}</div>` : '';
+    return `
+        <div class="bk-fs-ref-card" onclick="brightspaceFsToggleRef(this, ${attrJs(refId)}, ${attrJs(ref.title)})">
+            <div class="bk-fs-ref-card-row">
+                <i class="ph-duotone ph-file-text bk-fs-ref-card-icon"></i>
+                <div class="bk-fs-ref-card-body">
+                    <div class="bk-fs-ref-card-title">${esc(ref.title)} ${kindChip}</div>
+                    ${ref.preview ? `<div class="bk-fs-ref-card-preview">${esc(ref.preview)}</div>` : ''}
+                    ${why}
+                    ${reason}
+                </div>
+                <i class="ph-duotone ph-caret-down bk-fs-ref-caret"></i>
+            </div>
+        </div>`;
+}
+
+// AI plan loader — fetches structured tasks + required reading and
+// renders them inline.  No chat thread, no notepad — just clear next
+// steps and curated reading material.
+async function brightspaceFsLoadPlan(lmsId) {
+    const tasksEl = document.getElementById('bk-fs-tasks');
+    const reqEl = document.getElementById('bk-fs-required-list');
+    const summaryEl = document.getElementById('bk-asg-fs-plan-summary');
+    if (!tasksEl || !reqEl) return;
     try {
         const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/briefing`, {
             method: 'POST',
@@ -2902,90 +3236,65 @@ async function brightspaceFsDeepPlan(lmsId) {
         });
         const data = await r.json().catch(() => ({}));
         if (!r.ok || !data.ok) {
-            planEl.innerHTML = original + `<div style="margin-top:0.6rem;color:#fca5a5;font-size:0.8rem;">Coach couldn't be reached. ${esc(data.detail || ('HTTP ' + r.status))}</div>`;
+            tasksEl.innerHTML = `<div class="bk-fs-refs-empty">Coach couldn't build a plan: ${esc(data.detail || ('HTTP ' + r.status))}</div>`;
+            reqEl.innerHTML = '';
             return;
         }
-        planEl.innerHTML = `<div class="bk-msg-body">${esc(data.opening_message || '').replace(/\n/g, '<br>')}</div>`;
-        _bkAsgHistory[lmsId] = [{ role: 'assistant', content: data.opening_message || '' }];
-        // Hide the "deeper plan" button — already done.
-        const btn = planEl.parentElement?.querySelector('.bk-fs-deepplan-btn');
-        if (btn) btn.style.display = 'none';
-    } catch (e) {
-        planEl.innerHTML = original + `<div style="margin-top:0.6rem;color:#fca5a5;font-size:0.8rem;">Network error.</div>`;
-    }
-}
 
-async function brightspaceFsToggleComplete(lmsId) {
-    const btn = document.getElementById('bk-fs-complete-btn');
-    const label = document.getElementById('bk-fs-complete-label');
-    if (!btn) return;
-    const willComplete = !btn.classList.contains('is-complete');
-    btn.disabled = true;
-    const np = document.getElementById('bk-asg-fs-notepad');
-    const masteryKey = `bk-mastery-${lmsId}`;
-    let mastered = [];
-    try { mastered = JSON.parse(localStorage.getItem(masteryKey) || '[]'); } catch (_) {}
-    try {
-        const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/complete`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                completed: willComplete,
-                notepad_text: np?.value || '',
-                objectives_done: mastered,
-            }),
-        });
-        if (!r.ok) throw new Error('save failed');
-        btn.classList.toggle('is-complete', willComplete);
-        const icon = btn.querySelector('i');
-        if (icon) icon.className = `ph-duotone ${willComplete ? 'ph-check-circle' : 'ph-circle'}`;
-        if (label) label.textContent = willComplete ? 'Marked complete · click to undo' : 'Mark this work complete';
-        // Visual cue on the parent section
-        document.querySelector('.bk-fs-notepad-section')?.classList.toggle('completed', willComplete);
-        // Refresh tree row to show ✓
-        if (brightspaceActiveCourse) brightspaceOpenCourse(brightspaceActiveCourse);
-    } catch (e) {
-        if (label) label.textContent = 'Save failed — try again';
-    } finally {
-        btn.disabled = false;
-    }
-}
-
-let _bkNotepadSaveTimer = null;
-function brightspaceFsSaveNotepad(lmsId) {
-    const np = document.getElementById('bk-asg-fs-notepad');
-    if (!np) return;
-    localStorage.setItem(`bk-notepad-${lmsId}`, np.value);
-    const status = document.getElementById('bk-fs-save-status');
-    if (status) status.textContent = 'Saving…';
-    clearTimeout(_bkNotepadSaveTimer);
-    _bkNotepadSaveTimer = setTimeout(async () => {
-        try {
-            // Sync to server so other devices see the work.  We don't
-            // toggle `completed` here — only the explicit Mark Complete
-            // button does that; pass the current state to keep it stable.
-            const isComplete = !!document.querySelector('.bk-fs-complete-btn.is-complete');
-            await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/complete`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ completed: isComplete, notepad_text: np.value }),
-            });
-            if (status) status.textContent = `Saved · ${np.value.length} chars`;
-        } catch (e) {
-            if (status) status.textContent = 'Save failed — local backup OK';
+        if (summaryEl && data.summary) {
+            summaryEl.innerHTML = esc(data.summary).replace(/\n/g, '<br>');
         }
-    }, 1200);
+
+        const tasks = data.completion_tasks || [];
+        if (tasks.length) {
+            tasksEl.innerHTML = `
+                <div class="bk-section-label">Tasks to complete</div>
+                <ol class="bk-fs-task-list">
+                    ${tasks.map(t => `<li>${esc(t)}</li>`).join('')}
+                </ol>`;
+        } else {
+            tasksEl.innerHTML = '';
+        }
+
+        // Build the required-reading section by joining the AI's selected
+        // ref_ids with the full references payload (already cached on
+        // _bkFsRefIndex by brightspaceFsLoadReferences).  If references
+        // haven't loaded yet, retry briefly.
+        const renderRequired = () => {
+            const required = (data.required_reading || []).map(rr => {
+                const ref = _bkFsRefIndex[rr.ref_id];
+                return ref ? { ref, why: rr.why } : null;
+            }).filter(Boolean);
+            if (!required.length) {
+                reqEl.innerHTML = `<div class="bk-fs-refs-empty">No specific reading is critical for this one — browse the full list below.</div>`;
+                return;
+            }
+            reqEl.innerHTML = required.map(({ref, why}) => brightspaceFsRefCard(ref, {why})).join('');
+        };
+        if (Object.keys(_bkFsRefIndex).length) {
+            renderRequired();
+        } else {
+            // refs still loading — wait a tick (max ~3s) then render.
+            let waited = 0;
+            const iv = setInterval(() => {
+                waited += 200;
+                if (Object.keys(_bkFsRefIndex).length || waited >= 3000) {
+                    clearInterval(iv);
+                    renderRequired();
+                }
+            }, 200);
+        }
+    } catch (e) {
+        tasksEl.innerHTML = `<div class="bk-fs-refs-empty">Network error.</div>`;
+        reqEl.innerHTML = '';
+    }
 }
 
 function brightspaceFsHint(lmsId) {
     if (!lmsId) return;
     const input = document.getElementById('bk-asg-fs-chat-input');
     if (!input) return;
-    const np = document.getElementById('bk-asg-fs-notepad');
-    const draft = (np?.value || '').trim();
-    input.value = draft
-        ? `Give me ONE specific hint for what to do next, based on what I've drafted so far. Don't reveal the full answer — just the next step.\n\nMy draft so far:\n${draft.slice(-800)}`
-        : `Give me ONE specific hint for how to start this assignment. Don't reveal the full answer — just the first concrete step.`;
+    input.value = `Give me ONE specific hint for how to start this assignment. Don't reveal the full answer — just the first concrete step.`;
     document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
 }
 
@@ -3008,20 +3317,15 @@ function brightspaceFsAskConcept(conceptName) {
 }
 
 function brightspaceFsReviewWork(lmsId) {
-    const np = document.getElementById('bk-asg-fs-notepad');
-    const text = (np?.value || '').trim();
-    if (!text) {
-        const input = document.getElementById('bk-asg-fs-chat-input');
-        if (input) {
-            input.placeholder = 'Write something in "Your work" first…';
-            input.focus();
-        }
-        return;
-    }
+    // No notepad anymore — review-my-work just primes the chat with a
+    // request the student can fill in (paste their draft into the chat).
     const input = document.getElementById('bk-asg-fs-chat-input');
     if (!input) return;
-    input.value = `Here's my draft answer for this assignment.  Review it carefully — what's correct, what's wrong, what's missing, and what specific improvements would I make to earn full credit?\n\n---\n${text}\n---`;
-    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    input.value = `Review my draft answer for this assignment — paste your draft after this message and I'll tell you what's correct, what's missing, and what to improve to earn full credit.\n\nMy draft:\n`;
+    input.focus();
+    // Position cursor at the end so they can keep typing.
+    const v = input.value;
+    input.setSelectionRange(v.length, v.length);
 }
 
 function brightspaceFsQuizMe(lmsId) {
@@ -3055,61 +3359,7 @@ async function brightspaceFsToggleRef(itemEl, refId, refTitle) {
     drawer.innerHTML = '<div class="bk-fs-ref-drawer-loading"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Loading content…</div>';
     itemEl.after(drawer);
     itemEl.classList.add('open');
-    try {
-        const r = await fetch(`/api/lms/material/${encodeURIComponent(refId)}/preview`);
-        const data = await r.json();
-        if (!r.ok) {
-            drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">${esc(data.detail || 'Could not load this material.')}</div>`;
-            return;
-        }
-        let html = '';
-        // Header: kind chip + title repeated for context (the row above is
-        // truncated when the drawer scrolls out of view).
-        if (data.kind) {
-            html += `<div class="bk-fs-ref-meta-row">
-                <span class="bk-kind bk-kind-${esc(data.kind)}">${esc(data.kind)}</span>
-                ${data.chunk_count ? `<span class="bk-fs-ref-stat">${data.char_count.toLocaleString()} chars</span>` : '<span class="bk-fs-ref-stat bk-fs-ref-stat-warn">no extracted text yet</span>'}
-            </div>`;
-        }
-        // Always show the AI summary if we have one.
-        if (data.summary) {
-            html += `<div class="bk-fs-ref-summary"><strong>What this is:</strong> ${esc(data.summary)}</div>`;
-        }
-        // Full text if extracted.
-        if (data.text) {
-            html += `<div class="bk-fs-ref-section-label">Source content</div>`;
-            html += `<div class="bk-fs-ref-text">${esc(data.text).replace(/\n/g, '<br>')}</div>`;
-        }
-        // Learning objectives (Qwen-generated for assignments, often present
-        // for synthesized stubs even when no chunks exist).
-        if ((data.objectives || []).length) {
-            html += `<div class="bk-fs-ref-section-label">Learning objectives</div>`;
-            html += `<ul class="bk-fs-ref-objectives">`;
-            data.objectives.forEach(o => { html += `<li>${esc(o)}</li>`; });
-            html += `</ul>`;
-        }
-        // Concept chips — the "what topics" backbone.
-        if ((data.concepts || []).length) {
-            html += `<div class="bk-fs-ref-section-label">Concepts</div>`;
-            html += `<div class="bk-fs-ref-concepts">${data.concepts.slice(0, 12).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>`;
-        }
-        // If we have NOTHING — completely unprocessed — fall through to
-        // a "discuss anyway" prompt.  The coach can still answer based on
-        // the assignment's title and concepts via sibling chunks.
-        if (!data.summary && !data.text && !(data.concepts || []).length) {
-            html += `<div class="bk-fs-ref-drawer-empty">
-                Source content for this material isn't extracted yet.  The coach can still discuss it using the title and the related materials in your course.
-            </div>`;
-        }
-        html += `<div class="bk-fs-ref-actions">
-            <button class="bk-fs-action-btn" onclick="brightspaceFsAskAboutRef(${attrJs(refTitle)})">
-                <i class="ph-duotone ph-chat-circle"></i> Discuss this material with the coach
-            </button>
-        </div>`;
-        drawer.innerHTML = html;
-    } catch (e) {
-        drawer.innerHTML = `<div class="bk-fs-ref-drawer-empty">Network error.</div>`;
-    }
+    await brightspaceRenderMaterialDrawer(drawer, refId, refTitle);
 }
 
 function brightspaceFsAskAboutRef(refTitle) {
@@ -3148,17 +3398,25 @@ async function brightspaceFsAsk(event) {
     const lmsId = _bkFsActive;
     const input = document.getElementById('bk-asg-fs-chat-input');
     const thread = document.getElementById('bk-asg-fs-thread');
+    const threadSection = document.getElementById('bk-fs-chat-thread-section');
     if (!lmsId || !input || !thread) return;
     const q = input.value.trim();
     if (!q) return;
     input.value = '';
     input.disabled = true;
 
+    // Reveal the thread section on first message and scroll it into view.
+    if (threadSection && threadSection.style.display === 'none') {
+        threadSection.style.display = '';
+        threadSection.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+
     thread.insertAdjacentHTML('beforeend', `<div class="bk-msg bk-msg-user">${esc(q)}</div>`);
     const tid = `bk-fs-pending-${Date.now()}`;
     thread.insertAdjacentHTML('beforeend',
         `<div class="bk-msg bk-msg-agent" id="${tid}"><i class="ph-duotone ph-circle-notch brightspace-spin"></i> Thinking…</div>`);
-    thread.scrollTop = thread.scrollHeight;
+    const body = document.getElementById('bk-asg-fs-body');
+    if (body) body.scrollTop = body.scrollHeight;
 
     const history = (_bkAsgHistory[lmsId] || []).slice(-6);
     try {
