@@ -151,7 +151,13 @@ async def assignment_insights(lms_id: str, request: Request):
                    a.summary AS summary, a.material_kind AS kind,
                    a.prerequisites AS prerequisites,
                    a.learning_objectives AS objectives,
-                   a.processed_at AS processed_at
+                   a.processed_at AS processed_at,
+                   a.synthesized AS synthesized,
+                   a.completed_at AS completed_at,
+                   coalesce(a.notepad_text, '') AS notepad_text,
+                   coalesce(a.objectives_done, []) AS objectives_done,
+                   a.submission_score AS submission_score,
+                   a.submission_workflow AS submission_workflow
             """,
             email=email, lid=lms_id,
         ).single()
@@ -656,6 +662,59 @@ def _build_top_references(email: str, lms_id: str) -> list[dict]:
             "score": min(0.95, shared / 10.0 + 0.4),
         })
     return out[:8]
+
+
+# ---------------------------------------------------------------------------
+# Completion — student-driven "I'm done with this" flag.  Mastery progress
+# (per-objective checkboxes) is intentionally kept client-side in
+# localStorage; only the final completion state is server-authoritative
+# so it shows up across devices and on the dashboard tree.
+# ---------------------------------------------------------------------------
+
+class AssignmentCompleteRequest(BaseModel):
+    completed: bool = True
+    notepad_text: str | None = None
+    objectives_done: list[int] | None = None  # indices of mastered objectives
+
+
+@router.post("/lms/assignment/{lms_id}/complete")
+async def assignment_complete(lms_id: str, body: AssignmentCompleteRequest, request: Request):
+    """Mark the assignment as complete (or revert) and snapshot the
+    student's notepad text + which objectives they've mastered.
+
+    Idempotent — safe to call repeatedly with body.completed=true."""
+    from datetime import datetime, timezone
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    driver = get_neo4j()
+    with driver.session() as s:
+        r = s.run(
+            """
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+            SET a.completed_at = CASE WHEN $completed THEN $now ELSE null END,
+                a.completed_by_student = $completed,
+                a.notepad_text = coalesce($notepad, a.notepad_text),
+                a.objectives_done = coalesce($obj_done, a.objectives_done)
+            RETURN a.completed_at AS completed_at,
+                   coalesce(a.notepad_text, '') AS notepad_text,
+                   coalesce(a.objectives_done, []) AS objectives_done
+            """,
+            e=email, lid=lms_id,
+            completed=body.completed,
+            now=datetime.now(timezone.utc).isoformat(),
+            notepad=body.notepad_text,
+            obj_done=body.objectives_done,
+        ).single()
+    if not r:
+        raise HTTPException(404, "Assignment not found")
+    return {
+        "ok": True,
+        "completed_at": r["completed_at"],
+        "notepad_text": r["notepad_text"],
+        "objectives_done": r["objectives_done"],
+    }
 
 
 # ---------------------------------------------------------------------------

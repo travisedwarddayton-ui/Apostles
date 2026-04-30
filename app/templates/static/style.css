@@ -3380,71 +3380,230 @@ body.bk-fs-locked { overflow: hidden; }
     .bk-asg-fs-chat-bar { padding: 0.6rem 0.85rem calc(0.6rem + env(safe-area-inset-bottom)); }
 }
 
-/* Learning objectives as clickable practice steps */
-.bk-fs-objectives {
-    display: flex; flex-direction: column; gap: 0.45rem;
-}
-.bk-fs-obj {
-    display: flex; align-items: center; gap: 0.7rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-    border-radius: 10px;
-    padding: 0.7rem 0.85rem;
+/* PLAN section — the briefing as the first thing the student sees */
+.bk-fs-plan { background: rgba(124, 92, 255, 0.06); border-color: rgba(124, 92, 255, 0.20); }
+.bk-fs-plan-body {
+    font-size: 0.92rem; line-height: 1.65;
     color: rgba(255, 255, 255, 0.88);
-    font: inherit; font-size: 0.85rem; line-height: 1.4;
+}
+
+/* MASTERY checklist with progress bar */
+.bk-fs-mastery-counter {
+    margin-left: auto;
+    font-size: 0.72rem; font-weight: 700;
+    color: #6ee7b7;
+    background: rgba(110, 231, 183, 0.12);
+    padding: 2px 8px;
+    border-radius: 999px;
+    letter-spacing: 0.02em;
+}
+.bk-fs-progress {
+    height: 6px;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 0.4rem;
+}
+.bk-fs-progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #6ee7b7, #b9a8ff);
+    border-radius: 999px;
+    transition: width 0.3s ease;
+}
+.bk-fs-objectives {
+    display: flex; flex-direction: column; gap: 0.4rem;
+}
+.bk-fs-obj-row {
+    display: flex; align-items: stretch;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 9px;
+    overflow: hidden;
+    transition: background 0.15s, border-color 0.15s, opacity 0.2s;
+}
+.bk-fs-obj-row.done {
+    opacity: 0.55;
+    background: rgba(110, 231, 183, 0.06);
+    border-color: rgba(110, 231, 183, 0.20);
+}
+.bk-fs-obj-row.done .bk-fs-obj-text { text-decoration: line-through; color: rgba(255, 255, 255, 0.55); }
+.bk-fs-obj-check {
+    background: transparent;
+    border: none;
+    padding: 0.55rem 0.7rem;
+    cursor: pointer;
+    color: rgba(255, 255, 255, 0.45);
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    transition: background 0.15s, color 0.15s;
+    flex-shrink: 0;
+}
+.bk-fs-obj-check:hover { background: rgba(255, 255, 255, 0.04); color: rgba(255, 255, 255, 0.85); }
+.bk-fs-obj-row.done .bk-fs-obj-check { color: #6ee7b7; }
+.bk-fs-obj-check i { font-size: 1.15rem; }
+.bk-fs-obj-body {
+    flex: 1;
+    background: transparent;
+    border: none;
+    padding: 0.6rem 0.85rem;
+    color: rgba(255, 255, 255, 0.88);
+    font: inherit; font-size: 0.86rem; line-height: 1.4;
     text-align: left;
     cursor: pointer;
-    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    display: flex; align-items: center; gap: 0.5rem;
+    min-width: 0;
+    transition: background 0.15s;
 }
-.bk-fs-obj:hover {
-    background: rgba(124, 92, 255, 0.10);
-    border-color: rgba(124, 92, 255, 0.40);
-}
-.bk-fs-obj:active { transform: translateX(1px); }
-.bk-fs-obj-mark {
-    font-size: 1.1rem;
-    color: rgba(255, 255, 255, 0.35);
-    flex-shrink: 0;
-    transition: color 0.2s;
-}
-.bk-fs-obj-mark.bk-fs-obj-active { color: #6ee7b7; }
+.bk-fs-obj-body:hover { background: rgba(124, 92, 255, 0.10); }
 .bk-fs-obj-text { flex: 1; min-width: 0; }
 .bk-fs-obj-go {
-    font-size: 0.72rem; font-weight: 600;
+    font-size: 0.7rem; font-weight: 600;
     color: #b9a8ff;
     flex-shrink: 0;
-    display: inline-flex; align-items: center; gap: 0.25rem;
+    display: inline-flex; align-items: center; gap: 0.2rem;
     opacity: 0;
     transition: opacity 0.15s;
 }
-.bk-fs-obj:hover .bk-fs-obj-go { opacity: 1; }
+.bk-fs-obj-body:hover .bk-fs-obj-go { opacity: 1; }
 
 /* Concepts cloud — clickable */
 .bk-chip-clickable { cursor: pointer; transition: background 0.15s; }
 .bk-chip-clickable:hover { background: rgba(124, 92, 255, 0.18); }
 
-/* Notepad — student writes their actual work */
-.bk-fs-notepad-section { background: rgba(110, 231, 183, 0.04); border-color: rgba(110, 231, 183, 0.15); }
+/* YOUR WORK — centerpiece of the viewport */
+.bk-fs-notepad-section {
+    background: rgba(110, 231, 183, 0.04);
+    border-color: rgba(110, 231, 183, 0.15);
+}
+.bk-fs-notepad-section.completed {
+    background: rgba(110, 231, 183, 0.10);
+    border-color: rgba(110, 231, 183, 0.40);
+}
+.bk-fs-save-status {
+    margin-left: auto;
+    font-size: 0.7rem;
+    color: rgba(255, 255, 255, 0.45);
+    font-style: italic;
+}
 .bk-fs-notepad {
     width: 100%;
-    min-height: 140px;
-    background: rgba(0, 0, 0, 0.20);
+    min-height: 220px;
+    background: rgba(0, 0, 0, 0.22);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    padding: 0.7rem 0.85rem;
+    border-radius: 10px;
+    padding: 0.85rem 1rem;
     color: rgba(255, 255, 255, 0.92);
-    font: inherit; font-size: 0.88rem; line-height: 1.55;
+    font: inherit; font-size: 0.92rem; line-height: 1.6;
     resize: vertical;
     outline: none;
     transition: border-color 0.15s, background 0.15s;
 }
 .bk-fs-notepad:focus {
-    border-color: rgba(110, 231, 183, 0.45);
-    background: rgba(0, 0, 0, 0.30);
+    border-color: rgba(110, 231, 183, 0.50);
+    background: rgba(0, 0, 0, 0.34);
 }
+.bk-fs-complete-row {
+    display: flex; align-items: center; gap: 0.85rem;
+    flex-wrap: wrap;
+    margin-top: 0.4rem;
+}
+.bk-fs-complete-btn {
+    display: inline-flex; align-items: center; gap: 0.55rem;
+    background: rgba(110, 231, 183, 0.10);
+    border: 1.5px solid rgba(110, 231, 183, 0.30);
+    color: #d4f5e3;
+    padding: 0.65rem 1rem;
+    border-radius: 10px;
+    font: inherit; font-size: 0.86rem; font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+.bk-fs-complete-btn:hover {
+    background: rgba(110, 231, 183, 0.20);
+    border-color: rgba(110, 231, 183, 0.55);
+}
+.bk-fs-complete-btn:active { transform: translateY(1px); }
+.bk-fs-complete-btn:disabled { opacity: 0.6; cursor: wait; }
+.bk-fs-complete-btn.is-complete {
+    background: rgba(110, 231, 183, 0.30);
+    border-color: #6ee7b7;
+    color: #ffffff;
+}
+.bk-fs-complete-btn i { font-size: 1.15rem; }
+.bk-fs-complete-when {
+    font-size: 0.74rem;
+    color: rgba(255, 255, 255, 0.55);
+}
+
 .bk-fs-notepad-actions {
     display: flex; flex-wrap: wrap; gap: 0.5rem;
 }
+
+/* REFERENCES — collapsed accordion */
+.bk-fs-refs-toggle {
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 0.4rem 0;
+    color: rgba(255, 255, 255, 0.78);
+    font: inherit; font-size: 0.85rem; font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+    display: flex; align-items: center; gap: 0.55rem;
+    letter-spacing: 0.01em;
+    transition: color 0.15s;
+}
+.bk-fs-refs-toggle:hover { color: rgba(255, 255, 255, 0.95); }
+.bk-fs-refs-toggle i:first-child { font-size: 1.05rem; color: #b9a8ff; }
+.bk-fs-refs-caret {
+    margin-left: auto;
+    font-size: 0.95rem;
+    color: rgba(255, 255, 255, 0.45);
+    transition: transform 0.2s;
+}
+.bk-fs-refs-list {
+    display: flex; flex-direction: column;
+    margin-top: 0.6rem;
+}
+
+/* QUICK PROMPT BAR — above the chat input */
+.bk-asg-fs-quick {
+    display: flex; gap: 0.4rem;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-bottom: 0.55rem;
+    max-width: 920px; width: 100%; margin-left: auto; margin-right: auto;
+    padding-bottom: 2px;
+}
+.bk-asg-fs-quick::-webkit-scrollbar { height: 0; }
+.bk-fs-quick-btn {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    background: rgba(124, 92, 255, 0.14);
+    border: 1px solid rgba(124, 92, 255, 0.30);
+    color: #d6c8ff;
+    padding: 0.45rem 0.75rem;
+    border-radius: 999px;
+    font: inherit; font-size: 0.75rem; font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s, border-color 0.15s;
+    white-space: nowrap;
+}
+.bk-fs-quick-btn:hover {
+    background: rgba(124, 92, 255, 0.28);
+    border-color: rgba(124, 92, 255, 0.55);
+}
+.bk-fs-quick-btn i { font-size: 0.95rem; }
+
+/* Tree row — completed assignment shows a check fat */
+.brightspace-asgn-rag.rag-complete {
+    background: #6ee7b7;
+    color: #0d2818;
+    width: 14px; height: 14px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 4px;
+    box-shadow: 0 0 6px rgba(110, 231, 183, 0.5);
+}
+.brightspace-asgn-rag.rag-complete i { font-size: 9px; font-weight: 900; }
 .bk-fs-action-btn {
     display: inline-flex; align-items: center; gap: 0.45rem;
     background: rgba(124, 92, 255, 0.18);

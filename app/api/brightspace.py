@@ -186,6 +186,7 @@ async def get_course_detail(lms_id: str, request: Request):
                     processed_at: a.processed_at,
                     submission_score: a.submission_score,
                     submission_workflow: a.submission_workflow,
+                    completed_at: a.completed_at,
                     concept_count: concept_count
                 } END
             ) AS assignments
@@ -214,6 +215,7 @@ async def get_course_detail(lms_id: str, request: Request):
                    a.processed_at AS processed_at,
                    a.submission_score AS submission_score,
                    a.submission_workflow AS submission_workflow,
+                   a.completed_at AS completed_at,
                    concept_count
             ORDER BY a.due_date ASC
             """,

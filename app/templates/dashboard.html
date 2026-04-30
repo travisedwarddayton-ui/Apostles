@@ -208,9 +208,23 @@
                 </div>
             </main>
             <footer class="bk-asg-fs-chat-bar">
+                <div class="bk-asg-fs-quick" id="bk-asg-fs-quick">
+                    <button class="bk-fs-quick-btn" onclick="brightspaceFsReviewWork(_bkFsActive)" title="Send your draft to the coach for review">
+                        <i class="ph-duotone ph-check-circle"></i> Review my work
+                    </button>
+                    <button class="bk-fs-quick-btn" onclick="brightspaceFsQuizMe(_bkFsActive)" title="Coach asks you focused questions">
+                        <i class="ph-duotone ph-question"></i> Quiz me
+                    </button>
+                    <button class="bk-fs-quick-btn" onclick="brightspaceFsExplainPlan(_bkFsActive)" title="See a step-by-step worked example">
+                        <i class="ph-duotone ph-lightbulb"></i> Worked example
+                    </button>
+                    <button class="bk-fs-quick-btn" onclick="brightspaceFsHint(_bkFsActive)" title="Just one nudge in the right direction">
+                        <i class="ph-duotone ph-magic-wand"></i> Hint
+                    </button>
+                </div>
                 <form class="bk-asg-fs-chat-form" id="bk-asg-fs-chat-form" onsubmit="brightspaceFsAsk(event)">
                     <input id="bk-asg-fs-chat-input" type="text"
-                           placeholder="Ask about this assignment, walk through a problem, get a quiz…"
+                           placeholder="Or ask anything specific about this assignment…"
                            autocomplete="off" />
                     <button type="submit" class="bk-asg-chat-send"><i class="ph-duotone ph-paper-plane-tilt"></i></button>
                 </form>
@@ -2337,13 +2351,15 @@ function brightspaceAssignmentRow(a) {
     const due = a.due_date ? `<span class="brightspace-asgn-due">${fmtLmsDate(a.due_date)}</span>` : '';
     const pts = a.points ? `<span class="brightspace-asgn-pts">${a.points}pts</span>` : '';
 
-    // RAG-readiness dot — green if Qwen extracted real content, amber if
-    // we synthesized from the title (still chat-able), grey if not yet.
+    // RAG-readiness / completion indicator.  Completed assignments win —
+    // ✓ check overrides the readiness dot.
     let ragBadge = '';
-    if (a.has_summary && !a.synthesized) {
-        ragBadge = `<span class="brightspace-asgn-rag rag-real" title="Ready to chat — full semantic extraction"></span>`;
+    if (a.completed_at) {
+        ragBadge = `<span class="brightspace-asgn-rag rag-complete" title="You marked this complete"><i class="ph-duotone ph-check-fat"></i></span>`;
+    } else if (a.has_summary && !a.synthesized) {
+        ragBadge = `<span class="brightspace-asgn-rag rag-real" title="Ready to coach — full semantic extraction"></span>`;
     } else if (a.has_summary && a.synthesized) {
-        ragBadge = `<span class="brightspace-asgn-rag rag-synth" title="Ready to chat — synthesized from title + course context (no native description)"></span>`;
+        ragBadge = `<span class="brightspace-asgn-rag rag-synth" title="Ready to coach — synthesized from title + course context (no native description)"></span>`;
     } else if (a.processed_at) {
         ragBadge = `<span class="brightspace-asgn-rag rag-empty" title="Processed but had no content"></span>`;
     } else {
@@ -2736,80 +2752,90 @@ function brightspaceFsRender(resData, insData, lmsId) {
             </div>
         </section>`;
 
-    if (a.description && a.description.trim()) {
-        body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>Assignment brief</span></div>
-            <div class="brightspace-resource-description">${a.description}</div>
-        </section>`;
-    } else if (ins.summary) {
-        body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-text-align-left"></i> <span>What this is</span></div>
-            <div class="bk-asg-summary">${esc(ins.summary)}</div>
-        </section>`;
-    }
+    // Linear flow: 1) PLAN  2) MASTERY  3) YOUR WORK  4) REFERENCES.
+    // No duplicate sections.  Notepad is the visual centerpiece.
 
-    // Learning objectives become actionable practice steps.  Each click
-    // seeds the AI tutor with a Socratic prompt for that specific objective.
-    if ((ins.objectives || []).length) {
-        body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-target"></i> <span>What you need to know — click any to practice</span></div>
+    // 1. PLAN — the briefing.  A simple intro panel that auto-fills with
+    // the agent's plan as soon as the briefing endpoint resolves.
+    body += `<section class="bk-asg-fs-section bk-fs-plan">
+        <div class="bk-asg-fs-section-head">
+            <i class="ph-duotone ph-map-trifold"></i> <span>Your study plan</span>
+            ${ins.synthesized ? '<span class="bk-asg-synth" title="No native description on Canvas — Dio inferred this from the title and course context.">synthesized</span>' : ''}
+        </div>
+        <div class="bk-fs-plan-body" id="bk-asg-fs-briefing">
+            <i class="ph-duotone ph-circle-notch brightspace-spin"></i> Building your plan…
+        </div>
+    </section>`;
+
+    // 2. MASTERY — objectives as a checklist with progress bar.  Click
+    // the checkbox to mark mastered (cosmetic).  Click the row body to
+    // practice that objective with the coach.
+    const objectives = ins.objectives || [];
+    const synthesizedAsg = !!ins.synthesized;
+    const completedAt = ins.completed_at;
+    if (objectives.length) {
+        const masteryKey = `bk-mastery-${lmsId}`;
+        let mastered = [];
+        try { mastered = JSON.parse(localStorage.getItem(masteryKey) || '[]'); } catch (_) {}
+        // Merge server-side objectives_done if any
+        const serverDone = ins.objectives_done || [];
+        if (serverDone.length) mastered = Array.from(new Set([...mastered, ...serverDone]));
+        const pct = Math.round((mastered.length / objectives.length) * 100);
+        body += `<section class="bk-asg-fs-section bk-fs-mastery">
+            <div class="bk-asg-fs-section-head">
+                <i class="ph-duotone ph-target"></i>
+                <span>Mastery</span>
+                <span class="bk-fs-mastery-counter" id="bk-fs-mastery-counter">${mastered.length} of ${objectives.length}</span>
+            </div>
+            <div class="bk-fs-progress"><div class="bk-fs-progress-fill" id="bk-fs-progress-fill" style="width:${pct}%"></div></div>
             <div class="bk-fs-objectives">`;
-        ins.objectives.forEach((o, i) => {
-            body += `<button class="bk-fs-obj" data-idx="${i}" onclick="brightspaceFsPractice('${esc(lmsId)}', ${JSON.stringify(o)}, this)">
-                <i class="ph-duotone ph-circle bk-fs-obj-mark"></i>
-                <span class="bk-fs-obj-text">${esc(o)}</span>
-                <span class="bk-fs-obj-go"><i class="ph-duotone ph-arrow-right"></i> Practice</span>
-            </button>`;
+        objectives.forEach((o, i) => {
+            const isDone = mastered.includes(i);
+            body += `<div class="bk-fs-obj-row${isDone ? ' done' : ''}" data-idx="${i}">
+                <button class="bk-fs-obj-check" onclick="brightspaceFsToggleMastery('${esc(lmsId)}', ${i})" title="Mark mastered">
+                    <i class="ph-duotone ${isDone ? 'ph-check-square' : 'ph-square'}"></i>
+                </button>
+                <button class="bk-fs-obj-body" onclick="brightspaceFsPractice('${esc(lmsId)}', ${JSON.stringify(o)}, this)">
+                    <span class="bk-fs-obj-text">${esc(o)}</span>
+                    <span class="bk-fs-obj-go">Practice <i class="ph-duotone ph-arrow-right"></i></span>
+                </button>
+            </div>`;
         });
         body += `</div></section>`;
     }
 
-    if ((ins.prerequisites || []).length || insightsConcepts.length) {
-        body += `<section class="bk-asg-fs-section bk-fs-context">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-graph"></i> <span>Background context</span></div>`;
-        if ((ins.prerequisites || []).length) {
-            body += `<div class="bk-section-label">You should already know</div><div class="bk-objectives">`;
-            ins.prerequisites.forEach(p => { body += `<span class="bk-obj">${esc(p)}</span>`; });
-            body += `</div>`;
-        }
-        if (insightsConcepts.length) {
-            body += `<div class="bk-section-label">Concepts in play</div><div class="bk-concept-cloud">`;
-            insightsConcepts.forEach(c => {
-                body += `<span class="bk-chip bk-chip-clickable" title="${esc(c.description || '')}" onclick="brightspaceFsAskConcept(${JSON.stringify(c.name)})">${esc(c.name)}</span>`;
-            });
-            body += `</div>`;
-        }
-        body += `</section>`;
-    }
-
-    // Notepad — student writes their actual work here.  AI can review it,
-    // generate quiz questions, or walk through corrections.  Persisted in
-    // localStorage keyed by lms_id so it survives reloads.
-    body += `<section class="bk-asg-fs-section bk-fs-notepad-section">
-        <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-pencil-line"></i> <span>Your work</span></div>
+    // 3. YOUR WORK — centerpiece.  Big notepad + Mark Complete button.
+    const isComplete = !!completedAt;
+    body += `<section class="bk-asg-fs-section bk-fs-notepad-section${isComplete ? ' completed' : ''}">
+        <div class="bk-asg-fs-section-head">
+            <i class="ph-duotone ph-pencil-line"></i>
+            <span>Your work</span>
+            <span class="bk-fs-save-status" id="bk-fs-save-status">${ins.notepad_text ? 'Saved' : 'Empty'}</span>
+        </div>
         <textarea id="bk-asg-fs-notepad" class="bk-fs-notepad"
-                  placeholder="Sketch your answer here.  When ready, click 'Review my work' below and the coach will walk through it with you."
-                  oninput="brightspaceFsSaveNotepad('${esc(lmsId)}')"></textarea>
-        <div class="bk-fs-notepad-actions">
-            <button class="bk-fs-action-btn" onclick="brightspaceFsReviewWork('${esc(lmsId)}')">
-                <i class="ph-duotone ph-check-circle"></i> Review my work
+                  placeholder="Sketch your answer here. Use the buttons below the chat or just talk to the coach — they'll quiz you, review drafts, and walk through hard parts."
+                  oninput="brightspaceFsSaveNotepad('${esc(lmsId)}')">${esc(ins.notepad_text || '')}</textarea>
+        <div class="bk-fs-complete-row">
+            <button class="bk-fs-complete-btn ${isComplete ? 'is-complete' : ''}" id="bk-fs-complete-btn"
+                    onclick="brightspaceFsToggleComplete('${esc(lmsId)}')">
+                <i class="ph-duotone ${isComplete ? 'ph-check-circle' : 'ph-circle'}"></i>
+                <span id="bk-fs-complete-label">${isComplete ? 'Marked complete · click to undo' : 'Mark this work complete'}</span>
             </button>
-            <button class="bk-fs-action-btn" onclick="brightspaceFsQuizMe('${esc(lmsId)}')">
-                <i class="ph-duotone ph-question"></i> Quiz me
-            </button>
-            <button class="bk-fs-action-btn" onclick="brightspaceFsExplainPlan('${esc(lmsId)}')">
-                <i class="ph-duotone ph-lightbulb"></i> Show me a worked example
-            </button>
+            ${isComplete && completedAt ? `<span class="bk-fs-complete-when">on ${fmtLmsDate(completedAt)}</span>` : ''}
         </div>
     </section>`;
 
-    // Reference materials — click to expand inline content.  No external
-    // links — text is served from cached :LMSChunk nodes.
+    // 4. REFERENCES — collapsed accordion.  Click to expand the list,
+    // click any item to expand cached content inline.  No external links.
     const resources = resData.resources || [];
     if (resources.length) {
-        body += `<section class="bk-asg-fs-section">
-            <div class="bk-asg-fs-section-head"><i class="ph-duotone ph-books"></i> <span>Reference materials (${resources.length}) — click to read inline</span></div>
-            <div class="brightspace-resource-list">`;
+        body += `<section class="bk-asg-fs-section bk-fs-refs-section">
+            <button class="bk-fs-refs-toggle" onclick="brightspaceFsToggleRefsList(this)">
+                <i class="ph-duotone ph-books"></i>
+                <span>${resources.length} reference material${resources.length > 1 ? 's' : ''}</span>
+                <i class="ph-duotone ph-caret-down bk-fs-refs-caret"></i>
+            </button>
+            <div class="bk-fs-refs-list" style="display:none;">`;
         for (const r of resources) {
             const ri = insightResourcesById[r.id] || insightResourcesById[r.resource_id] || {};
             const kindChip = ri.kind ? `<span class="bk-kind bk-kind-${esc(ri.kind)}">${esc(ri.kind)}</span>` : '';
@@ -2823,7 +2849,6 @@ function brightspaceFsRender(resData, insData, lmsId) {
                             ${kindChip}
                         </div>
                         ${ri.summary ? `<div class="bk-resource-summary">${esc(ri.summary)}</div>` : ''}
-                        ${(ri.concept_names || []).length ? `<div class="bk-resource-concepts">${(ri.concept_names || []).slice(0, 5).map(c => `<span class="bk-chip-mini">${esc(c)}</span>`).join('')}</div>` : ''}
                     </div>
                     <i class="ph-duotone ph-caret-down bk-fs-ref-caret"></i>
                 </div>`;
@@ -2833,17 +2858,126 @@ function brightspaceFsRender(resData, insData, lmsId) {
 
     document.getElementById('bk-asg-fs-body').innerHTML = body;
 
-    // Restore notepad from localStorage
+    // Restore notepad from localStorage if server didn't have one (first
+    // device).  Server text wins when present.
     const np = document.getElementById('bk-asg-fs-notepad');
-    if (np) {
+    if (np && !ins.notepad_text) {
         const saved = localStorage.getItem(`bk-notepad-${lmsId}`);
         if (saved) np.value = saved;
     }
 }
 
+function brightspaceFsToggleMastery(lmsId, idx) {
+    const masteryKey = `bk-mastery-${lmsId}`;
+    let mastered = [];
+    try { mastered = JSON.parse(localStorage.getItem(masteryKey) || '[]'); } catch (_) {}
+    const i = mastered.indexOf(idx);
+    if (i >= 0) mastered.splice(i, 1); else mastered.push(idx);
+    localStorage.setItem(masteryKey, JSON.stringify(mastered));
+    // Update UI in place
+    const row = document.querySelector(`.bk-fs-obj-row[data-idx="${idx}"]`);
+    if (row) {
+        const willBeDone = mastered.includes(idx);
+        row.classList.toggle('done', willBeDone);
+        const icon = row.querySelector('.bk-fs-obj-check i');
+        if (icon) icon.className = `ph-duotone ${willBeDone ? 'ph-check-square' : 'ph-square'}`;
+    }
+    // Refresh progress
+    const total = document.querySelectorAll('.bk-fs-obj-row').length;
+    const counter = document.getElementById('bk-fs-mastery-counter');
+    const fill = document.getElementById('bk-fs-progress-fill');
+    if (counter) counter.textContent = `${mastered.length} of ${total}`;
+    if (fill) fill.style.width = `${Math.round((mastered.length / Math.max(1, total)) * 100)}%`;
+    // Sync to server in background
+    fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ completed: !!document.querySelector('.bk-fs-complete-btn.is-complete'), objectives_done: mastered }),
+    }).catch(() => {});
+}
+
+function brightspaceFsToggleRefsList(btn) {
+    const wrap = btn.closest('.bk-fs-refs-section');
+    if (!wrap) return;
+    const list = wrap.querySelector('.bk-fs-refs-list');
+    const caret = btn.querySelector('.bk-fs-refs-caret');
+    const open = list.style.display !== 'none';
+    list.style.display = open ? 'none' : '';
+    if (caret) caret.style.transform = open ? '' : 'rotate(180deg)';
+}
+
+async function brightspaceFsToggleComplete(lmsId) {
+    const btn = document.getElementById('bk-fs-complete-btn');
+    const label = document.getElementById('bk-fs-complete-label');
+    if (!btn) return;
+    const willComplete = !btn.classList.contains('is-complete');
+    btn.disabled = true;
+    const np = document.getElementById('bk-asg-fs-notepad');
+    const masteryKey = `bk-mastery-${lmsId}`;
+    let mastered = [];
+    try { mastered = JSON.parse(localStorage.getItem(masteryKey) || '[]'); } catch (_) {}
+    try {
+        const r = await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/complete`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                completed: willComplete,
+                notepad_text: np?.value || '',
+                objectives_done: mastered,
+            }),
+        });
+        if (!r.ok) throw new Error('save failed');
+        btn.classList.toggle('is-complete', willComplete);
+        const icon = btn.querySelector('i');
+        if (icon) icon.className = `ph-duotone ${willComplete ? 'ph-check-circle' : 'ph-circle'}`;
+        if (label) label.textContent = willComplete ? 'Marked complete · click to undo' : 'Mark this work complete';
+        // Visual cue on the parent section
+        document.querySelector('.bk-fs-notepad-section')?.classList.toggle('completed', willComplete);
+        // Refresh tree row to show ✓
+        if (brightspaceActiveCourse) brightspaceOpenCourse(brightspaceActiveCourse);
+    } catch (e) {
+        if (label) label.textContent = 'Save failed — try again';
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+let _bkNotepadSaveTimer = null;
 function brightspaceFsSaveNotepad(lmsId) {
     const np = document.getElementById('bk-asg-fs-notepad');
-    if (np) localStorage.setItem(`bk-notepad-${lmsId}`, np.value);
+    if (!np) return;
+    localStorage.setItem(`bk-notepad-${lmsId}`, np.value);
+    const status = document.getElementById('bk-fs-save-status');
+    if (status) status.textContent = 'Saving…';
+    clearTimeout(_bkNotepadSaveTimer);
+    _bkNotepadSaveTimer = setTimeout(async () => {
+        try {
+            // Sync to server so other devices see the work.  We don't
+            // toggle `completed` here — only the explicit Mark Complete
+            // button does that; pass the current state to keep it stable.
+            const isComplete = !!document.querySelector('.bk-fs-complete-btn.is-complete');
+            await fetch(`/api/lms/assignment/${encodeURIComponent(lmsId)}/complete`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ completed: isComplete, notepad_text: np.value }),
+            });
+            if (status) status.textContent = `Saved · ${np.value.length} chars`;
+        } catch (e) {
+            if (status) status.textContent = 'Save failed — local backup OK';
+        }
+    }, 1200);
+}
+
+function brightspaceFsHint(lmsId) {
+    if (!lmsId) return;
+    const input = document.getElementById('bk-asg-fs-chat-input');
+    if (!input) return;
+    const np = document.getElementById('bk-asg-fs-notepad');
+    const draft = (np?.value || '').trim();
+    input.value = draft
+        ? `Give me ONE specific hint for what to do next, based on what I've drafted so far. Don't reveal the full answer — just the next step.\n\nMy draft so far:\n${draft.slice(-800)}`
+        : `Give me ONE specific hint for how to start this assignment. Don't reveal the full answer — just the first concrete step.`;
+    document.getElementById('bk-asg-fs-chat-form').dispatchEvent(new Event('submit', { cancelable: true }));
 }
 
 // Send a tutoring prompt for a specific learning objective.  Auto-submits.
@@ -2960,27 +3094,10 @@ async function brightspaceFsLoadBriefing(lmsId) {
             el.innerHTML = `<span style="color:#c05050;">Couldn't build a briefing: ${esc(data.detail || data.error || ('HTTP ' + r.status))}</span>`;
             return;
         }
-        let html = `<div class="bk-msg-body">${esc(data.opening_message || '').replace(/\n/g, '<br>')}</div>`;
-        if (data.top_references && data.top_references.length) {
-            html += `<div class="bk-asg-refs">
-                <div class="bk-asg-refs-label">📚 Key references for this work</div>`;
-            data.top_references.forEach(ref => {
-                const kindChip = ref.kind ? `<span class="bk-kind bk-kind-${esc(ref.kind)}">${esc(ref.kind)}</span>` : '';
-                // No external link — clicking the row asks the coach to walk
-                // through the material instead.  Keeps the student in flow.
-                html += `<div class="bk-asg-ref" onclick="brightspaceFsAskAboutRef(${JSON.stringify(ref.title)})">
-                    <div class="bk-asg-ref-row">
-                        ${kindChip}
-                        <span class="bk-asg-ref-title">${esc(ref.title)}</span>
-                        <span class="bk-asg-ref-action">Discuss →</span>
-                    </div>
-                    ${ref.preview ? `<div class="bk-asg-ref-preview">${esc(ref.preview)}</div>` : ''}
-                    <div class="bk-asg-ref-reason">${esc(ref.reason || '')}</div>
-                </div>`;
-            });
-            html += `</div>`;
-        }
-        el.innerHTML = html;
+        // Plan section — just the message text.  References live in their
+        // own collapsed section at the bottom; no duplication.
+        el.innerHTML = `<div class="bk-msg-body">${esc(data.opening_message || '').replace(/\n/g, '<br>')}</div>`;
+        // Seed the chat history so follow-up questions have context.
         _bkAsgHistory[lmsId] = [{ role: 'assistant', content: data.opening_message || '' }];
     } catch (e) {
         el.innerHTML = `<span style="color:#c05050;">Network error building briefing.</span>`;
