@@ -3386,6 +3386,55 @@ body.bk-fs-locked { overflow: hidden; }
     font-size: 0.92rem; line-height: 1.65;
     color: rgba(255, 255, 255, 0.88);
 }
+.bk-fs-plan-objectives {
+    margin-top: 0.6rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.bk-fs-plan-objectives .bk-section-label {
+    font-size: 0.72rem; font-weight: 700;
+    color: rgba(255, 255, 255, 0.7);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 0.35rem;
+}
+.bk-fs-plan-objectives .bk-asg-objectives {
+    margin: 0; padding-left: 1.1rem;
+    font-size: 0.85rem; line-height: 1.55;
+    color: rgba(255, 255, 255, 0.78);
+}
+.bk-fs-plan-objectives .bk-asg-objectives li { margin-bottom: 3px; }
+
+.bk-fs-deepplan-btn {
+    margin-top: 0.5rem;
+    align-self: flex-start;
+    background: rgba(124, 92, 255, 0.18);
+    border: 1px solid rgba(124, 92, 255, 0.40);
+    color: #d6c8ff;
+    font: inherit; font-size: 0.78rem; font-weight: 600;
+    padding: 0.5rem 0.95rem;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    transition: background 0.15s;
+}
+.bk-fs-deepplan-btn:hover { background: rgba(124, 92, 255, 0.32); }
+.bk-fs-deepplan-btn i { font-size: 1rem; }
+
+/* References — auto-expanded list with counter */
+.bk-fs-refs-counter {
+    margin-left: auto;
+    font-size: 0.72rem; font-weight: 600;
+    color: rgba(255, 255, 255, 0.5);
+    letter-spacing: 0.02em;
+}
+.bk-fs-refs-list { display: flex; flex-direction: column; }
+.bk-fs-refs-loading, .bk-fs-refs-empty {
+    padding: 0.85rem 0.4rem;
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 0.82rem;
+    display: flex; align-items: center; gap: 0.4rem;
+}
 
 /* MASTERY checklist with progress bar */
 .bk-fs-mastery-counter {

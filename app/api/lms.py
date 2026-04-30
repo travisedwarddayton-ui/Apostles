@@ -432,6 +432,18 @@ async def assignment_chat(lms_id: str, body: AssignmentChatRequest, request: Req
 # an empty prompt.
 # ---------------------------------------------------------------------------
 
+@router.get("/lms/assignment/{lms_id}/references")
+async def assignment_references(lms_id: str, request: Request):
+    """Fast endpoint: return the ranked list of relevant materials for an
+    assignment WITHOUT calling Qwen.  Used by the viewport to render
+    references immediately so the student isn't waiting on the LLM."""
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    refs = _build_top_references(email, lms_id)
+    return {"ok": True, "references": refs}
+
+
 @router.post("/lms/assignment/{lms_id}/briefing")
 async def assignment_briefing(lms_id: str, request: Request):
     """Generate the opening agent message for an assignment.
