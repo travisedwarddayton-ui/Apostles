@@ -858,99 +858,114 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 8000);
 });
 
+// Map agent → which top-level view it owns.  Anything not listed here
+// falls back to the generic chat (chat-thread + chat-form).  Adding a
+// new agent view = one new entry here, no other code paths to touch.
+const AGENT_VIEW_MAP = {
+    calendar_agent:   { view: 'cal-view',         display: 'flex', init: () => calInit() },
+    brightspace_agent:{ view: 'brightspace-view', display: '',     init: () => brightspaceInit() },
+    study_coach:      { view: 'coach-view',       display: 'flex', init: () => coachInit() },
+    assistant:        { view: 'dio-view',         display: 'flex', init: () => dioInit() },
+    syllabus_agent:   { view: 'syl-view',         display: 'flex', init: () => sylInit() },
+};
+const AGENT_VIEW_IDS = Array.from(new Set(Object.values(AGENT_VIEW_MAP).map(v => v.view)));
+
+// Hooks that any agent view can register if it owns timers / pollers /
+// modals that need cleanup on switch-away.  Each entry is a {agent, fn}.
+const _agentTeardown = [];
+function registerAgentTeardown(agentId, fn) {
+    _agentTeardown.push({ agentId, fn });
+}
+
+function _cleanupBeforeSwitch() {
+    // Close any open full-screen overlays so they don't bleed across views.
+    document.getElementById('bk-asg-fullscreen')?.classList.remove('open');
+    document.getElementById('syl-fs')?.classList.remove('open');
+    document.getElementById('syl-fs')?.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('bk-fs-locked', 'syl-fs-locked');
+
+    // Tear down dynamically-created modals.
+    document.getElementById('bk-file-viewer')?.remove();
+    const dioModalMount = document.getElementById('dio-modal-mount');
+    if (dioModalMount) dioModalMount.innerHTML = '';
+
+    // Stop the dio alignment poller if running.
+    if (typeof _dioAlignmentPollHandle !== 'undefined' && _dioAlignmentPollHandle) {
+        clearInterval(_dioAlignmentPollHandle);
+        _dioAlignmentPollHandle = null;
+    }
+
+    // ESC-close listener registered by sylOpen — drop it so it doesn't stack.
+    if (typeof _sylEscClose === 'function') {
+        document.removeEventListener('keydown', _sylEscClose);
+    }
+
+    // Anything else any view registered (e.g. brightspace knowledge poll
+    // would register itself via registerAgentTeardown when implemented).
+    for (const { fn } of _agentTeardown) {
+        try { fn(); } catch (_) { /* best effort */ }
+    }
+}
+
 function switchAgent(btn) {
+    if (!btn) return;
+    const agentId = btn.dataset.agent;
+    if (!agentId) return;
+
+    // No-op if user clicked the already-active agent.
+    if (currentAgent === agentId && btn.classList.contains('active')) {
+        document.getElementById('chat-input')?.focus();
+        return;
+    }
+
+    // 1. Cleanup whatever the previous agent left running / open.
+    _cleanupBeforeSwitch();
+
+    // 2. Save the previous chat thread before we wipe the DOM.
+    const thread = document.getElementById('chat-thread');
+    if (thread) threadCache[currentAgent] = thread.innerHTML;
+
+    // 3. Active state on the sidebar.
     document.querySelectorAll('.agent-item').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
 
-    const thread = document.getElementById('chat-thread');
-
-    // Save current thread to cache before switching
-    threadCache[currentAgent] = thread.innerHTML;
-
-    const agentId = btn.dataset.agent;
+    // 4. Update header chrome.
     currentAgent = agentId;
     const agent = AGENTS[agentId];
-
     document.getElementById('chat-agent-icon').innerHTML = phIcon(agent.phosphor);
-    
     document.getElementById('chat-agent-name').textContent = agent.name;
     document.getElementById('chat-agent-hint').textContent = agent.hint;
 
-    // Toggle between views: chat, calendar, brightspace
-    const calView = document.getElementById('cal-view');
-    const brightspaceView = document.getElementById('brightspace-view');
+    // 5. Hide every dedicated agent view + the cal-active class.
+    AGENT_VIEW_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+    document.getElementById('cal-view')?.classList.remove('cal-active');
+
     const chatThread = document.getElementById('chat-thread');
-    const chatForm = document.getElementById('chat-form');
+    const chatForm   = document.getElementById('chat-form');
 
-    // Hide all primary views by default — each branch below re-shows the
-    // one it owns.  This keeps switching idempotent: leaving Study Coach
-    // for SpartanLearn (or any other agent) drops the coach view too.
-    const coachView = document.getElementById('coach-view');
-    const dioView = document.getElementById('dio-view');
-    if (coachView) coachView.style.display = 'none';
-    if (dioView) dioView.style.display = 'none';
-
-    if (agentId === 'calendar_agent') {
-        calView.style.display = '';
-        calView.classList.add('cal-active');
-        brightspaceView.style.display = 'none';
-        chatThread.style.display = 'none';
-        chatForm.style.display = 'none';
-        calInit();
+    // 6. Show the view this agent owns (if any), or fall back to chat.
+    const owned = AGENT_VIEW_MAP[agentId];
+    if (owned) {
+        const el = document.getElementById(owned.view);
+        if (el) el.style.display = owned.display;
+        if (owned.view === 'cal-view') document.getElementById('cal-view')?.classList.add('cal-active');
+        if (chatThread) chatThread.style.display = 'none';
+        if (chatForm)   chatForm.style.display = 'none';
+        try { owned.init?.(); } catch (e) { console.warn('agent init failed', agentId, e); }
         return;
-    } else if (agentId === 'brightspace_agent') {
-        brightspaceView.style.display = '';
-        calView.style.display = 'none';
-        calView.classList.remove('cal-active');
-        chatThread.style.display = 'none';
-        chatForm.style.display = 'none';
-        brightspaceInit();
-        return;
-    } else if (agentId === 'study_coach') {
-        if (coachView) coachView.style.display = 'flex';
-        calView.style.display = 'none';
-        calView.classList.remove('cal-active');
-        brightspaceView.style.display = 'none';
-        chatThread.style.display = 'none';
-        chatForm.style.display = 'none';
-        coachInit();
-        return;
-    } else if (agentId === 'assistant') {
-        if (dioView) dioView.style.display = 'flex';
-        calView.style.display = 'none';
-        calView.classList.remove('cal-active');
-        brightspaceView.style.display = 'none';
-        chatThread.style.display = 'none';
-        chatForm.style.display = 'none';
-        dioInit();
-        return;
-    } else if (agentId === 'syllabus_agent') {
-        const sylView = document.getElementById('syl-view');
-        if (sylView) sylView.style.display = 'flex';
-        calView.style.display = 'none';
-        calView.classList.remove('cal-active');
-        brightspaceView.style.display = 'none';
-        chatThread.style.display = 'none';
-        chatForm.style.display = 'none';
-        sylInit();
-        return;
-    } else {
-        // Hide syl-view if the user came back from it
-        const sylView = document.getElementById('syl-view');
-        if (sylView) sylView.style.display = 'none';
-        calView.style.display = 'none';
-        calView.classList.remove('cal-active');
-        brightspaceView.style.display = 'none';
-        chatThread.style.display = '';
-        chatForm.style.display = '';
     }
 
-    // Restore from cache if we have a previous conversation
+    // 7. Generic chat agent path.
+    if (chatThread) chatThread.style.display = '';
+    if (chatForm)   chatForm.style.display = '';
+
     if (threadCache[agentId]) {
         thread.innerHTML = threadCache[agentId];
         thread.scrollTop = thread.scrollHeight;
     } else if (agentId === 'email_agent') {
-        // Email agent: stream the tiered CEO briefing from /api/email/inbox/stream
         thread.innerHTML = '';
         renderCEOBriefing();
     } else if (agent.greeting) {
@@ -961,11 +976,10 @@ function switchAgent(btn) {
                     <span class="msg-sender">${agent.name} Agent</span>
                     <p>${agent.greeting}</p>
                 </div>
-            </div>
-        `;
+            </div>`;
     }
 
-    document.getElementById('chat-input').focus();
+    document.getElementById('chat-input')?.focus();
 }
 
 // ────────────────────────────────────────────────────────────────────────────
