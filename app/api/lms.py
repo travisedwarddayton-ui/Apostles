@@ -17,7 +17,8 @@ from pydantic import BaseModel
 
 from app.auth_utils import get_session_email
 from app.lms_config import lms_for_university
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 router = APIRouter()
 
@@ -41,12 +42,8 @@ async def lms_info(request: Request):
     can render without conditionals.
     """
     email = get_session_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        rec = s.run(
-            "MATCH (st:Student {email: $email}) RETURN st.university_domain AS d",
-            email=email,
-        ).single()
+    graph = get_student_graph(email)
+    rec = first_dict(graph.query("MATCH (st:Student {email: $email}) RETURN st.university_domain AS d", {"email": email}))
     domain = rec["d"] if rec else None
     info = lms_for_university(domain)
     return {
@@ -141,66 +138,56 @@ async def assignment_insights(lms_id: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        asg = s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})
-            RETURN a.lms_id AS lms_id, a.title AS title, a.html_url AS html_url,
-                   a.points AS points, a.due_date AS due_date,
-                   a.description AS description,
-                   a.summary AS summary, a.material_kind AS kind,
-                   a.prerequisites AS prerequisites,
-                   a.learning_objectives AS objectives,
-                   a.processed_at AS processed_at,
-                   a.synthesized AS synthesized,
-                   a.completed_at AS completed_at,
-                   coalesce(a.notepad_text, '') AS notepad_text,
-                   coalesce(a.objectives_done, []) AS objectives_done,
-                   a.submission_score AS submission_score,
-                   a.submission_workflow AS submission_workflow,
-                   coalesce(a.aar_anticipation, '') AS aar_anticipation,
-                   coalesce(a.aar_reflection, '') AS aar_reflection,
-                   a.aar_anticipated_at AS aar_anticipated_at,
-                   a.aar_reflected_at AS aar_reflected_at
-            """,
-            email=email, lid=lms_id,
-        ).single()
-        if not asg:
-            raise HTTPException(404, "Assignment not found")
+    graph = get_student_graph(email)
+    asg = first_dict(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})
+        RETURN a.lms_id AS lms_id, a.title AS title, a.html_url AS html_url,
+               a.points AS points, a.due_date AS due_date,
+               a.description AS description,
+               a.summary AS summary, a.material_kind AS kind,
+               a.prerequisites AS prerequisites,
+               a.learning_objectives AS objectives,
+               a.processed_at AS processed_at,
+               a.synthesized AS synthesized,
+               a.completed_at AS completed_at,
+               coalesce(a.notepad_text, '') AS notepad_text,
+               coalesce(a.objectives_done, []) AS objectives_done,
+               a.submission_score AS submission_score,
+               a.submission_workflow AS submission_workflow,
+               coalesce(a.aar_anticipation, '') AS aar_anticipation,
+               coalesce(a.aar_reflection, '') AS aar_reflection,
+               a.aar_anticipated_at AS aar_anticipated_at,
+               a.aar_reflected_at AS aar_reflected_at
+        """, {"email": email, "lid": lms_id}))
+    if not asg:
+        raise HTTPException(404, "Assignment not found")
 
-        concepts = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})-[:MENTIONS]->(k:LMSConcept)
-            RETURN k.name AS name, k.description AS description,
-                   k.mention_count AS mentions
-            ORDER BY k.mention_count DESC, k.name
-            """,
-            email=email, lid=lms_id,
-        ))
+    concepts = rows_to_dicts(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})-[:MENTIONS]->(k:LMSConcept)
+        RETURN k.name AS name, k.description AS description,
+               k.mention_count AS mentions
+        ORDER BY k.mention_count DESC, k.name
+        """, {"email": email, "lid": lms_id}))
 
-        resources = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})-[:HAS_RESOURCE]->(r:LMSResource)
-            OPTIONAL MATCH (r)-[:MENTIONS]->(k:LMSConcept)
-            WITH r, collect(DISTINCT k.name) AS concept_names
-            RETURN r.resource_id AS id, r.title AS title, r.url AS url,
-                   r.resource_type AS resource_type,
-                   r.summary AS summary, r.material_kind AS kind,
-                   r.prerequisites AS prerequisites,
-                   r.learning_objectives AS objectives,
-                   r.processed_at AS processed_at,
-                   r.process_error AS process_error,
-                   concept_names
-            ORDER BY r.title
-            """,
-            email=email, lid=lms_id,
-        ))
+    resources = rows_to_dicts(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})-[:HAS_RESOURCE]->(r:LMSResource)
+        OPTIONAL MATCH (r)-[:MENTIONS]->(k:LMSConcept)
+        WITH r, collect(DISTINCT k.name) AS concept_names
+        RETURN r.resource_id AS id, r.title AS title, r.url AS url,
+               r.resource_type AS resource_type,
+               r.summary AS summary, r.material_kind AS kind,
+               r.prerequisites AS prerequisites,
+               r.learning_objectives AS objectives,
+               r.processed_at AS processed_at,
+               r.process_error AS process_error,
+               concept_names
+        ORDER BY r.title
+        """, {"email": email, "lid": lms_id}))
 
     return {
-        "assignment": dict(asg),
-        "concepts": [dict(c) for c in concepts],
-        "resources": [dict(r) for r in resources],
+        "assignment": asg,
+        "concepts": [dict(zip(['name', 'description', 'mentions'], c)) for c in concepts],
+        "resources": [dict(zip(['id', 'title', 'url', 'resource_type', 'summary', 'kind', 'prerequisites', 'objectives', 'processed_at', 'process_error', 'concept_names'], r)) for r in resources],
         "counts": {
             "concepts": len(concepts),
             "resources": len(resources),
@@ -288,34 +275,27 @@ def _candidate_chunks(*, email: str, lms_id: str) -> list[dict]:
     We do the cosine ranking in Python because Neo4j community doesn't
     have a native vector index — and our chunk universe is bounded
     (215 today, low hundreds even at scale)."""
-    driver = get_neo4j()
-    with driver.session() as s:
-        # 1. Direct chunks on the assignment
-        own = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})-[:HAS_CHUNK]->(c:LMSChunk)
-            RETURN c.id AS id, c.text AS text, c.embedding AS embedding,
-                   a.title AS material_title, 'this_assignment' AS source
-            """,
-            e=email, lid=lms_id,
-        ))
+    graph = get_student_graph(email)
+    # 1. Direct chunks on the assignment
+    own = rows_to_dicts(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})-[:HAS_CHUNK]->(c:LMSChunk)
+        RETURN c.id AS id, c.text AS text, c.embedding AS embedding,
+               a.title AS material_title, 'this_assignment' AS source
+        """, {"e": email, "lid": lms_id}))
 
-        # 2. Chunks from sibling materials that share concepts with this
-        #    assignment.  Limited to the same course to keep retrieval focused.
-        siblings = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})-[:MENTIONS]->(k:LMSConcept)
-            MATCH (course:LMSCourse {student_email: $e, lms_id: a.course_lms_id})
-            MATCH (course)-[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(m)-[:HAS_CHUNK]->(c:LMSChunk)
-            WHERE m <> a AND (m:LMSResource OR m:LMSAssignment)
-              AND (m)-[:MENTIONS]->(k)
-            RETURN DISTINCT c.id AS id, c.text AS text, c.embedding AS embedding,
-                   coalesce(m.title, m.name) AS material_title,
-                   labels(m)[0] AS source
-            LIMIT 60
-            """,
-            e=email, lid=lms_id,
-        ))
+    # 2. Chunks from sibling materials that share concepts with this
+    #    assignment.  Limited to the same course to keep retrieval focused.
+    siblings = rows_to_dicts(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})-[:MENTIONS]->(k:LMSConcept)
+        MATCH (course:LMSCourse {student_email: $e, lms_id: a.course_lms_id})
+        MATCH (course)-[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(m)-[:HAS_CHUNK]->(c:LMSChunk)
+        WHERE m <> a AND (m:LMSResource OR m:LMSAssignment)
+          AND (m)-[:MENTIONS]->(k)
+        RETURN DISTINCT c.id AS id, c.text AS text, c.embedding AS embedding,
+               coalesce(m.title, m.name) AS material_title,
+               labels(m)[0] AS source
+        LIMIT 60
+        """, {"e": email, "lid": lms_id}))
     seen: set[str] = set()
     out: list[dict] = []
     for row in own + siblings:
@@ -350,18 +330,14 @@ async def assignment_chat(lms_id: str, body: AssignmentChatRequest, request: Req
     if not question:
         raise HTTPException(400, "Empty question")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        asg = s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-            RETURN a.title AS title, a.summary AS summary,
-                   a.material_kind AS kind, a.points AS points,
-                   a.due_date AS due, a.course_lms_id AS course_lms_id,
-                   a.synthesized AS synthesized
-            """,
-            e=email, lid=lms_id,
-        ).single()
+    graph = get_student_graph(email)
+    asg = first_dict(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+        RETURN a.title AS title, a.summary AS summary,
+               a.material_kind AS kind, a.points AS points,
+               a.due_date AS due, a.course_lms_id AS course_lms_id,
+               a.synthesized AS synthesized
+        """, {"e": email, "lid": lms_id}))
     if not asg:
         raise HTTPException(404, "Assignment not found")
 
@@ -396,15 +372,11 @@ async def assignment_chat(lms_id: str, body: AssignmentChatRequest, request: Req
     else:
         # Stub assignment fallback — no chunks, but we still have a synthesized
         # summary and the course's concept inventory.
-        with driver.session() as s:
-            concepts = list(s.run(
-                """
-                MATCH (c:LMSCourse {student_email: $e, lms_id: $cid})-[:COVERS]->(k:LMSConcept)
-                RETURN k.name AS name, k.description AS description
-                ORDER BY k.mention_count DESC LIMIT 15
-                """,
-                e=email, cid=asg["course_lms_id"],
-            ))
+        concepts = rows_to_dicts(graph.query("""
+            MATCH (c:LMSCourse {student_email: $e, lms_id: $cid})-[:COVERS]->(k:LMSConcept)
+            RETURN k.name AS name, k.description AS description
+            ORDER BY k.mention_count DESC LIMIT 15
+            """, {"e": email, "cid": asg["course_lms_id"]}))
         concept_lines = "\n".join(
             f"- {c['name']}: {(c['description'] or '')[:120]}"
             for c in concepts
@@ -504,22 +476,18 @@ async def assignment_briefing(lms_id: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        asg = s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-            RETURN a.title AS title, a.summary AS summary, a.material_kind AS kind,
-                   a.points AS points, a.due_date AS due, a.html_url AS url,
-                   a.course_lms_id AS course_lms_id,
-                   a.synthesized AS synthesized,
-                   a.briefing_text AS briefing_cached,
-                   a.briefing_built_at AS briefing_built_at,
-                   a.prerequisites AS prerequisites,
-                   a.learning_objectives AS objectives
-            """,
-            e=email, lid=lms_id,
-        ).single()
+    graph = get_student_graph(email)
+    asg = first_dict(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+        RETURN a.title AS title, a.summary AS summary, a.material_kind AS kind,
+               a.points AS points, a.due_date AS due, a.html_url AS url,
+               a.course_lms_id AS course_lms_id,
+               a.synthesized AS synthesized,
+               a.briefing_text AS briefing_cached,
+               a.briefing_built_at AS briefing_built_at,
+               a.prerequisites AS prerequisites,
+               a.learning_objectives AS objectives
+        """, {"e": email, "lid": lms_id}))
     if not asg:
         raise HTTPException(404, "Assignment not found")
 
@@ -626,16 +594,11 @@ async def assignment_briefing(lms_id: str, request: Request):
         "required_reading": required_reading,
     })
 
-    with driver.session() as s:
-        s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-            SET a.briefing_text = $blob,
-                a.briefing_built_at = $now
-            """,
-            e=email, lid=lms_id, blob=cached_blob,
-            now=datetime.now(timezone.utc).isoformat(),
-        )
+    graph.query("""
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+        SET a.briefing_text = $blob,
+            a.briefing_built_at = $now
+        """, {"e": email, "lid": lms_id, "blob": cached_blob, "now": datetime.now(timezone.utc).isoformat()})
 
     return {
         "ok": True,
@@ -660,47 +623,43 @@ def _build_top_references(email: str, lms_id: str) -> list[dict]:
 
     Returns up to 8 items: title, url, kind, summary preview, score, reason.
     """
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = list(s.run(
-            """
-            // Direct attachments (HAS_RESOURCE on the assignment itself)
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-            OPTIONAL MATCH (a)-[:HAS_RESOURCE]->(direct:LMSResource)
-            WITH a, collect(DISTINCT {
-                resource_id: direct.resource_id,
-                title: direct.title,
-                url: direct.url,
-                kind: direct.material_kind,
-                summary: direct.summary,
-                source: 'attached'
-            }) AS direct_refs
+    graph = get_student_graph(email)
+    rows = rows_to_dicts(graph.query("""
+        // Direct attachments (HAS_RESOURCE on the assignment itself)
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+        OPTIONAL MATCH (a)-[:HAS_RESOURCE]->(direct:LMSResource)
+        WITH a, collect(DISTINCT {
+            resource_id: direct.resource_id,
+            title: direct.title,
+            url: direct.url,
+            kind: direct.material_kind,
+            summary: direct.summary,
+            source: 'attached'
+        }) AS direct_refs
 
-            // Sibling materials in the same course that share concepts with
-            // this assignment.  Count shared concepts as the relevance score.
-            MATCH (a)-[:MENTIONS]->(k:LMSConcept)
-            MATCH (course:LMSCourse {student_email: $e, lms_id: a.course_lms_id})
-            MATCH (course)-[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(sib)-[:MENTIONS]->(k)
-            WHERE sib <> a AND (sib:LMSResource OR sib:LMSAssignment)
-            WITH a, direct_refs, sib,
-                 count(DISTINCT k) AS shared_concepts,
-                 collect(DISTINCT k.name)[..3] AS shared_names
-            WITH a, direct_refs, sib, shared_concepts, shared_names
-            ORDER BY shared_concepts DESC LIMIT 8
-            RETURN direct_refs,
-                   collect({
-                       resource_id: coalesce(sib.resource_id, sib.lms_id),
-                       title: coalesce(sib.title, sib.name),
-                       url: sib.url,
-                       kind: sib.material_kind,
-                       summary: sib.summary,
-                       shared: shared_concepts,
-                       shared_names: shared_names,
-                       source: 'sibling'
-                   }) AS sibling_refs
-            """,
-            e=email, lid=lms_id,
-        ))
+        // Sibling materials in the same course that share concepts with
+        // this assignment.  Count shared concepts as the relevance score.
+        MATCH (a)-[:MENTIONS]->(k:LMSConcept)
+        MATCH (course:LMSCourse {student_email: $e, lms_id: a.course_lms_id})
+        MATCH (course)-[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(sib)-[:MENTIONS]->(k)
+        WHERE sib <> a AND (sib:LMSResource OR sib:LMSAssignment)
+        WITH a, direct_refs, sib,
+             count(DISTINCT k) AS shared_concepts,
+             collect(DISTINCT k.name)[..3] AS shared_names
+        WITH a, direct_refs, sib, shared_concepts, shared_names
+        ORDER BY shared_concepts DESC LIMIT 8
+        RETURN direct_refs,
+               collect({
+                   resource_id: coalesce(sib.resource_id, sib.lms_id),
+                   title: coalesce(sib.title, sib.name),
+                   url: sib.url,
+                   kind: sib.material_kind,
+                   summary: sib.summary,
+                   shared: shared_concepts,
+                   shared_names: shared_names,
+                   source: 'sibling'
+               }) AS sibling_refs
+        """, {"e": email, "lid": lms_id}))
     if not rows:
         return []
     row = rows[0]
@@ -769,25 +728,17 @@ async def assignment_complete(lms_id: str, body: AssignmentCompleteRequest, requ
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-            SET a.completed_at = CASE WHEN $completed THEN $now ELSE null END,
-                a.completed_by_student = $completed,
-                a.notepad_text = coalesce($notepad, a.notepad_text),
-                a.objectives_done = coalesce($obj_done, a.objectives_done)
-            RETURN a.completed_at AS completed_at,
-                   coalesce(a.notepad_text, '') AS notepad_text,
-                   coalesce(a.objectives_done, []) AS objectives_done
-            """,
-            e=email, lid=lms_id,
-            completed=body.completed,
-            now=datetime.now(timezone.utc).isoformat(),
-            notepad=body.notepad_text,
-            obj_done=body.objectives_done,
-        ).single()
+    graph = get_student_graph(email)
+    r = first_dict(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+        SET a.completed_at = CASE WHEN $completed THEN $now ELSE null END,
+            a.completed_by_student = $completed,
+            a.notepad_text = coalesce($notepad, a.notepad_text),
+            a.objectives_done = coalesce($obj_done, a.objectives_done)
+        RETURN a.completed_at AS completed_at,
+               coalesce(a.notepad_text, '') AS notepad_text,
+               coalesce(a.objectives_done, []) AS objectives_done
+        """, {"e": email, "lid": lms_id, "completed": body.completed, "now": datetime.now(timezone.utc).isoformat(), "notepad": body.notepad_text, "obj_done": body.objectives_done}))
     if not r:
         raise HTTPException(404, "Assignment not found")
     return {
@@ -832,28 +783,21 @@ async def assignment_aar(lms_id: str, body: AARSaveRequest, request: Request):
     if not has_ant and not has_ref:
         raise HTTPException(400, "Provide anticipation, reflection, or both")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-            SET a.aar_anticipation     = CASE WHEN $has_ant THEN $ant   ELSE a.aar_anticipation END,
-                a.aar_anticipated_at   = CASE WHEN $has_ant THEN $now   ELSE a.aar_anticipated_at END,
-                a.aar_reflection       = CASE WHEN $has_ref THEN $ref   ELSE a.aar_reflection END,
-                a.aar_reflected_at     = CASE WHEN $has_ref THEN $now   ELSE a.aar_reflected_at END
-            RETURN coalesce(a.aar_anticipation, '') AS aar_anticipation,
-                   a.aar_anticipated_at AS aar_anticipated_at,
-                   coalesce(a.aar_reflection, '') AS aar_reflection,
-                   a.aar_reflected_at AS aar_reflected_at
-            """,
-            e=email, lid=lms_id,
-            has_ant=has_ant, ant=(body.anticipation or "").strip(),
-            has_ref=has_ref, ref=(body.reflection or "").strip(),
-            now=now,
-        ).single()
+    graph = get_student_graph(email)
+    r = first_dict(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
+        SET a.aar_anticipation     = CASE WHEN $has_ant THEN $ant   ELSE a.aar_anticipation END,
+            a.aar_anticipated_at   = CASE WHEN $has_ant THEN $now   ELSE a.aar_anticipated_at END,
+            a.aar_reflection       = CASE WHEN $has_ref THEN $ref   ELSE a.aar_reflection END,
+            a.aar_reflected_at     = CASE WHEN $has_ref THEN $now   ELSE a.aar_reflected_at END
+        RETURN coalesce(a.aar_anticipation, '') AS aar_anticipation,
+               a.aar_anticipated_at AS aar_anticipated_at,
+               coalesce(a.aar_reflection, '') AS aar_reflection,
+               a.aar_reflected_at AS aar_reflected_at
+        """, {"e": email, "lid": lms_id, "has_ant": has_ant, "ant": (body.anticipation or "").strip(), "has_ref": has_ref, "ref": (body.reflection or "").strip(), "now": now}))
     if not r:
         raise HTTPException(404, "Assignment not found")
-    return {"ok": True, **dict(r)}
+    return {"ok": True, **r}
 
 
 # ---------------------------------------------------------------------------
@@ -872,30 +816,26 @@ async def material_preview(material_id: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        row = s.run(
-            """
-            MATCH (m {student_email: $e})
-            WHERE (m.resource_id = $mid OR m.lms_id = $mid)
-              AND (m:LMSResource OR m:LMSAssignment)
-            WITH m LIMIT 1
-            OPTIONAL MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk)
-            WITH m, c ORDER BY c.position
-            WITH m, collect(c.text) AS chunks
-            OPTIONAL MATCH (m)-[:MENTIONS]->(k:LMSConcept)
-            WITH m, chunks, collect(DISTINCT k.name)[..15] AS concept_names
-            RETURN coalesce(m.title, m.name) AS title,
-                   m.summary AS summary,
-                   m.material_kind AS kind,
-                   labels(m)[0] AS node_label,
-                   m.resource_id AS resource_id,
-                   m.lms_id AS lms_id,
-                   m.learning_objectives AS objectives,
-                   chunks, concept_names
-            """,
-            e=email, mid=material_id,
-        ).single()
+    graph = get_student_graph(email)
+    row = first_dict(graph.query("""
+        MATCH (m {student_email: $e})
+        WHERE (m.resource_id = $mid OR m.lms_id = $mid)
+          AND (m:LMSResource OR m:LMSAssignment)
+        WITH m LIMIT 1
+        OPTIONAL MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk)
+        WITH m, c ORDER BY c.position
+        WITH m, collect(c.text) AS chunks
+        OPTIONAL MATCH (m)-[:MENTIONS]->(k:LMSConcept)
+        WITH m, chunks, collect(DISTINCT k.name)[..15] AS concept_names
+        RETURN coalesce(m.title, m.name) AS title,
+               m.summary AS summary,
+               m.material_kind AS kind,
+               labels(m)[0] AS node_label,
+               m.resource_id AS resource_id,
+               m.lms_id AS lms_id,
+               m.learning_objectives AS objectives,
+               chunks, concept_names
+        """, {"e": email, "mid": material_id}))
     if not row:
         raise HTTPException(404, "Material not found")
     full_text = _join_chunks_dedupe_overlap(row["chunks"] or [])
@@ -961,16 +901,12 @@ async def material_file(material_id: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        row = s.run(
-            """
-            MATCH (r:LMSResource {student_email: $e, resource_id: $rid})
-            RETURN r.url AS url, r.title AS title, r.resource_type AS type,
-                   r.mime_type AS mime
-            """,
-            e=email, rid=material_id,
-        ).single()
+    graph = get_student_graph(email)
+    row = first_dict(graph.query("""
+        MATCH (r:LMSResource {student_email: $e, resource_id: $rid})
+        RETURN r.url AS url, r.title AS title, r.resource_type AS type,
+               r.mime_type AS mime
+        """, {"e": email, "rid": material_id}))
     if not row or not row["url"]:
         raise HTTPException(404, "Material not found or has no URL")
 
@@ -1038,20 +974,16 @@ async def material_transcribe(material_id: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        row = s.run(
-            """
-            MATCH (r:LMSResource {student_email: $e, resource_id: $rid})
-            OPTIONAL MATCH (c:LMSCourse)-[:HAS_RESOURCE]->(r)
-            OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
-            WITH r, c, count(ch) AS chunk_count
-            RETURN r.url AS url, r.title AS title, r.resource_type AS type,
-                   c.title AS course_title, c.lms_id AS course_lms_id,
-                   chunk_count
-            """,
-            e=email, rid=material_id,
-        ).single()
+    graph = get_student_graph(email)
+    row = first_dict(graph.query("""
+        MATCH (r:LMSResource {student_email: $e, resource_id: $rid})
+        OPTIONAL MATCH (c:LMSCourse)-[:HAS_RESOURCE]->(r)
+        OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WITH r, c, count(ch) AS chunk_count
+        RETURN r.url AS url, r.title AS title, r.resource_type AS type,
+               c.title AS course_title, c.lms_id AS course_lms_id,
+               chunk_count
+        """, {"e": email, "rid": material_id}))
     if not row:
         raise HTTPException(404, "Material not found")
     if row["chunk_count"]:
@@ -1141,44 +1073,34 @@ async def course_concepts(course_lms_id: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        course = s.run(
-            "MATCH (c:LMSCourse {student_email: $email, lms_id: $cid}) "
-            "RETURN c.title AS title, c.code AS code",
-            email=email, cid=course_lms_id,
-        ).single()
-        if not course:
-            raise HTTPException(404, "Course not found")
+    graph = get_student_graph(email)
+    course = first_dict(graph.query("MATCH (c:LMSCourse {student_email: $email, lms_id: $cid}) "
+        "RETURN c.title AS title, c.code AS code", {"email": email, "cid": course_lms_id}))
+    if not course:
+        raise HTTPException(404, "Course not found")
 
-        concepts = list(s.run(
-            """
-            MATCH (c:LMSCourse {student_email: $email, lms_id: $cid})-[:COVERS]->(k:LMSConcept)
-            RETURN k.name AS name, k.description AS description,
-                   k.mention_count AS mentions
-            ORDER BY k.mention_count DESC, k.name
-            """,
-            email=email, cid=course_lms_id,
-        ))
+    concepts = rows_to_dicts(graph.query("""
+        MATCH (c:LMSCourse {student_email: $email, lms_id: $cid})-[:COVERS]->(k:LMSConcept)
+        RETURN k.name AS name, k.description AS description,
+               k.mention_count AS mentions
+        ORDER BY k.mention_count DESC, k.name
+        """, {"email": email, "cid": course_lms_id}))
 
-        materials = list(s.run(
-            """
-            MATCH (c:LMSCourse {student_email: $email, lms_id: $cid})
-              -[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(m)
-            WHERE m.processed_at IS NOT NULL AND m.summary IS NOT NULL
-            RETURN coalesce(m.title, m.name) AS title, m.url AS url,
-                   m.summary AS summary, m.material_kind AS kind,
-                   m.prerequisites AS prerequisites,
-                   m.learning_objectives AS objectives
-            ORDER BY m.material_kind, title
-            """,
-            email=email, cid=course_lms_id,
-        ))
+    materials = rows_to_dicts(graph.query("""
+        MATCH (c:LMSCourse {student_email: $email, lms_id: $cid})
+          -[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(m)
+        WHERE m.processed_at IS NOT NULL AND m.summary IS NOT NULL
+        RETURN coalesce(m.title, m.name) AS title, m.url AS url,
+               m.summary AS summary, m.material_kind AS kind,
+               m.prerequisites AS prerequisites,
+               m.learning_objectives AS objectives
+        ORDER BY m.material_kind, title
+        """, {"email": email, "cid": course_lms_id}))
 
     return {
-        "course": dict(course),
-        "concepts": [dict(c) for c in concepts],
-        "materials": [dict(m) for m in materials],
+        "course": course,
+        "concepts": [dict(zip(['name', 'description', 'mentions'], c)) for c in concepts],
+        "materials": [dict(zip(['title', 'url', 'summary', 'kind', 'prerequisites', 'objectives'], m)) for m in materials],
         "counts": {
             "concepts": len(concepts),
             "materials_processed": len(materials),

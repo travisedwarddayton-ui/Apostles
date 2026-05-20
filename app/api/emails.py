@@ -6,8 +6,9 @@ import numpy as np
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 from app.graph.embedder import embed_text, embed_texts
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -57,32 +58,31 @@ async def search_emails(request: Request, body: SearchRequest):
     query_embedding = embed_text(body.query)
     query_vec = np.array(query_embedding, dtype=np.float32)
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        result = s.run(
-            """
-            MATCH (pe:PortalEmail {student_email: $email})
-            WHERE pe.embedding IS NOT NULL
-            RETURN pe.subject AS subject, pe.from_addr AS from_addr,
-                   pe.from_name AS from_name, pe.snippet AS snippet,
-                   pe.date AS date, pe.is_read AS is_read,
-                   pe.embedding AS embedding
-            """,
-            email=email,
-        )
-        docs = list(result)
+    graph = get_student_graph(email)
+    result = graph.query(
+        """
+        MATCH (pe:PortalEmail {student_email: $email})
+        WHERE pe.embedding IS NOT NULL
+        RETURN pe.subject AS subject, pe.from_addr AS from_addr,
+               pe.from_name AS from_name, pe.snippet AS snippet,
+               pe.date AS date, pe.is_read AS is_read,
+               pe.embedding AS embedding
+        """,
+        {"email": email},
+    )
+    docs = result.result_set
 
     scored = []
     for doc in docs:
-        doc_vec = np.array(doc["embedding"], dtype=np.float32)
+        doc_vec = np.array(doc[6], dtype=np.float32)  # embedding column
         score = float(np.dot(query_vec, doc_vec))
         scored.append({
-            "subject": doc["subject"],
-            "from_addr": doc["from_addr"],
-            "from_name": doc.get("from_name") or "",
-            "snippet": doc.get("snippet") or "",
-            "date": doc.get("date"),
-            "is_read": doc.get("is_read"),
+            "subject": doc[0],  # subject column
+            "from_addr": doc[1],  # from_addr column
+            "from_name": doc[2] or "",  # from_name column
+            "snippet": doc[3] or "",  # snippet column
+            "date": doc[4],  # date column
+            "is_read": doc[5],  # is_read column
             "score": round(score, 4),
         })
 
@@ -94,88 +94,100 @@ async def search_emails(request: Request, body: SearchRequest):
 # Stats
 # ---------------------------------------------------------------------------
 
+
 @router.get("/emails/stats")
 async def email_stats(request: Request):
     email = _get_student_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run(
-            """
-            MATCH (pe:PortalEmail {student_email: $email})
-            RETURN count(pe) AS total,
-                   sum(CASE WHEN pe.is_read = false THEN 1 ELSE 0 END) AS unread
-            """,
-            email=email,
-        ).single()
-        if not r or r["total"] == 0:
-            return {"total": 0, "unread": 0, "categories": {}}
+    graph = get_student_graph(email)
+    
+    r = first_dict(graph.query(
+        """
+        MATCH (pe:PortalEmail {student_email: $email})
+        RETURN count(pe) AS total,
+               sum(CASE WHEN pe.is_read = false THEN 1 ELSE 0 END) AS unread
+        """,
+        {"email": email},
+    ))
+    
+    if not r or r[0] == 0:  # total column
+        return {"total": 0, "unread": 0, "categories": {}}
 
-        cats = s.run(
-            """
-            MATCH (pe:PortalEmail {student_email: $email})
-            WHERE pe.category IS NOT NULL
-            RETURN pe.category AS category, count(pe) AS count
-            ORDER BY count DESC LIMIT 20
-            """,
-            email=email,
-        )
-        return {
-            "total": r["total"],
-            "unread": r["unread"],
-            "categories": {row["category"]: row["count"] for row in cats},
-        }
+    cats = graph.query(
+        """
+        MATCH (pe:PortalEmail {student_email: $email})
+        WHERE pe.category IS NOT NULL
+        RETURN pe.category AS category, count(pe) AS count
+        ORDER BY count DESC LIMIT 20
+        """,
+        {"email": email},
+    )
+    
+    return {
+        "total": r[0],  # total column
+        "unread": r[1],  # unread column
+        "categories": {row[0]: row[1] for row in cats.result_set},  # category, count columns
+    }
 
 
 # ---------------------------------------------------------------------------
 # Recent + Triage
 # ---------------------------------------------------------------------------
 
+
 @router.get("/emails/recent")
 async def recent_emails(request: Request, limit: int = 20, category: str | None = None):
     email = _get_student_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        where = "WHERE pe.student_email = $email"
-        params: dict = {"email": email, "limit": limit}
-        if category:
-            where += " AND pe.category = $category"
-            params["category"] = category
-        result = s.run(
-            f"""
-            MATCH (pe:PortalEmail)
-            {where}
-            RETURN pe.message_id AS message_id, pe.subject AS subject,
-                   pe.from_addr AS from_addr, pe.from_name AS from_name,
-                   pe.date AS date, pe.snippet AS snippet,
-                   pe.is_read AS is_read, pe.category AS category
-            ORDER BY pe.date DESC LIMIT $limit
-            """,
-            **params,
-        )
-        return [dict(r) for r in result]
+    graph = get_student_graph(email)
+    
+    where = "WHERE pe.student_email = $email"
+    params: dict = {"email": email, "limit": limit}
+    if category:
+        where += " AND pe.category = $category"
+        params["category"] = category
+    
+    result = graph.query(f"""
+        MATCH (pe:PortalEmail)
+        {where}
+        RETURN pe.message_id AS message_id, pe.subject AS subject,
+               pe.from_addr AS from_addr, pe.from_name AS from_name,
+               pe.date AS date, pe.snippet AS snippet,
+               pe.is_read AS is_read, pe.category AS category
+        ORDER BY pe.date DESC LIMIT $limit
+        """, {**params})
+    
+    return rows_to_dicts(result)
 
 
 @router.get("/emails/triage")
 async def triage_emails(request: Request):
     email = _get_student_email(request)
     priority_order = ["academic", "finance", "career", "transactional", "social", "marketing", "general"]
-    driver = get_neo4j()
-    with driver.session() as s:
-        result = s.run(
-            """
-            MATCH (pe:PortalEmail {student_email: $email, is_read: false})
-            RETURN pe.message_id AS message_id, pe.subject AS subject,
-                   pe.from_addr AS from_addr, pe.from_name AS from_name,
-                   pe.date AS date, pe.snippet AS snippet,
-                   pe.category AS category
-            ORDER BY pe.date DESC LIMIT 50
-            """,
-            email=email,
-        )
-        grouped: dict = {}
-        for e in result:
-            cat = e.get("category") or "general"
-            grouped.setdefault(cat, []).append(dict(e))
+    graph = get_student_graph(email)
+    
+    result = graph.query(
+        """
+        MATCH (pe:PortalEmail {student_email: $email, is_read: false})
+        RETURN pe.message_id AS message_id, pe.subject AS subject,
+               pe.from_addr AS from_addr, pe.from_name AS from_name,
+               pe.date AS date, pe.snippet AS snippet,
+               pe.category AS category
+        ORDER BY pe.date DESC LIMIT 50
+        """,
+        {"email": email},
+    )
+    
+    grouped: dict = {}
+    for e in result.result_set:
+        cat = e[6] or "general"  # category column
+        grouped.setdefault(cat, []).append({
+            "message_id": e[0],  # message_id column
+            "subject": e[1],  # subject column
+            "from_addr": e[2],  # from_addr column
+            "from_name": e[3],  # from_name column
+            "date": e[4],  # date column
+            "snippet": e[5],  # snippet column
+            "category": e[6],  # category column
+        })
 
     return [
         {"category": cat, "count": len(grouped[cat]), "emails": grouped[cat]}
@@ -294,35 +306,45 @@ async def email_inbox(request: Request, refresh: bool = False, limit: int = 100)
         }
     """
     email = _get_student_email(request)
-    driver = get_neo4j()
     rows: list[dict] = []
     by_account: dict[str, int] = {}
 
-    with driver.session() as s:
-        result = s.run(
-            """
-            MATCH (e:PortalEmail {student_email: $email})
-            WHERE e.is_dismissed IS NULL OR e.is_dismissed = false
-            RETURN e.id AS id,
-                   e.message_id AS message_id,
-                   e.subject AS subject,
-                   e.from_addr AS from_addr,
-                   e.from_name AS from_name,
-                   e.snippet AS snippet,
-                   e.body AS body,
-                   e.date AS date,
-                   e.is_read AS is_read,
-                   e.portal_domain AS portal_domain
-            ORDER BY e.date DESC
-            LIMIT $limit
-            """,
-            email=email,
-            limit=limit,
-        )
-        for r in result:
-            row = _row(dict(r))
-            rows.append(row)
-            by_account[row["accountId"]] = by_account.get(row["accountId"], 0) + 1
+    graph = get_student_graph(email)
+    result = graph.query(
+        """
+        MATCH (e:PortalEmail {student_email: $email})
+        WHERE e.is_dismissed IS NULL OR e.is_dismissed = false
+        RETURN e.id AS id,
+               e.message_id AS message_id,
+               e.subject AS subject,
+               e.from_addr AS from_addr,
+               e.from_name AS from_name,
+               e.snippet AS snippet,
+               e.body AS body,
+               e.date AS date,
+               e.is_read AS is_read,
+               e.portal_domain AS portal_domain
+        ORDER BY e.date DESC
+        LIMIT $limit
+        """,
+        {"email": email, "limit": limit},
+    )
+    
+    for r in result.result_set:
+        row = _row({
+            "id": r[0],  # id column
+            "message_id": r[1],  # message_id column
+            "subject": r[2],  # subject column
+            "from_addr": r[3],  # from_addr column
+            "from_name": r[4],  # from_name column
+            "snippet": r[5],  # snippet column
+            "body": r[6],  # body column
+            "date": r[7],  # date column
+            "is_read": r[8],  # is_read column
+            "portal_domain": r[9],  # portal_domain column
+        })
+        rows.append(row)
+        by_account[row["accountId"]] = by_account.get(row["accountId"], 0) + 1
 
     urgent = [r for r in rows if r["urgency"] == "urgent"]
     high = [r for r in rows if r["urgency"] == "high"]
@@ -369,27 +391,39 @@ async def email_inbox_stream(request: Request, refresh: bool = False):
 
         # Re-use the same logic as /email/inbox (slight code dup beats coupling
         # the two routes — keeps the SSE handler self-contained).
-        driver = get_neo4j()
+        graph = get_student_graph(email)
         rows: list[dict] = []
         by_account: dict[str, int] = {}
-        with driver.session() as s:
-            result = s.run(
-                """
-                MATCH (e:PortalEmail {student_email: $email})
-                WHERE e.is_dismissed IS NULL OR e.is_dismissed = false
-                RETURN e.id AS id, e.message_id AS message_id,
-                       e.subject AS subject, e.from_addr AS from_addr,
-                       e.from_name AS from_name, e.snippet AS snippet,
-                       e.body AS body, e.date AS date,
-                       e.is_read AS is_read, e.portal_domain AS portal_domain
-                ORDER BY e.date DESC LIMIT 100
-                """,
-                email=email,
-            )
-            for r in result:
-                row = _row(dict(r))
-                rows.append(row)
-                by_account[row["accountId"]] = by_account.get(row["accountId"], 0) + 1
+        
+        result = graph.query(
+            """
+            MATCH (e:PortalEmail {student_email: $email})
+            WHERE e.is_dismissed IS NULL OR e.is_dismissed = false
+            RETURN e.id AS id, e.message_id AS message_id,
+                   e.subject AS subject, e.from_addr AS from_addr,
+                   e.from_name AS from_name, e.snippet AS snippet,
+                   e.body AS body, e.date AS date,
+                   e.is_read AS is_read, e.portal_domain AS portal_domain
+            ORDER BY e.date DESC LIMIT 100
+            """,
+            {"email": email},
+        )
+        
+        for r in result.result_set:
+            row = _row({
+                "id": r[0],  # id column
+                "message_id": r[1],  # message_id column
+                "subject": r[2],  # subject column
+                "from_addr": r[3],  # from_addr column
+                "from_name": r[4],  # from_name column
+                "snippet": r[5],  # snippet column
+                "body": r[6],  # body column
+                "date": r[7],  # date column
+                "is_read": r[8],  # is_read column
+                "portal_domain": r[9],  # portal_domain column
+            })
+            rows.append(row)
+            by_account[row["accountId"]] = by_account.get(row["accountId"], 0) + 1
 
         urgent = [r for r in rows if r["urgency"] == "urgent"]
         high = [r for r in rows if r["urgency"] == "high"]
@@ -423,37 +457,37 @@ async def email_message(request: Request, message_id: str):
     pair.  message_id is URL-decoded automatically by FastAPI's path converter.
     """
     email = _get_student_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        rec = s.run(
-            """
-            MATCH (e:PortalEmail {student_email: $email, message_id: $mid})
-            RETURN e.id AS id, e.message_id AS message_id,
-                   e.subject AS subject, e.from_addr AS from_addr,
-                   e.from_name AS from_name, e.date AS date,
-                   e.body AS body, e.body_html AS body_html,
-                   e.snippet AS snippet, e.is_read AS is_read,
-                   e.portal_domain AS portal_domain
-            """,
-            email=email, mid=message_id,
-        ).single()
+    graph = get_student_graph(email)
+    rec = first_dict(graph.query(
+        """
+        MATCH (e:PortalEmail {student_email: $email, message_id: $mid})
+        RETURN e.id AS id, e.message_id AS message_id,
+               e.subject AS subject, e.from_addr AS from_addr,
+               e.from_name AS from_name, e.date AS date,
+               e.body AS body, e.body_html AS body_html,
+               e.snippet AS snippet, e.is_read AS is_read,
+               e.portal_domain AS portal_domain
+        """,
+        {"email": email, "mid": message_id},
+    ))
+    
     if not rec:
         raise HTTPException(404, f"Email not found: {message_id}")
-    body_text = rec["body"] or rec["snippet"] or ""
+    body_text = rec[6] or rec[3] or ""  # body or snippet columns
     return {
-        "uid": rec["message_id"],
-        "messageId": rec["message_id"],
-        "id": rec["id"],
-        "subject": rec["subject"],
-        "from": rec["from_addr"],
-        "fromName": rec["from_name"],
-        "receivedAt": rec["date"],
-        "snippet": rec["snippet"],
+        "uid": rec[1],  # message_id column
+        "messageId": rec[1],  # message_id column
+        "id": rec[0],  # id column
+        "subject": rec[2],  # subject column
+        "from": rec[3],  # from_addr column
+        "fromName": rec[4],  # from_name column
+        "receivedAt": rec[5],  # date column
+        "snippet": rec[7],  # snippet column
         "bodyText": body_text,
-        "bodyHtml": rec["body_html"],
-        "accountId": rec["portal_domain"],
-        "isRead": bool(rec["is_read"]),
-        "hasFullBody": bool(rec["body_html"]) or len(body_text) > 400,
+        "bodyHtml": rec[8],  # body_html column
+        "accountId": rec[10],  # portal_domain column
+        "isRead": bool(rec[9]),  # is_read column
+        "hasFullBody": bool(rec[8]) or len(body_text) > 400,  # body_html column
     }
 
 
@@ -463,21 +497,21 @@ async def email_dismiss(request: Request, message_id: str):
     Idempotent.  cao-platform parity — open an email = it's handled."""
     from datetime import datetime, timezone
     email = _get_student_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        result = s.run(
-            """
-            MATCH (e:PortalEmail {student_email: $email, message_id: $mid})
-            SET e.is_dismissed = true,
-                e.dismissed_at = $now,
-                e.is_read = true
-            RETURN e.message_id AS mid
-            """,
-            email=email, mid=message_id, now=datetime.now(timezone.utc).isoformat(),
-        ).single()
+    graph = get_student_graph(email)
+    result = first_dict(graph.query(
+        """
+        MATCH (e:PortalEmail {student_email: $email, message_id: $mid})
+        SET e.is_dismissed = true,
+            e.dismissed_at = $now,
+            e.is_read = true
+        RETURN e.message_id AS mid
+        """,
+        {"email": email, "mid": message_id, "now": datetime.now(timezone.utc).isoformat()},
+    ))
+    
     if not result:
         raise HTTPException(404, f"Email not found: {message_id}")
-    return {"ok": True, "messageId": result["mid"]}
+    return {"ok": True, "messageId": result[0]}  # mid column
 
 
 @router.post("/email/dismiss-all")
@@ -487,29 +521,32 @@ async def email_dismiss_all(request: Request, urgency: str | None = None):
     the wipe to one tier."""
     from datetime import datetime, timezone
     email = _get_student_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = s.run(
+    graph = get_student_graph(email)
+    
+    rows = graph.query(
+        """
+        MATCH (e:PortalEmail {student_email: $email})
+        WHERE e.is_dismissed IS NULL OR e.is_dismissed = false
+        RETURN e.message_id AS mid, e.subject AS subject, e.from_addr AS from_addr
+        """,
+        {"email": email},
+    )
+    
+    targets: list[str] = []
+    for r in rows.result_set:
+        if not urgency or _classify_email(r[1] or "", r[2] or "") == urgency:  # subject, from_addr columns
+            targets.append(r[0])  # mid column
+    
+    if targets:
+        graph.query(
             """
             MATCH (e:PortalEmail {student_email: $email})
-            WHERE e.is_dismissed IS NULL OR e.is_dismissed = false
-            RETURN e.message_id AS mid, e.subject AS subject, e.from_addr AS from_addr
+            WHERE e.message_id IN $mids
+            SET e.is_dismissed = true, e.dismissed_at = $now, e.is_read = true
             """,
-            email=email,
+            {"email": email, "mids": targets, "now": datetime.now(timezone.utc).isoformat()},
         )
-        targets: list[str] = []
-        for r in rows:
-            if not urgency or _classify_email(r["subject"] or "", r["from_addr"] or "") == urgency:
-                targets.append(r["mid"])
-        if targets:
-            s.run(
-                """
-                MATCH (e:PortalEmail {student_email: $email})
-                WHERE e.message_id IN $mids
-                SET e.is_dismissed = true, e.dismissed_at = $now, e.is_read = true
-                """,
-                email=email, mids=targets, now=datetime.now(timezone.utc).isoformat(),
-            )
+    
     return {"ok": True, "dismissed": len(targets)}
 
 

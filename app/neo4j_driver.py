@@ -1,12 +1,46 @@
-from neo4j import GraphDatabase
+from falkordb import FalkorDB
 
 from app.config import settings
 
-neo4j_driver = GraphDatabase.driver(
-    settings.neo4j_uri,
-    auth=(settings.neo4j_user, settings.neo4j_password),
-)
+falkor_client = FalkorDB(host=settings.falkor_host, port=settings.falkor_port, password=(settings.falkor_password or None))
 
 
-def get_neo4j():
-    return neo4j_driver
+def _sanitise_id(student_id: str) -> str:
+    # Strip to alphanumerics and underscores
+    cleaned = ''.join(c for c in student_id if c.isalnum() or c == '_')
+    if not cleaned:
+        raise ValueError("Student ID must contain at least one alphanumeric character after sanitization")
+    return cleaned
+
+
+def get_student_graph(student_id: str):
+    return falkor_client.select_graph(settings.falkor_db_prefix + _sanitise_id(student_id))
+
+
+# Vector dimension matches the local sentence-transformers model (all-MiniLM-L6-v2)
+# kept in sync with app/graph/embedder.py::VECTOR_DIMENSIONS.
+_VECTOR_DIM = 384
+
+
+def initialize_student_graph(student_email: str) -> None:
+    """Create vector indexes inside this student's FalkorDB graph (idempotent).
+
+    Called at student creation (`upsert_student`) and during run_migrations
+    for every existing student. FalkorDB raises on duplicate index creation,
+    so we swallow that specific error.
+    """
+    graph = get_student_graph(student_email)
+    for label in ('EmailThread', 'CalendarEvent'):
+        try:
+            graph.query(
+                f"CREATE VECTOR INDEX FOR (n:{label}) ON (n.embedding) "
+                f"OPTIONS {{dimension: {_VECTOR_DIM}, similarityFunction: 'cosine'}}"
+            )
+        except Exception as e:
+            # Already-exists is the common case; log everything else for visibility.
+            msg = str(e).lower()
+            if 'already' not in msg and 'exists' not in msg:
+                import logging
+                logging.getLogger(__name__).warning(
+                    f"vector index create on {label} for {student_email}: {e}"
+                )

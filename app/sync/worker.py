@@ -11,7 +11,8 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
-from app.neo4j_driver import get_neo4j
+from app.mongo_driver import get_students_collection
+from app.neo4j_driver import get_student_graph
 from app.sync.run import run_sync_for_student
 from app.mining.email_miner import run_mining_for_student
 from app.mining.briefing import cache_agent_briefing
@@ -45,10 +46,12 @@ async def _process_student(email: str):
         logger.exception(f"Mining failed for {email}")
 
     # Step 3: Regenerate briefing if new data was found, or no briefing exists yet
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run("MATCH (st:Student {email: $email}) RETURN st.briefing AS briefing", email=email).single()
-        has_briefing = r and r["briefing"]
+    graph = get_student_graph(email)
+    result = graph.query(
+        "MATCH (st:Student {email: $email}) RETURN st.briefing AS briefing",
+        {"email": email}
+    )
+    has_briefing = bool(result.result_set and result.result_set[0][0])
     if new_entities > 0 or not has_briefing:
         try:
             await cache_agent_briefing(email)
@@ -59,13 +62,12 @@ async def _process_student(email: str):
 async def _process_student_gds(email: str):
     """Run GDS for one student if due (every 6 hours)."""
     try:
-        driver = get_neo4j()
-        with driver.session() as session:
-            r = session.run(
-                "MATCH (s:Student {email: $email}) RETURN s.last_gds_run AS last_run",
-                email=email,
-            ).single()
-            last_run = r["last_run"] if r else None
+        graph = get_student_graph(email)
+        result = graph.query(
+            "MATCH (s:Student {email: $email}) RETURN s.last_gds_run AS last_run",
+            {"email": email}
+        )
+        last_run = result.result_set[0][0] if result.result_set else None
 
         should_run = True
         if last_run:
@@ -85,7 +87,7 @@ async def _process_student_gds(email: str):
 async def sync_loop():
     """Main worker loop — processes all students concurrently."""
     try:
-        run_migrations()
+        await run_migrations()
     except Exception:
         logger.exception("Migration warning")
 
@@ -95,17 +97,9 @@ async def sync_loop():
         emails = []
 
         try:
-            driver = get_neo4j()
-            with driver.session() as session:
-                # Priority order: never-synced first, then oldest sync
-                result = session.run(
-                    """
-                    MATCH (s:Student) WHERE s.refresh_token IS NOT NULL
-                    RETURN s.email AS email, s.last_sync_at AS last_sync
-                    ORDER BY COALESCE(s.last_sync_at, datetime('1970-01-01')) ASC
-                    """
-                )
-                emails = [record["email"] for record in result]
+            # Get all students with refresh tokens, ordered by last_sync_at
+            students = get_students_collection()
+            emails = [doc['email'] async for doc in students.find({'refresh_token': {'$ne': None}}, {'email': 1}).sort('last_sync_at', 1)]
 
             if not emails:
                 logger.info("No students to sync")

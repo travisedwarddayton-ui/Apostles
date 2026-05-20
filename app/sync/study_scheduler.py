@@ -35,7 +35,8 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 
@@ -52,30 +53,24 @@ SLOT_HOURS = (9, 14, 19)
 def _fetch_assignments(student_email: str, lookahead_days: int) -> list[dict]:
     today = date.today()
     horizon = (today + timedelta(days=lookahead_days)).isoformat()
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = s.run(
-            """
-            MATCH (course:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
-            WHERE a.due_date IS NOT NULL
-              AND a.due_date >= $today
-              AND a.due_date <= $horizon
-            OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
-            WITH course, a, collect(DISTINCT k.name) AS concept_names
-            RETURN a.lms_id AS lms_id, a.title AS title,
-                   a.due_date AS due_date, a.points AS points,
-                   a.html_url AS html_url, a.summary AS summary,
-                   a.material_kind AS kind,
-                   course.lms_id AS course_lms_id, course.title AS course_title,
-                   course.color AS course_color,
-                   concept_names
-            ORDER BY a.due_date ASC
-            """,
-            email=student_email,
-            today=today.isoformat(),
-            horizon=horizon,
-        )
-        return [dict(r) for r in rows]
+    graph = get_student_graph(student_email)
+    result = graph.query("""
+        MATCH (course:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        WHERE a.due_date IS NOT NULL
+          AND a.due_date >= $today
+          AND a.due_date <= $horizon
+        OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
+        WITH course, a, collect(DISTINCT k.name) AS concept_names
+        RETURN a.lms_id AS lms_id, a.title AS title,
+               a.due_date AS due_date, a.points AS points,
+               a.html_url AS html_url, a.summary AS summary,
+               a.material_kind AS kind,
+               course.lms_id AS course_lms_id, course.title AS course_title,
+               course.color AS course_color,
+               concept_names
+        ORDER BY a.due_date ASC
+        """, {"email": student_email, "today": today.isoformat(), "horizon": horizon})
+    return rows_to_dicts(result)
 
 
 # ---------------------------------------------------------------------------
@@ -209,63 +204,39 @@ def _assign_slots(blocks: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def _replace_auto_blocks(student_email: str, blocks: list[dict]) -> int:
-    driver = get_neo4j()
+    graph = get_student_graph(student_email)
     now_iso = datetime.now(timezone.utc).isoformat()
-    with driver.session() as s:
-        # Wipe prior auto-generated blocks (preserves manual ones).
-        s.run(
-            """
-            MATCH (b:StudyBlock {student_email: $email, source: 'auto'})
-            DETACH DELETE b
-            """,
-            email=student_email,
-        )
-        for b in blocks:
-            s.run(
-                """
-                MERGE (st:Student {email: $email})
-                CREATE (b:StudyBlock {
-                    id: $id, student_email: $email, source: 'auto',
-                    kind: $kind,
-                    course_lms_id: $course_lms_id,
-                    course_title: $course_title, color: $color,
-                    title: $title, theme: $theme,
-                    concepts: $concepts,
-                    assignment_lms_ids: $assignment_lms_ids,
-                    summaries: $summaries,
-                    html_urls: $html_urls,
-                    block_date: $block_date,
-                    due_date: $due_date,
-                    start: $start, end: $end,
-                    duration_min: $duration_min,
-                    importance: $importance,
-                    created_at: $now
-                })
-                CREATE (st)-[:HAS_STUDY_BLOCK]->(b)
-                WITH b
-                UNWIND $assignment_lms_ids AS aid
-                MATCH (a:LMSAssignment {student_email: $email, lms_id: aid})
-                MERGE (b)-[:PREPS_FOR]->(a)
-                """,
-                email=student_email,
-                id=b["id"],
-                kind=b.get("kind", "prep"),
-                course_lms_id=b["course_lms_id"],
-                course_title=b["course_title"],
-                color=b["course_color"],
-                title=b["title"],
-                theme=b["theme"],
-                concepts=b["concepts"],
-                assignment_lms_ids=b["assignment_lms_ids"],
-                summaries=b["summaries"],
-                html_urls=b["html_urls"],
-                block_date=b["block_date"].isoformat(),
-                due_date=b["due_date"].isoformat(),
-                start=b["start"], end=b["end"],
-                duration_min=b["duration_min"],
-                importance=b["importance"],
-                now=now_iso,
-            )
+    # Wipe prior auto-generated blocks (preserves manual ones).
+    graph.query("""
+        MATCH (b:StudyBlock {student_email: $email, source: 'auto'})
+        DETACH DELETE b
+        """, {"email": student_email})
+    for b in blocks:
+        graph.query("""
+            MERGE (st:Student {email: $email})
+            CREATE (b:StudyBlock {
+                id: $id, student_email: $email, source: 'auto',
+                kind: $kind,
+                course_lms_id: $course_lms_id,
+                course_title: $course_title, color: $color,
+                title: $title, theme: $theme,
+                concepts: $concepts,
+                assignment_lms_ids: $assignment_lms_ids,
+                summaries: $summaries,
+                html_urls: $html_urls,
+                block_date: $block_date,
+                due_date: $due_date,
+                start: $start, end: $end,
+                duration_min: $duration_min,
+                importance: $importance,
+                created_at: $now
+            })
+            CREATE (st)-[:HAS_STUDY_BLOCK]->(b)
+            WITH b
+            UNWIND $assignment_lms_ids AS aid
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: aid})
+            MERGE (b)-[:PREPS_FOR]->(a)
+            """, {"email": student_email, "id": b["id"], "kind": b.get("kind", "prep"), "course_lms_id": b["course_lms_id"], "course_title": b["course_title"], "color": b["course_color"], "title": b["title"], "theme": b["theme"], "concepts": b["concepts"], "assignment_lms_ids": b["assignment_lms_ids"], "summaries": b["summaries"], "html_urls": b["html_urls"], "block_date": b["block_date"].isoformat(), "due_date": b["due_date"].isoformat(), "start": b["start"], "end": b["end"], "duration_min": b["duration_min"], "importance": b["importance"], "now": now_iso})
     return len(blocks)
 
 
@@ -280,43 +251,36 @@ def _fetch_weak_concepts(student_email: str, threshold: float = 80.0,
     averaging below `threshold` on past-due graded work.  These are the
     knowledge gaps the scheduler should plant remediation blocks for.
     """
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
-                  (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
-            WHERE a.submission_score IS NOT NULL
-              AND coalesce(a.points_possible, a.points, 0) >= $min_points
-              AND (a.due_date IS NULL OR a.due_date <= toString(date()))
-            WITH g, a,
-                 (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
-            WITH g,
-                 count(DISTINCT a)             AS asg_count,
-                 avg(pct)                       AS avg_pct,
-                 collect(DISTINCT {
-                     lms_id: a.lms_id, title: a.title,
-                     course_lms_id: a.course_lms_id,
-                     pct: pct
-                 })[..4]                        AS samples
-            WHERE asg_count >= $min_assignments AND avg_pct < $threshold
-            OPTIONAL MATCH (a:LMSCourse {student_email: $email, lms_id: head(samples).course_lms_id})
-            RETURN g.name AS concept,
-                   round(avg_pct * 10) / 10.0 AS avg_pct,
-                   asg_count, samples,
-                   a.title AS course_title,
-                   a.color AS course_color,
-                   a.lms_id AS course_lms_id
-            ORDER BY avg_pct ASC, asg_count DESC
-            LIMIT $limit
-            """,
-            email=student_email,
-            threshold=float(threshold),
-            min_assignments=int(min_assignments),
-            min_points=float(min_points),
-            limit=int(limit),
-        ))
-    return [dict(r) for r in rows]
+    graph = get_student_graph(student_email)
+    result = graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
+              (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
+        WHERE a.submission_score IS NOT NULL
+          AND coalesce(a.points_possible, a.points, 0) >= $min_points
+          AND (a.due_date IS NULL OR a.due_date <= toString(date()))
+        WITH g, a,
+             (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
+        WITH g,
+             count(DISTINCT a)             AS asg_count,
+             avg(pct)                       AS avg_pct,
+             collect(DISTINCT {
+                 lms_id: a.lms_id, title: a.title,
+                 course_lms_id: a.course_lms_id,
+                 pct: pct
+             })[..4]                        AS samples
+        WHERE asg_count >= $min_assignments AND avg_pct < $threshold
+        OPTIONAL MATCH (a:LMSCourse {student_email: $email, lms_id: head(samples).course_lms_id})
+        RETURN g.name AS concept,
+               round(avg_pct * 10) / 10.0 AS avg_pct,
+               asg_count, samples,
+               a.title AS course_title,
+               a.color AS course_color,
+               a.lms_id AS course_lms_id
+        ORDER BY avg_pct ASC, asg_count DESC
+        LIMIT $limit
+        """, {"email": student_email, "threshold": float(threshold), "min_assignments": int(min_assignments), "min_points": float(min_points), "limit": int(limit)})
+    return rows_to_dicts(result)
+
 
 
 def _build_remediation_blocks(weak_concepts: list[dict], today: date,

@@ -14,12 +14,13 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 from app.mining.enrichment import enrich_email_batch
 from app.mining.golden_record import write_enrichment
 from app.mining.alert_engine import generate_alerts
 from app.mining.detectors import detect_anomalies, detect_drift
 from app.schema.migrate import run_migrations
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 
@@ -33,26 +34,17 @@ async def run_mining_for_student(student_email: str) -> dict:
     started = datetime.now(timezone.utc)
     logger.info(f"[mine:{run_id}] Starting mining for {student_email}")
 
-    driver = get_neo4j()
-    total_processed = 0
-    total_entities = 0
-    total_alerts = 0
-    total_tokens = 0
-
     # Get unmined emails
-    with driver.session() as session:
-        result = session.run(
-            """
-            MATCH (s:Student {email: $email})-[:HAS_EMAIL]->(e:EmailThread)
-            WHERE e.mined_at IS NULL
-            RETURN e.subject AS subject, e.from_addr AS from_addr,
-                   e.snippet AS snippet, e.date AS date, e.category AS category,
-                   e.embedding AS embedding
-            ORDER BY e.date DESC
-            """,
-            email=student_email,
-        )
-        unmined = [dict(r) for r in result]
+    graph = get_student_graph(student_email)
+    result = graph.query("""
+        MATCH (s:Student {email: $email})-[:HAS_EMAIL]->(e:EmailThread)
+        WHERE e.mined_at IS NULL
+        RETURN e.subject AS subject, e.from_addr AS from_addr,
+               e.snippet AS snippet, e.date AS date, e.category AS category,
+               e.embedding AS embedding
+        ORDER BY e.date DESC
+        """, {"email": student_email})
+    unmined = rows_to_dicts(result)
 
     if not unmined:
         logger.info(f"[mine:{run_id}] No unmined emails for {student_email}")
@@ -91,19 +83,13 @@ async def run_mining_for_student(student_email: str) -> dict:
 
         # Apply LLM-assigned categories to EmailThread nodes
         if enrichment.categories:
-            with driver.session() as session:
-                for idx_str, cat in enrichment.categories.items():
-                    idx = int(idx_str)
-                    if 0 <= idx < len(batch):
-                        session.run(
-                            """
-                            MATCH (e:EmailThread {subject: $subject, student_email: $email})
-                            SET e.category = $category
-                            """,
-                            subject=batch[idx].get("subject", ""),
-                            email=student_email,
-                            category=cat,
-                        )
+            for idx_str, cat in enrichment.categories.items():
+                idx = int(idx_str)
+                if 0 <= idx < len(batch):
+                    graph.query("""
+                        MATCH (e:EmailThread {subject: $subject, student_email: $email})
+                        SET e.category = $category
+                        """, {"subject": batch[idx].get("subject", ""), "email": student_email, "category": cat})
 
         # Anomaly detection (lightweight, numpy)
         if batch_embeddings:
@@ -118,16 +104,12 @@ async def run_mining_for_student(student_email: str) -> dict:
                 logger.info(f"[mine:{run_id}] Drift detected: score={drift_score}")
 
         # Mark batch as mined
-        with driver.session() as session:
-            for e in batch:
-                session.run(
-                    """
-                    MATCH (e:EmailThread {subject: $subject, student_email: $email})
-                    WHERE e.mined_at IS NULL
-                    SET e.mined_at = datetime(), e.mining_version = $version
-                    """,
-                    subject=e["subject"], email=student_email, version=MINING_VERSION,
-                )
+        for e in batch:
+            graph.query("""
+                MATCH (e:EmailThread {subject: $subject, student_email: $email})
+                WHERE e.mined_at IS NULL
+                SET e.mined_at = datetime(), e.mining_version = $version
+                """, {"subject": e["subject"], "email": student_email, "version": MINING_VERSION})
 
         total_processed += len(batch)
 
@@ -156,27 +138,20 @@ async def run_mining_for_student(student_email: str) -> dict:
     completed = datetime.now(timezone.utc)
     duration = (completed - started).total_seconds()
 
-    with driver.session() as session:
-        session.run(
-            """
-            CREATE (m:MiningRun {
-                id: $id,
-                student_email: $email,
-                started_at: datetime($started),
-                completed_at: datetime($completed),
-                status: 'completed',
-                emails_processed: $processed,
-                entities_extracted: $entities,
-                alerts_generated: $alerts,
-                mining_version: $version,
-                duration_seconds: $duration
-            })
-            """,
-            id=run_id, email=student_email, started=started.isoformat(),
-            completed=completed.isoformat(), processed=total_processed,
-            entities=total_entities, alerts=total_alerts, version=MINING_VERSION,
-            duration=duration,
-        )
+    graph.query("""
+        CREATE (m:MiningRun {
+            id: $id,
+            student_email: $email,
+            started_at: datetime($started),
+            completed_at: datetime($completed),
+            status: 'completed',
+            emails_processed: $processed,
+            entities_extracted: $entities,
+            alerts_generated: $alerts,
+            mining_version: $version,
+            duration_seconds: $duration
+        })
+        """, {"id": run_id, "email": student_email, "started": started.isoformat(), "completed": completed.isoformat(), "processed": total_processed, "entities": total_entities, "alerts": total_alerts, "version": MINING_VERSION, "duration": duration})
 
     logger.info(
         f"[mine:{run_id}] Complete: {total_processed} emails, "
@@ -192,60 +167,50 @@ async def run_mining_for_student(student_email: str) -> dict:
     }
 
 
-def _auto_schedule_extracted(student_email: str, since: datetime) -> int:
+async def _auto_schedule_extracted(student_email: str, since: datetime) -> int:
     """Mark all freshly-extracted dated items as scheduled.
 
     Anything created in this mining run with a due_date is automatically
     'scheduled' — no manual action needed. The student's calendar will show it.
     Returns count of items scheduled.
     """
-    driver = get_neo4j()
+    graph = get_student_graph(student_email)
     cutoff = since.isoformat()
     scheduled = 0
 
-    with driver.session() as session:
-        # Deadlines with due_date — mark as auto-scheduled
-        result = session.run(
-            """
-            MATCH (d:Deadline {student_email: $email})
-            WHERE d.created_at >= datetime($cutoff)
-              AND d.due_date IS NOT NULL AND d.due_date <> ''
-              AND d.status = 'active'
-              AND d.scheduled IS NULL
-            SET d.scheduled = true, d.scheduled_at = datetime()
-            RETURN count(d) AS cnt
-            """,
-            email=student_email, cutoff=cutoff,
-        )
-        scheduled += result.single()["cnt"]
+    # Deadlines with due_date — mark as auto-scheduled
+    result = graph.query("""
+        MATCH (d:Deadline {student_email: $email})
+        WHERE d.created_at >= datetime($cutoff)
+          AND d.due_date IS NOT NULL AND d.due_date <> ''
+          AND d.status = 'active'
+          AND d.scheduled IS NULL
+        SET d.scheduled = true, d.scheduled_at = datetime()
+        RETURN count(d) AS cnt
+        """, {"email": student_email, "cutoff": cutoff})
+    scheduled += first_dict(result)["cnt"]
 
-        result = session.run(
-            """
-            MATCH (a:ActionItem {student_email: $email})
-            WHERE a.created_at >= datetime($cutoff)
-              AND a.due_date IS NOT NULL AND a.due_date <> ''
-              AND a.status = 'active'
-              AND a.scheduled IS NULL
-            SET a.scheduled = true, a.scheduled_at = datetime()
-            RETURN count(a) AS cnt
-            """,
-            email=student_email, cutoff=cutoff,
-        )
-        scheduled += result.single()["cnt"]
+    result = graph.query("""
+        MATCH (a:ActionItem {student_email: $email})
+        WHERE a.created_at >= datetime($cutoff)
+          AND a.due_date IS NOT NULL AND a.due_date <> ''
+          AND a.status = 'active'
+          AND a.scheduled IS NULL
+        SET a.scheduled = true, a.scheduled_at = datetime()
+        RETURN count(a) AS cnt
+        """, {"email": student_email, "cutoff": cutoff})
+    scheduled += first_dict(result)["cnt"]
 
-        result = session.run(
-            """
-            MATCH (f:FinancialEvent {student_email: $email})
-            WHERE f.created_at >= datetime($cutoff)
-              AND f.due_date IS NOT NULL AND f.due_date <> ''
-              AND f.status = 'active'
-              AND f.scheduled IS NULL
-            SET f.scheduled = true, f.scheduled_at = datetime()
-            RETURN count(f) AS cnt
-            """,
-            email=student_email, cutoff=cutoff,
-        )
-        scheduled += result.single()["cnt"]
+    result = graph.query("""
+        MATCH (f:FinancialEvent {student_email: $email})
+        WHERE f.created_at >= datetime($cutoff)
+          AND f.due_date IS NOT NULL AND f.due_date <> ''
+          AND f.status = 'active'
+          AND f.scheduled IS NULL
+        SET f.scheduled = true, f.scheduled_at = datetime()
+        RETURN count(f) AS cnt
+        """, {"email": student_email, "cutoff": cutoff})
+    scheduled += first_dict(result)["cnt"]
 
     if scheduled > 0:
         logger.info(f"Auto-scheduled {scheduled} items for {student_email}")
@@ -255,14 +220,13 @@ def _auto_schedule_extracted(student_email: str, since: datetime) -> int:
 async def run_mining_all_students():
     """Run mining for all students with synced emails."""
     # Ensure schema
-    run_migrations()
+    await run_migrations()
 
-    driver = get_neo4j()
-    with driver.session() as session:
-        result = session.run(
-            "MATCH (s:Student) WHERE s.refresh_token IS NOT NULL RETURN s.email AS email"
-        )
-        emails = [r["email"] for r in result]
+    # Get all students with refresh tokens
+    from app.mongo_driver import get_students_collection
+    students = get_students_collection()
+    cursor = students.find({'refresh_token': {'$ne': None}}, {'email': 1})
+    emails = [doc['email'] async for doc in cursor]
 
     for email in emails:
         try:

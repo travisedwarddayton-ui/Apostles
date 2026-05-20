@@ -11,10 +11,12 @@ from fastapi.responses import RedirectResponse
 from app.auth import microsoft, google
 from app.auth.detect import detect_provider
 from app.config import settings
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 from app.store import upsert_student, detect_provider_for_domain
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
+
 
 
 def _record_mfa_pending(
@@ -28,35 +30,37 @@ def _record_mfa_pending(
     Pass mfa_type=None to clear.  This is what GET /api/portal/mfa-status reads.
     """
     try:
-        driver = get_neo4j()
-        with driver.session() as s:
-            if mfa_type:
-                s.run(
-                    """
-                    MERGE (st:Student {email: $email})
-                    SET st.mfa_pending = true,
-                        st.mfa_type = $mfa_type,
-                        st.mfa_university_domain = $domain,
-                        st.mfa_message = $message,
-                        st.mfa_pending_at = $now
-                    """,
-                    email=student_email,
-                    mfa_type=mfa_type,
-                    domain=university_domain,
-                    message=message,
-                    now=datetime.now(timezone.utc).isoformat(),
-                )
-            else:
-                s.run(
-                    """
-                    MATCH (st:Student {email: $email})
-                    REMOVE st.mfa_pending, st.mfa_type, st.mfa_university_domain,
-                           st.mfa_message, st.mfa_pending_at
-                    """,
-                    email=student_email,
-                )
+        graph = get_student_graph(student_email)
+        if mfa_type:
+            result = graph.query(
+                """
+                MERGE (st:Student {email: $email})
+                SET st.mfa_pending = true,
+                    st.mfa_type = $mfa_type,
+                    st.mfa_university_domain = $domain,
+                    st.mfa_message = $message,
+                    st.mfa_pending_at = $now
+                """,
+                {
+                    "email": student_email,
+                    "mfa_type": mfa_type,
+                    "domain": university_domain,
+                    "message": message,
+                    "now": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+        else:
+            result = graph.query(
+                """
+                MATCH (st:Student {email: $email})
+                REMOVE st.mfa_pending, st.mfa_type, st.mfa_university_domain,
+                       st.mfa_message, st.mfa_pending_at
+                """,
+                {"email": student_email},
+            )
     except Exception as e:
         logger.warning(f"[mfa-pending] could not record state for {student_email}: {e}")
+
 
 
 def _stamp_capture_state(student_email: str, *, started: bool = False, ready: bool = False) -> None:
@@ -68,42 +72,43 @@ def _stamp_capture_state(student_email: str, *, started: bool = False, ready: bo
     """
     try:
         now = datetime.now(timezone.utc).isoformat()
-        driver = get_neo4j()
-        with driver.session() as s:
-            if started:
-                s.run(
-                    """
-                    MERGE (st:Student {email: $email})
-                    SET st.capture_started_at = $now
-                    REMOVE st.capture_ready_at, st.capture_failed_at, st.capture_failure_reason
-                    """,
-                    email=student_email, now=now,
-                )
-            if ready:
-                s.run(
-                    """
-                    MATCH (st:Student {email: $email})
-                    SET st.capture_ready_at = $now
-                    """,
-                    email=student_email, now=now,
-                )
+        graph = get_student_graph(student_email)
+        if started:
+            result = graph.query(
+                """
+                MERGE (st:Student {email: $email})
+                SET st.capture_started_at = $now
+                REMOVE st.capture_ready_at, st.capture_failed_at, st.capture_failure_reason
+                """,
+                {"email": student_email, "now": now},
+            )
+        if ready:
+            result = graph.query(
+                """
+                MATCH (st:Student {email: $email})
+                SET st.capture_ready_at = $now
+                """,
+                {"email": student_email, "now": now},
+            )
     except Exception as e:
         logger.warning(f"[capture-state] could not record for {student_email}: {e}")
 
 
+
 def _stamp_capture_failed(student_email: str, reason: str) -> None:
     try:
-        driver = get_neo4j()
-        with driver.session() as s:
-            s.run(
-                """
-                MATCH (st:Student {email: $email})
-                SET st.capture_failed_at = $now, st.capture_failure_reason = $reason
-                """,
-                email=student_email,
-                now=datetime.now(timezone.utc).isoformat(),
-                reason=reason,
-            )
+        graph = get_student_graph(student_email)
+        result = graph.query(
+            """
+            MATCH (st:Student {email: $email})
+            SET st.capture_failed_at = $now, st.capture_failure_reason = $reason
+            """,
+            {
+                "email": student_email,
+                "now": datetime.now(timezone.utc).isoformat(),
+                "reason": reason,
+            },
+        )
     except Exception as e:
         logger.warning(f"[capture-state] could not record failure for {student_email}: {e}")
 
@@ -197,22 +202,23 @@ async def _capture_portal_session(
             logger.info(f"[post-login] SSO capture error for {student_email}: {e}")
 
 
+
 def _lookup_student_lms(student_email: str) -> tuple[dict, str | None]:
     """Read Student.university_domain from Neo4j and resolve LMS info.
 
     Returns (lms_info, university_domain).  Falls back to the unknown shape
     when the student or their university hasn't been mapped.
     """
-    from app.neo4j_driver import get_neo4j
+    from app.neo4j_driver import get_student_graph
     from app.lms_config import lms_for_university
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        rec = s.run(
-            "MATCH (st:Student {email: $email}) RETURN st.university_domain AS d",
-            email=student_email,
-        ).single()
-    domain = rec["d"] if rec else None
+    graph = get_student_graph(student_email)
+    result = graph.query(
+        "MATCH (st:Student {email: $email}) RETURN st.university_domain AS d",
+        {"email": student_email},
+    )
+    rec = first_dict(result)
+    domain = rec[0] if rec else None
     return lms_for_university(domain), domain
 
 

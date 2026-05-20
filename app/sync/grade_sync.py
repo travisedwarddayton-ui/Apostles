@@ -22,7 +22,8 @@ from typing import Any
 
 import httpx
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 
@@ -36,17 +37,13 @@ USER_AGENT = (
 # ---------------------------------------------------------------------------
 
 def _cookies_for(student_email: str, host: str) -> dict[str, str]:
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run(
-            """
-            MATCH (ps:PortalSession {student_email: $email})
-            WHERE ps.status = 'active'
-              AND (ps.university_domain = $host OR $host ENDS WITH ps.university_domain)
-            RETURN ps.cookies_json AS cookies LIMIT 1
-            """,
-            email=student_email, host=host,
-        ).single()
+    graph = get_student_graph(student_email)
+    r = first_dict(graph.query("""
+        MATCH (ps:PortalSession {student_email: $email})
+        WHERE ps.status = 'active'
+          AND (ps.university_domain = $host OR $host ENDS WITH ps.university_domain)
+        RETURN ps.cookies_json AS cookies LIMIT 1
+        """, {"email": student_email, "host": host}))
     if not r:
         return {}
     try:
@@ -67,18 +64,12 @@ def _cookies_for(student_email: str, host: str) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 def _list_courses_for(student_email: str) -> list[dict]:
-    driver = get_neo4j()
-    with driver.session() as s:
-        return [
-            dict(r) for r in s.run(
-                """
-                MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(c:LMSCourse)
-                RETURN c.lms_id AS lms_id, c.title AS title,
-                       c.lms_url AS lms_url
-                """,
-                email=student_email,
-            )
-        ]
+    graph = get_student_graph(student_email)
+    return rows_to_dicts(graph.query("""
+            MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(c:LMSCourse)
+            RETURN c.lms_id AS lms_id, c.title AS title,
+                   c.lms_url AS lms_url
+            """, {"email": student_email}))
 
 
 def _api_base_for(course: dict) -> str | None:
@@ -130,49 +121,35 @@ def _write_grades(student_email: str, course_lms_id: str,
     """Upsert submission fields onto matching :LMSAssignment nodes."""
     if not records:
         return 0
-    driver = get_neo4j()
+    graph = get_student_graph(student_email)
     now_iso = datetime.now(timezone.utc).isoformat()
     written = 0
-    with driver.session() as s:
-        for rec in records:
-            sub = rec.get("submission") or {}
-            score = sub.get("score")
-            grade = sub.get("grade")
-            workflow = sub.get("workflow_state")
-            submitted_at = sub.get("submitted_at")
-            late = sub.get("late")
-            missing = sub.get("missing")
-            attempt = sub.get("attempt")
-            if score is None and grade is None and workflow is None:
-                continue
-            res = s.run(
-                """
-                MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})
-                SET a.submission_score = $score,
-                    a.submission_grade = $grade,
-                    a.submission_workflow = $workflow,
-                    a.submission_submitted_at = $submitted_at,
-                    a.submission_late = $late,
-                    a.submission_missing = $missing,
-                    a.submission_attempt = $attempt,
-                    a.points_possible = $points_possible,
-                    a.grade_synced_at = $now
-                RETURN a.lms_id AS lid
-                """,
-                email=student_email,
-                lid=str(rec.get("id")),
-                score=score,
-                grade=grade,
-                workflow=workflow,
-                submitted_at=submitted_at,
-                late=late,
-                missing=missing,
-                attempt=attempt,
-                points_possible=rec.get("points_possible"),
-                now=now_iso,
-            )
-            if res.single():
-                written += 1
+    for rec in records:
+        sub = rec.get("submission") or {}
+        score = sub.get("score")
+        grade = sub.get("grade")
+        workflow = sub.get("workflow_state")
+        submitted_at = sub.get("submitted_at")
+        late = sub.get("late")
+        missing = sub.get("missing")
+        attempt = sub.get("attempt")
+        if score is None and grade is None and workflow is None:
+            continue
+        res = graph.query("""
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $lid})
+            SET a.submission_score = $score,
+                a.submission_grade = $grade,
+                a.submission_workflow = $workflow,
+                a.submission_submitted_at = $submitted_at,
+                a.submission_late = $late,
+                a.submission_missing = $missing,
+                a.submission_attempt = $attempt,
+                a.points_possible = $points_possible,
+                a.grade_synced_at = $now
+            RETURN a.lms_id AS lid
+            """, {"email": student_email, "lid": str(rec.get("id")), "score": score, "grade": grade, "workflow": workflow, "submitted_at": submitted_at, "late": late, "missing": missing, "attempt": attempt, "points_possible": rec.get("points_possible"), "now": now_iso})
+        if first_dict(res):
+            written += 1
     return written
 
 
@@ -215,10 +192,12 @@ async def sync_student_grades(student_email: str) -> dict:
 
 
 async def sync_all_students() -> dict:
-    """Sweep grades for every student in the graph."""
-    driver = get_neo4j()
-    with driver.session() as s:
-        emails = [r["email"] for r in s.run("MATCH (s:Student) RETURN s.email AS email")]
+    """Sweep grades for every student. Under per-student FalkorDB isolation,
+    the central student list lives in Mongo (`students` collection), not in
+    any single graph."""
+    from app.mongo_driver import get_students_collection
+    cursor = get_students_collection().find({}, {"email": 1})
+    emails = [doc["email"] async for doc in cursor if doc.get("email")]
     out: dict[str, Any] = {"students": 0, "total_graded": 0, "results": []}
     for email in emails:
         if not email:

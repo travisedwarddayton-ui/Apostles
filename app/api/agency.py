@@ -16,7 +16,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth_utils import get_session_email
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 router = APIRouter()
 
@@ -31,7 +32,6 @@ def _student_email(request: Request) -> str:
 class GoalsBody(BaseModel):
     goals: list[str]  # 1-3 strings, ≤ 200 chars each
 
-
 class ValueBody(BaseModel):
     value: str  # ≤ 200 chars
 
@@ -45,29 +45,22 @@ async def agency_state(request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        goals = list(s.run(
-            """
-            MATCH (g:LearningGoal {student_email: $email})
-            RETURN g.id AS id, g.position AS position, g.text AS text,
-                   g.created_at AS created_at, g.updated_at AS updated_at
-            ORDER BY g.position ASC
-            """,
-            email=email,
-        ))
-        value = s.run(
-            """
-            MATCH (v:StudentValue {student_email: $email})
-            RETURN v.text AS text, v.updated_at AS updated_at
-            LIMIT 1
-            """,
-            email=email,
-        ).single()
+    graph = get_student_graph(email)
+    goals = rows_to_dicts(graph.query("""
+        MATCH (g:LearningGoal {student_email: $email})
+        RETURN g.id AS id, g.position AS position, g.text AS text,
+               g.created_at AS created_at, g.updated_at AS updated_at
+        ORDER BY g.position ASC
+        """, {"email": email}))
+    value = first_dict(graph.query("""
+        MATCH (v:StudentValue {student_email: $email})
+        RETURN v.text AS text, v.updated_at AS updated_at
+        LIMIT 1
+        """, {"email": email}))
 
     return {
-        "goals": [dict(g) for g in goals],
-        "value": dict(value) if value else None,
+        "goals": [dict(zip(['id', 'position', 'text', 'created_at', 'updated_at'], g)) for g in goals],
+        "value": value if value else None,
         "is_onboarded": bool(goals) or bool(value),
     }
 
@@ -87,25 +80,18 @@ async def save_goals(body: GoalsBody, request: Request, background_tasks: Backgr
         cleaned = cleaned[:3]
 
     now = datetime.now(timezone.utc).isoformat()
-    driver = get_neo4j()
-    with driver.session() as s:
-        # Wipe existing goals so a save is a full replace.
-        s.run(
-            "MATCH (g:LearningGoal {student_email: $email}) DETACH DELETE g",
-            email=email,
-        )
-        for i, text in enumerate(cleaned, 1):
-            goal_id = f"{email}:goal:{i}:{int(datetime.now(timezone.utc).timestamp())}"
-            s.run(
-                """
-                CREATE (g:LearningGoal {
-                    id: $id, student_email: $email,
-                    position: $position, text: $text,
-                    created_at: $now, updated_at: $now
-                })
-                """,
-                id=goal_id, email=email, position=i, text=text, now=now,
-            )
+    graph = get_student_graph(email)
+    # Wipe existing goals so a save is a full replace.
+    graph.query("MATCH (g:LearningGoal {student_email: $email}) DETACH DELETE g", {"email": email})
+    for i, text in enumerate(cleaned, 1):
+        goal_id = f"{email}:goal:{i}:{int(datetime.now(timezone.utc).timestamp())}"
+        graph.query("""
+            CREATE (g:LearningGoal {
+                id: $id, student_email: $email,
+                position: $position, text: $text,
+                created_at: $now, updated_at: $now
+            })
+            """, {"id": goal_id, "email": email, "position": i, "text": text, "now": now})
 
     # Kick off Qwen-driven alignment in the background so the save stays fast.
     # The frontend polls /agency/alignment to render the chips when ready.
@@ -134,23 +120,19 @@ async def agency_alignment(request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = list(s.run(
-            """
-            MATCH (g:LearningGoal {student_email: $email})
-            OPTIONAL MATCH (g)-[r:ALIGNS_WITH]->(t)
-            RETURN g.id AS goal_id, g.position AS position, g.text AS text,
-                   collect({
-                       kind: head(labels(t)),
-                       name: t.name,
-                       confidence: r.confidence,
-                       why: r.why
-                   }) AS aligned
-            ORDER BY g.position ASC
-            """,
-            email=email,
-        ))
+    graph = get_student_graph(email)
+    rows = rows_to_dicts(graph.query("""
+        MATCH (g:LearningGoal {student_email: $email})
+        OPTIONAL MATCH (g)-[r:ALIGNS_WITH]->(t)
+        RETURN g.id AS goal_id, g.position AS position, g.text AS text,
+               collect({
+                   kind: head(labels(t)),
+                   name: t.name,
+                   confidence: r.confidence,
+                   why: r.why
+               }) AS aligned
+        ORDER BY g.position ASC
+        """, {"email": email}))
 
     goals_out = []
     for row in rows:
@@ -189,33 +171,23 @@ async def _align_goals_to_graph(email: str) -> dict:
     """
     from app.qwen import chat_json as qwen_chat_json, QwenError
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        goals = list(s.run(
-            "MATCH (g:LearningGoal {student_email: $e}) "
-            "RETURN g.id AS id, g.position AS position, g.text AS text "
-            "ORDER BY g.position",
-            e=email,
-        ))
-        if not goals:
-            return {"goals_aligned": 0, "edges": 0}
+    graph = get_student_graph(email)
+    goals = rows_to_dicts(graph.query("MATCH (g:LearningGoal {student_email: $e}) "
+        "RETURN g.id AS id, g.position AS position, g.text AS text "
+        "ORDER BY g.position", {"e": email}))
+    if not goals:
+        return {"goals_aligned": 0, "edges": 0}
 
-        # Pull the catalog of student-specific concepts (from coursework) and
-        # OECD skills.  Limited to top-N concepts by mentions to keep the
-        # prompt reasonable.
-        concepts = list(s.run(
-            """
-            MATCH (g:Concept {student_email: $e})
-            RETURN g.name AS name, coalesce(g.mention_count, 0) AS n
-            ORDER BY n DESC LIMIT 50
-            """,
-            e=email,
-        ))
-        skills = list(s.run(
-            "MATCH (sk:Skill {student_email: $e}) "
-            "RETURN sk.name AS name, sk.category AS category, sk.description AS description",
-            e=email,
-        ))
+    # Pull the catalog of student-specific concepts (from coursework) and
+    # OECD skills.  Limited to top-N concepts by mentions to keep the
+    # prompt reasonable.
+    concepts = rows_to_dicts(graph.query("""
+        MATCH (g:Concept {student_email: $e})
+        RETURN g.name AS name, coalesce(g.mention_count, 0) AS n
+        ORDER BY n DESC LIMIT 50
+        """, {"e": email}))
+    skills = rows_to_dicts(graph.query("MATCH (sk:Skill {student_email: $e}) "
+        "RETURN sk.name AS name, sk.category AS category, sk.description AS description", {"e": email}))
 
     if not concepts and not skills:
         return {"goals_aligned": 0, "edges": 0}
@@ -262,47 +234,37 @@ async def _align_goals_to_graph(email: str) -> dict:
             continue
 
         # Filter and write edges in one transaction per goal.
-        with driver.session() as s:
-            s.run(
-                "MATCH (g:LearningGoal {id: $id})-[r:ALIGNS_WITH]->() DELETE r",
-                id=goal["id"],
-            )
-            for item in (bundle.get("concepts") or []):
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or "").strip()
-                if name not in valid_concept_names:
-                    continue
-                conf = float(item.get("confidence") or 0)
-                why = str(item.get("why") or "").strip()[:200]
-                s.run(
-                    """
-                    MATCH (g:LearningGoal {id: $gid})
-                    MATCH (c:Concept {student_email: $email, name: $name})
-                    MERGE (g)-[r:ALIGNS_WITH]->(c)
-                    SET r.confidence = $conf, r.why = $why
-                    """,
-                    gid=goal["id"], email=email, name=name, conf=conf, why=why,
-                )
-                edges_total += 1
-            for item in (bundle.get("skills") or []):
-                if not isinstance(item, dict):
-                    continue
-                name = str(item.get("name") or "").strip()
-                if name not in valid_skill_names:
-                    continue
-                conf = float(item.get("confidence") or 0)
-                why = str(item.get("why") or "").strip()[:200]
-                s.run(
-                    """
-                    MATCH (g:LearningGoal {id: $gid})
-                    MATCH (sk:Skill {student_email: $email, name: $name})
-                    MERGE (g)-[r:ALIGNS_WITH]->(sk)
-                    SET r.confidence = $conf, r.why = $why
-                    """,
-                    gid=goal["id"], email=email, name=name, conf=conf, why=why,
-                )
-                edges_total += 1
+        graph.query("MATCH (g:LearningGoal {id: $id})-[r:ALIGNS_WITH]->() DELETE r", {"id": goal["id"]})
+        for item in (bundle.get("concepts") or []):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if name not in valid_concept_names:
+                continue
+            conf = float(item.get("confidence") or 0)
+            why = str(item.get("why") or "").strip()[:200]
+            graph.query("""
+                MATCH (g:LearningGoal {id: $gid})
+                MATCH (c:Concept {student_email: $email, name: $name})
+                MERGE (g)-[r:ALIGNS_WITH]->(c)
+                SET r.confidence = $conf, r.why = $why
+                """, {"gid": goal["id"], "email": email, "name": name, "conf": conf, "why": why})
+            edges_total += 1
+        for item in (bundle.get("skills") or []):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if name not in valid_skill_names:
+                continue
+            conf = float(item.get("confidence") or 0)
+            why = str(item.get("why") or "").strip()[:200]
+            graph.query("""
+                MATCH (g:LearningGoal {id: $gid})
+                MATCH (sk:Skill {student_email: $email, name: $name})
+                MERGE (g)-[r:ALIGNS_WITH]->(sk)
+                SET r.confidence = $conf, r.why = $why
+                """, {"gid": goal["id"], "email": email, "name": name, "conf": conf, "why": why})
+            edges_total += 1
         aligned += 1
 
     return {"goals_aligned": aligned, "edges": edges_total}
@@ -320,14 +282,10 @@ async def save_value(body: ValueBody, request: Request):
         raise HTTPException(400, "Empty value")
 
     now = datetime.now(timezone.utc).isoformat()
-    driver = get_neo4j()
-    with driver.session() as s:
-        s.run(
-            """
-            MERGE (v:StudentValue {student_email: $email})
-            ON CREATE SET v.created_at = $now
-            SET v.text = $text, v.updated_at = $now
-            """,
-            email=email, text=text, now=now,
-        )
+    graph = get_student_graph(email)
+    graph.query("""
+        MERGE (v:StudentValue {student_email: $email})
+        ON CREATE SET v.created_at = $now
+        SET v.text = $text, v.updated_at = $now
+        """, {"email": email, "text": text, "now": now})
     return {"ok": True}

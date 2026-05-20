@@ -8,7 +8,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth_utils import get_session_email
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -26,7 +27,8 @@ async def get_plan(request: Request):
 async def get_board(request: Request):
     """Get all active items grouped by urgency — the 'what needs attention' view."""
     email = get_session_email(request)
-    driver = get_neo4j()
+    # Use student-specific graph
+    graph = get_student_graph(email)
     now = datetime.now(timezone.utc)
     today = now.strftime("%Y-%m-%d")
 
@@ -41,124 +43,123 @@ async def get_board(request: Request):
 
     seen_titles = set()  # dedup
 
-    def _safe_query(session, cypher, **params):
+    def _safe_query(graph, cypher, **params):
         """Run query, return records or empty list on error."""
         try:
-            return list(session.run(cypher, **params))
+            result = graph.query(cypher, params)
+            return result.result_set
         except Exception as e:
             logger.debug(f"Query skipped: {e}")
             return []
 
-    with driver.session() as session:
-        # Deadlines
-        result = _safe_query(session,
-            """
-            MATCH (d:Deadline {student_email: $email})
-            WHERE d.status = 'active'
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(d)
-            WITH d, collect(et.gmail_id)[0] AS gmail_id
-            RETURN DISTINCT d.title AS title, d.due_date AS due, d.course_code AS course,
-                   d.type AS subtype, gmail_id
-            """,
-            email=email,
-        )
-        for r in result:
-            title = r["title"]
-            if title in seen_titles:
-                continue
-            seen_titles.add(title)
-            item = _build_item("deadline", r["title"], r["due"], r.get("course"),
-                               r.get("subtype"), None, r["gmail_id"], "#E85D75")
-            _place_item(item, lanes, today, now)
+    # Deadlines
+    result = _safe_query(graph,
+        """
+        MATCH (d:Deadline {student_email: $email})
+        WHERE d.status = 'active'
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(d)
+        WITH d, collect(et.gmail_id)[0] AS gmail_id
+        RETURN DISTINCT d.title AS title, d.due_date AS due, d.course_code AS course,
+               d.type AS subtype, gmail_id
+        """,
+        email=email,
+    )
+    for r in result:
+        title = r[0]
+        if title in seen_titles:
+            continue
+        seen_titles.add(title)
+        item = _build_item("deadline", r[0], r[1], r[2],
+                           r[3], None, r[4], "#E85D75")
+        _place_item(item, lanes, today, now)
 
-        # Financial events
-        result = _safe_query(session,
-            """
-            MATCH (f:FinancialEvent {student_email: $email})
-            WHERE f.status = 'active'
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(f)
-            WITH f, collect(et.gmail_id)[0] AS gmail_id
-            RETURN DISTINCT f.title AS title, f.due_date AS due, f.amount AS amount,
-                   f.type AS subtype, f.action_required AS action_required, gmail_id
-            """,
-            email=email,
-        )
-        for r in result:
-            title = r["title"]
-            if title in seen_titles:
-                continue
-            seen_titles.add(title)
-            item = _build_item("financial", r["title"], r["due"], None,
-                               r.get("subtype"), r.get("amount"), r["gmail_id"], "#00b894")
-            _place_item(item, lanes, today, now)
+    # Financial events
+    result = _safe_query(graph,
+        """
+        MATCH (f:FinancialEvent {student_email: $email})
+        WHERE f.status = 'active'
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(f)
+        WITH f, collect(et.gmail_id)[0] AS gmail_id
+        RETURN DISTINCT f.title AS title, f.due_date AS due, f.amount AS amount,
+               f.type AS subtype, f.action_required AS action_required, gmail_id
+        """,
+        email=email,
+    )
+    for r in result:
+        title = r[0]
+        if title in seen_titles:
+            continue
+        seen_titles.add(title)
+        item = _build_item("financial", r[0], r[1], None,
+                           r[3], r[2], r[4], "#00b894")
+        _place_item(item, lanes, today, now)
 
-        # Action items
-        result = _safe_query(session,
-            """
-            MATCH (a:ActionItem {student_email: $email})
-            WHERE a.status = 'active'
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
-            WITH a, collect(et.gmail_id)[0] AS gmail_id
-            RETURN DISTINCT a.description AS title, a.due_date AS due, a.priority AS priority,
-                   a.type AS subtype, gmail_id
-            """,
-            email=email,
-        )
-        for r in result:
-            title = r["title"]
-            if title in seen_titles:
-                continue
-            seen_titles.add(title)
-            item = _build_item("action", r["title"], r["due"], None,
-                               r.get("subtype"), None, r["gmail_id"], "#E8A838")
-            item["priority"] = r.get("priority", "normal")
-            _place_item(item, lanes, today, now)
+    # Action items
+    result = _safe_query(graph,
+        """
+        MATCH (a:ActionItem {student_email: $email})
+        WHERE a.status = 'active'
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
+        WITH a, collect(et.gmail_id)[0] AS gmail_id
+        RETURN DISTINCT a.description AS title, a.due_date AS due, a.priority AS priority,
+               a.type AS subtype, gmail_id
+        """,
+        email=email,
+    )
+    for r in result:
+        title = r[0]
+        if title in seen_titles:
+            continue
+        seen_titles.add(title)
+        item = _build_item("action", r[0], r[1], None,
+                           r[3], None, r[4], "#E8A838")
+        item["priority"] = r[2]
+        _place_item(item, lanes, today, now)
 
-        # Calendar events (today + upcoming)
-        result = _safe_query(session,
-            """
-            MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
-            WHERE ev.start >= $today
-            RETURN ev.title AS title, ev.start AS start, ev.location AS location
-            ORDER BY ev.start LIMIT 20
-            """,
-            email=email, today=today,
-        )
-        for r in result:
-            title = r["title"]
-            if title in seen_titles:
-                continue
-            seen_titles.add(title)
-            due = _extract_date(r["start"])
-            item = {
-                "type": "event", "title": title, "due": due,
-                "time": _extract_time(r["start"]), "location": r["location"],
-                "color": "#4A90D9",
-            }
-            _place_item(item, lanes, today, now)
+    # Calendar events (today + upcoming)
+    result = _safe_query(graph,
+        """
+        MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
+        WHERE ev.start >= $today
+        RETURN ev.title AS title, ev.start AS start, ev.location AS location
+        ORDER BY ev.start LIMIT 20
+        """,
+        email=email, today=today,
+    )
+    for r in result:
+        title = r[0]
+        if title in seen_titles:
+            continue
+        seen_titles.add(title)
+        due = _extract_date(r[1])
+        item = {
+            "type": "event", "title": title, "due": due,
+            "time": _extract_time(r[1]), "location": r[2],
+            "color": "#4A90D9",
+        }
+        _place_item(item, lanes, today, now)
 
     # Done items (recently completed)
-    with driver.session() as session:
-        for label, title_field in [("Deadline", "title"), ("ActionItem", "description"), ("FinancialEvent", "title")]:
-            try:
-                result = session.run(
-                    f"""
-                    MATCH (n:{label} {{student_email: $email}})
-                    WHERE n.status = 'completed'
-                    RETURN DISTINCT n.{title_field} AS title
-                    LIMIT 5
-                    """,
-                    email=email,
-                )
-                for r in result:
-                    title = r["title"]
-                    if title and title not in seen_titles:
-                        seen_titles.add(title)
-                        lanes["done"]["items"].append({
-                            "type": label.lower(), "title": title, "color": "#555",
-                        })
-            except Exception as e:
-                logger.debug(f"Done query for {label} skipped: {e}")
+    for label, title_field in [("Deadline", "title"), ("ActionItem", "description"), ("FinancialEvent", "title")]:
+        try:
+            result = graph.query(
+                f"""
+                MATCH (n:{label} {{student_email: $email}})
+                WHERE n.status = 'completed'
+                RETURN DISTINCT n.{title_field} AS title
+                LIMIT 5
+                """,
+                {"email": email}
+            )
+            for r in result.result_set:
+                title = r[0]
+                if title and title not in seen_titles:
+                    seen_titles.add(title)
+                    lanes["done"]["items"].append({
+                        "type": label.lower(), "title": title, "color": "#555",
+                    })
+        except Exception as e:
+            logger.debug(f"Done query for {label} skipped: {e}")
 
     # Week strip — which days have items
     week_strip = []
@@ -193,99 +194,97 @@ class EventUpdateRequest(BaseModel):
 async def get_event(request: Request, title: str, node_type: str = "event"):
     """Fetch a single calendar event or deadline by title."""
     email = get_session_email(request)
-    driver = get_neo4j()
-    with driver.session() as session:
-        if node_type == "event":
-            result = session.run(
-                """
-                MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent {title: $title})
-                RETURN ev.title AS title, ev.start AS start, ev.end AS end_time,
-                       ev.location AS location, ev.notes AS notes,
-                       ev.source_email AS source_email, ev.enriched_at AS enriched_at
-                LIMIT 1
-                """,
-                email=email, title=title,
-            )
-        elif node_type == "deadline":
-            result = session.run(
-                """
-                MATCH (d:Deadline {student_email: $email, title: $title})
-                RETURN d.title AS title, d.due_date AS due_date,
-                       d.notes AS notes, d.source_email AS source_email,
-                       d.course_code AS course_code, d.priority AS priority,
-                       d.enriched_at AS enriched_at
-                LIMIT 1
-                """,
-                email=email, title=title,
-            )
-        elif node_type == "financial":
-            result = session.run(
-                """
-                MATCH (f:FinancialEvent {student_email: $email, title: $title})
-                RETURN f.title AS title, f.due_date AS due_date,
-                       f.notes AS notes, f.amount AS amount, f.currency AS currency,
-                       f.action_required AS action_required, f.type AS subtype
-                LIMIT 1
-                """,
-                email=email, title=title,
-            )
-        else:  # action
-            result = session.run(
-                """
-                MATCH (a:ActionItem {student_email: $email, description: $title})
-                RETURN a.description AS title, a.due_date AS due_date,
-                       a.notes AS notes, a.priority AS priority, a.type AS subtype
-                LIMIT 1
-                """,
-                email=email, title=title,
-            )
-        r = result.single()
-        if not r:
-            raise HTTPException(status_code=404, detail="Event not found")
-        return dict(r)
+    graph = get_student_graph(email)
+    if node_type == "event":
+        result = graph.query(
+            """
+            MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent {title: $title})
+            RETURN ev.title AS title, ev.start AS start, ev.end AS end_time,
+                   ev.location AS location, ev.notes AS notes,
+                   ev.source_email AS source_email, ev.enriched_at AS enriched_at
+            LIMIT 1
+            """,
+            {"email": email, "title": title},
+        )
+    elif node_type == "deadline":
+        result = graph.query(
+            """
+            MATCH (d:Deadline {student_email: $email, title: $title})
+            RETURN d.title AS title, d.due_date AS due_date,
+                   d.notes AS notes, d.source_email AS source_email,
+                   d.course_code AS course_code, d.priority AS priority,
+                   d.enriched_at AS enriched_at
+            LIMIT 1
+            """,
+            {"email": email, "title": title},
+        )
+    elif node_type == "financial":
+        result = graph.query(
+            """
+            MATCH (f:FinancialEvent {student_email: $email, title: $title})
+            RETURN f.title AS title, f.due_date AS due_date,
+                   f.notes AS notes, f.amount AS amount, f.currency AS currency,
+                   f.action_required AS action_required, f.type AS subtype
+            LIMIT 1
+            """,
+            {"email": email, "title": title},
+        )
+    else:  # action
+        result = graph.query(
+            """
+            MATCH (a:ActionItem {student_email: $email, description: $title})
+            RETURN a.description AS title, a.due_date AS due_date,
+                   a.notes AS notes, a.priority AS priority, a.type AS subtype
+            LIMIT 1
+            """,
+            {"email": email, "title": title},
+        )
+    r = first_dict(result)
+    if not r:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return dict(zip(result.header, r))
 
 
 @router.patch("/calendar/event")
 async def update_event(request: Request, body: EventUpdateRequest):
     """Update notes/location on a calendar event or deadline."""
     email = get_session_email(request)
-    driver = get_neo4j()
-    with driver.session() as session:
-        if body.node_type == "event":
-            session.run(
-                """
-                MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent {title: $title})
-                SET ev.notes = $notes,
-                    ev.location = COALESCE($location, ev.location),
-                    ev.updated_at = datetime()
-                """,
-                email=email, title=body.title,
-                notes=body.notes, location=body.location,
-            )
-        elif body.node_type == "deadline":
-            session.run(
-                """
-                MATCH (d:Deadline {student_email: $email, title: $title})
-                SET d.notes = $notes, d.updated_at = datetime()
-                """,
-                email=email, title=body.title, notes=body.notes,
-            )
-        elif body.node_type == "financial":
-            session.run(
-                """
-                MATCH (f:FinancialEvent {student_email: $email, title: $title})
-                SET f.notes = $notes, f.updated_at = datetime()
-                """,
-                email=email, title=body.title, notes=body.notes,
-            )
-        elif body.node_type == "action":
-            session.run(
-                """
-                MATCH (a:ActionItem {student_email: $email, description: $title})
-                SET a.notes = $notes, a.updated_at = datetime()
-                """,
-                email=email, title=body.title, notes=body.notes,
-            )
+    graph = get_student_graph(email)
+    if body.node_type == "event":
+        graph.query(
+            """
+            MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent {title: $title})
+            SET ev.notes = $notes,
+                ev.location = COALESCE($location, ev.location),
+                ev.updated_at = datetime()
+            """,
+            {"email": email, "title": body.title,
+             "notes": body.notes, "location": body.location},
+        )
+    elif body.node_type == "deadline":
+        graph.query(
+            """
+            MATCH (d:Deadline {student_email: $email, title: $title})
+            SET d.notes = $notes, d.updated_at = datetime()
+            """,
+            {"email": email, "title": body.title, "notes": body.notes},
+        )
+    elif body.node_type == "financial":
+        graph.query(
+            """
+            MATCH (f:FinancialEvent {student_email: $email, title: $title})
+            SET f.notes = $notes, f.updated_at = datetime()
+            """,
+            {"email": email, "title": body.title, "notes": body.notes},
+        )
+    elif body.node_type == "action":
+        graph.query(
+            """
+            MATCH (a:ActionItem {student_email: $email, description: $title})
+            SET a.notes = $notes, a.updated_at = datetime()
+            """,
+            {"email": email, "title": body.title, "notes": body.notes},
+        )
     return {"ok": True}
 
 
@@ -350,7 +349,8 @@ async def board_action(body: BoardActionRequest):
 
 
 def _board_action_impl(body: BoardActionRequest) -> dict:
-    driver = get_neo4j()
+    # Use student-specific graph
+    graph = get_student_graph(body.student_email)
     email = body.student_email
     now = datetime.now(timezone.utc)
 
@@ -361,61 +361,84 @@ def _board_action_impl(body: BoardActionRequest) -> dict:
         if not label:
             # Try all labels
             for lbl, tf in [("Deadline", "title"), ("ActionItem", "description"), ("FinancialEvent", "title")]:
-                with driver.session() as session:
-                    session.run(
-                        f"MATCH (n:{lbl} {{student_email: $email}}) WHERE n.{tf} = $title SET n.status = 'completed'",
-                        email=email, title=body.title,
-                    )
+                graph.query(
+                    f"""
+                    MATCH (n:{lbl} {{student_email: $email}}) WHERE n.{tf} = $title SET n.status = 'completed'
+                    """,
+                    {"email": email, "title": body.title},
+                )
         else:
             tf = "description" if label == "ActionItem" else "title"
-            with driver.session() as session:
-                session.run(
-                    f"MATCH (n:{label} {{student_email: $email}}) WHERE n.{tf} = $title SET n.status = 'completed'",
-                    email=email, title=body.title,
-                )
+            graph.query(
+                f"""
+                MATCH (n:{label} {{student_email: $email}}) WHERE n.{tf} = $title SET n.status = 'completed'
+                """,
+                {"email": email, "title": body.title},
+            )
         return {"ok": True, "action": "completed", "title": body.title}
 
     elif body.action == "archive" and body.title:
         for lbl, tf in [("Deadline", "title"), ("ActionItem", "description"), ("FinancialEvent", "title")]:
-            with driver.session() as session:
-                session.run(
-                    f"MATCH (n:{lbl} {{student_email: $email}}) WHERE n.{tf} = $title SET n.status = 'dismissed'",
-                    email=email, title=body.title,
-                )
+            graph.query(
+                f"""
+                MATCH (n:{lbl} {{student_email: $email}}) WHERE n.{tf} = $title SET n.status = 'dismissed'
+                """,
+                {"email": email, "title": body.title},
+            )
         return {"ok": True, "action": "archived", "title": body.title}
 
     elif body.action == "reschedule" and body.title and body.new_due_date:
         for lbl, tf in [("Deadline", "title"), ("ActionItem", "description"), ("FinancialEvent", "title")]:
-            with driver.session() as session:
-                session.run(
-                    f"MATCH (n:{lbl} {{student_email: $email}}) WHERE n.{tf} = $title SET n.due_date = $due",
-                    email=email, title=body.title, due=body.new_due_date,
-                )
+            graph.query(
+                f"""
+                MATCH (n:{lbl} {{student_email: $email}}) WHERE n.{tf} = $title SET n.due_date = $due
+                """,
+                {"email": email, "title": body.title, "due": body.new_due_date},
+            )
         return {"ok": True, "action": "rescheduled", "title": body.title, "new_due_date": body.new_due_date}
 
     elif body.action == "bulk_clean" and body.older_than_days:
         cutoff = (now - timedelta(days=body.older_than_days)).strftime("%Y-%m-%d")
         total = 0
-        with driver.session() as session:
-            for lbl in ["Deadline", "ActionItem", "FinancialEvent"]:
-                result = session.run(
-                    f"""
-                    MATCH (n:{lbl} {{student_email: $email}})
-                    WHERE n.status = 'active' AND n.due_date IS NOT NULL AND n.due_date < $cutoff
-                    SET n.status = 'dismissed'
-                    RETURN count(n) AS cleaned
-                    """,
-                    email=email, cutoff=cutoff,
-                )
-                total += result.single()["cleaned"]
+        result = graph.query(
+            """
+            MATCH (n:Deadline {student_email: $email})
+            WHERE n.status = 'active' AND n.due_date IS NOT NULL AND n.due_date < $cutoff
+            SET n.status = 'dismissed'
+            RETURN count(n) AS cleaned
+            """,
+            {"email": email, "cutoff": cutoff},
+        )
+        total += result.result_set[0][0] if result.result_set else 0
+        
+        result = graph.query(
+            """
+            MATCH (n:ActionItem {student_email: $email})
+            WHERE n.status = 'active' AND n.due_date IS NOT NULL AND n.due_date < $cutoff
+            SET n.status = 'dismissed'
+            RETURN count(n) AS cleaned
+            """,
+            {"email": email, "cutoff": cutoff},
+        )
+        total += result.result_set[0][0] if result.result_set else 0
+        
+        result = graph.query(
+            """
+            MATCH (n:FinancialEvent {student_email: $email})
+            WHERE n.status = 'active' AND n.due_date IS NOT NULL AND n.due_date < $cutoff
+            SET n.status = 'dismissed'
+            RETURN count(n) AS cleaned
+            """,
+            {"email": email, "cutoff": cutoff},
+        )
+        total += result.result_set[0][0] if result.result_set else 0
         return {"ok": True, "action": "bulk_clean", "archived": total, "older_than_days": body.older_than_days}
 
     elif body.action == "prioritize" and body.title and body.priority:
-        with driver.session() as session:
-            session.run(
-                "MATCH (n:ActionItem {student_email: $email}) WHERE n.description = $title SET n.priority = $pri",
-                email=email, title=body.title, pri=body.priority,
-            )
+        graph.query(
+            "MATCH (n:ActionItem {student_email: $email}) WHERE n.description = $title SET n.priority = $pri",
+            {"email": email, "title": body.title, "pri": body.priority},
+        )
         return {"ok": True, "action": "prioritized", "title": body.title, "priority": body.priority}
 
     return {"ok": False, "error": "Invalid action or missing params"}
@@ -446,7 +469,8 @@ async def get_week(request: Request, offset: int = 0):
     start_date = start_date - timedelta(days=start_date.weekday())
 
     days_data = []
-    driver = get_neo4j()
+    # Use student-specific graph
+    graph = get_student_graph(email)
 
     for i in range(7):
         day = start_date + timedelta(days=i)
@@ -457,145 +481,144 @@ async def get_week(request: Request, offset: int = 0):
         is_past = day.date() < now.date()
         items = []
 
-        with driver.session() as session:
-            # Calendar events
-            result = session.run(
-                """
-                MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
-                WHERE ev.start STARTS WITH $date
-                RETURN ev.title AS title, ev.start AS start, ev.end AS end_time,
-                       ev.location AS location
-                ORDER BY ev.start
-                """,
-                email=email, date=date_str,
-            )
-            for r in result:
-                items.append({
-                    "type": "event", "title": r["title"],
-                    "time": _extract_time(r["start"]),
-                    "location": r["location"],
-                    "color": "#4A90D9",
-                })
+        # Calendar events
+        result = graph.query(
+            """
+            MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
+            WHERE ev.start STARTS WITH $date
+            RETURN ev.title AS title, ev.start AS start, ev.end AS end_time,
+                   ev.location AS location
+            ORDER BY ev.start
+            """,
+            {"email": email, "date": date_str},
+        )
+        for r in result.result_set:
+            items.append({
+                "type": "event", "title": r[0],
+                "time": _extract_time(r[1]),
+                "location": r[3],
+                "color": "#4A90D9",
+            })
 
-            # Deadlines — aggregate email sources to avoid one-row-per-email duplication
-            result = session.run(
-                """
-                MATCH (d:Deadline {student_email: $email})
-                WHERE d.status = 'active' AND d.due_date = $date
-                WITH d
-                OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(d)
-                WITH d, collect(et.gmail_id)[0] AS gmail_id
-                RETURN DISTINCT d.title AS title, d.course_code AS course, d.type AS dtype,
-                       gmail_id
-                ORDER BY d.title
-                """,
-                email=email, date=date_str,
-            )
-            seen_deadlines: set[str] = set()
-            for r in result:
-                key = r["title"] or ""
-                if key in seen_deadlines:
-                    continue
-                seen_deadlines.add(key)
-                item = {"type": "deadline", "title": r["title"], "course": r["course"],
-                        "subtype": r["dtype"], "color": "#E85D75"}
-                if r["gmail_id"]:
-                    item["gmail_id"] = r["gmail_id"]
-                items.append(item)
+        # Deadlines — aggregate email sources to avoid one-row-per-email duplication
+        result = graph.query(
+            """
+            MATCH (d:Deadline {student_email: $email})
+            WHERE d.status = 'active' AND d.due_date = $date
+            WITH d
+            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(d)
+            WITH d, collect(et.gmail_id)[0] AS gmail_id
+            RETURN DISTINCT d.title AS title, d.course_code AS course, d.type AS dtype,
+                   gmail_id
+            ORDER BY d.title
+            """,
+            {"email": email, "date": date_str},
+        )
+        seen_deadlines: set[str] = set()
+        for r in result.result_set:
+            key = r[0] or ""
+            if key in seen_deadlines:
+                continue
+            seen_deadlines.add(key)
+            item = {"type": "deadline", "title": r[0], "course": r[1],
+                    "subtype": r[2], "color": "#E85D75"}
+            if r[3]:
+                item["gmail_id"] = r[3]
+            items.append(item)
 
-            # Financial events
-            result = session.run(
-                """
-                MATCH (f:FinancialEvent {student_email: $email})
-                WHERE f.status = 'active' AND f.due_date = $date
-                WITH f
-                OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(f)
-                WITH f, collect(et.gmail_id)[0] AS gmail_id
-                RETURN DISTINCT f.title AS title, f.amount AS amount, f.type AS ftype,
-                       f.action_required AS action_required, gmail_id
-                ORDER BY f.title
-                """,
-                email=email, date=date_str,
-            )
-            seen_financial: set[str] = set()
-            for r in result:
-                key = r["title"] or ""
-                if key in seen_financial:
-                    continue
-                seen_financial.add(key)
-                item = {"type": "financial", "title": r["title"], "amount": r["amount"],
-                        "subtype": r["ftype"], "action_required": r["action_required"],
-                        "color": "#00b894"}
-                if r["gmail_id"]:
-                    item["gmail_id"] = r["gmail_id"]
-                items.append(item)
+        # Financial events
+        result = graph.query(
+            """
+            MATCH (f:FinancialEvent {student_email: $email})
+            WHERE f.status = 'active' AND f.due_date = $date
+            WITH f
+            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(f)
+            WITH f, collect(et.gmail_id)[0] AS gmail_id
+            RETURN DISTINCT f.title AS title, f.amount AS amount, f.type AS ftype,
+                   f.action_required AS action_required, gmail_id
+            ORDER BY f.title
+            """,
+            {"email": email, "date": date_str},
+        )
+        seen_financial: set[str] = set()
+        for r in result.result_set:
+            key = r[0] or ""
+            if key in seen_financial:
+                continue
+            seen_financial.add(key)
+            item = {"type": "financial", "title": r[0], "amount": r[1],
+                    "subtype": r[2], "action_required": r[3],
+                    "color": "#00b894"}
+            if r[4]:
+                item["gmail_id"] = r[4]
+            items.append(item)
 
-            # Action items
-            result = session.run(
-                """
-                MATCH (a:ActionItem {student_email: $email})
-                WHERE a.status = 'active' AND a.due_date = $date
-                WITH a
-                OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
-                WITH a, collect(et.gmail_id)[0] AS gmail_id
-                RETURN DISTINCT a.description AS title, a.priority AS priority, a.type AS atype,
-                       gmail_id
-                ORDER BY a.description
-                """,
-                email=email, date=date_str,
-            )
-            seen_actions: set[str] = set()
-            for r in result:
-                key = r["title"] or ""
-                if key in seen_actions:
-                    continue
-                seen_actions.add(key)
-                item = {"type": "action", "title": r["title"], "priority": r["priority"],
-                        "subtype": r["atype"], "color": "#E8A838"}
-                if r["gmail_id"]:
-                    item["gmail_id"] = r["gmail_id"]
-                items.append(item)
+        # Action items
+        result = graph.query(
+            """
+            MATCH (a:ActionItem {student_email: $email})
+            WHERE a.status = 'active' AND a.due_date = $date
+            WITH a
+            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
+            WITH a, collect(et.gmail_id)[0] AS gmail_id
+            RETURN DISTINCT a.description AS title, a.priority AS priority, a.type AS atype,
+                   gmail_id
+            ORDER BY a.description
+            """,
+            {"email": email, "date": date_str},
+        )
+        seen_actions: set[str] = set()
+        for r in result.result_set:
+            key = r[0] or ""
+            if key in seen_actions:
+                continue
+            seen_actions.add(key)
+            item = {"type": "action", "title": r[0], "priority": r[1],
+                    "subtype": r[2], "color": "#E8A838"}
+            if r[3]:
+                item["gmail_id"] = r[3]
+            items.append(item)
 
-            # ── Semantic study blocks — auto-populated by the scheduler from
-            # LMSAssignment + MENTIONS-linked LMSConcepts.  Color comes from the
-            # owning course; theme = the cluster's dominant concept.
-            result = session.run(
-                """
-                MATCH (b:StudyBlock {student_email: $email})
-                WHERE b.block_date = $date
-                OPTIONAL MATCH (b)-[:PREPS_FOR]->(a:LMSAssignment)
-                WITH b, collect(DISTINCT a.lms_id)[0] AS asg_lms_id,
-                     collect(DISTINCT a.course_lms_id)[0] AS asg_course_lms_id
-                RETURN b.id AS id, b.title AS title, b.theme AS theme,
-                       b.start AS start, b.end AS end_time,
-                       b.duration_min AS duration_min,
-                       b.importance AS importance,
-                       b.color AS color, b.course_title AS course_title,
-                       b.concepts AS concepts, b.source AS source,
-                       asg_lms_id, asg_course_lms_id
-                ORDER BY b.start
-                """,
-                email=email, date=date_str,
-            )
-            for r in result:
-                items.append({
-                    "type": "study_block",
-                    "id": r["id"],
-                    "title": r["title"] or r["theme"],
-                    "theme": r["theme"],
-                    "course": r["course_title"],
-                    "time": _extract_time(r["start"]),
-                    "duration_min": r["duration_min"],
-                    "importance": r["importance"],
-                    "concepts": r["concepts"] or [],
-                    "color": r["color"] or "#7c5cff",
-                    "source": r["source"],
-                    # Click-through targets — let the calendar UI route the
-                    # student straight to the assignment drilldown so they
-                    # can chat-RAG against it.
-                    "assignment_lms_id": r["asg_lms_id"],
-                    "course_lms_id": r["asg_course_lms_id"],
-                })
+        # ── Semantic study blocks — auto-populated by the scheduler from
+        # LMSAssignment + MENTIONS-linked LMSConcepts.  Color comes from the
+        # owning course; theme = the cluster's dominant concept.
+        result = graph.query(
+            """
+            MATCH (b:StudyBlock {student_email: $email})
+            WHERE b.block_date = $date
+            OPTIONAL MATCH (b)-[:PREPS_FOR]->(a:LMSAssignment)
+            WITH b, collect(DISTINCT a.lms_id)[0] AS asg_lms_id,
+                 collect(DISTINCT a.course_lms_id)[0] AS asg_course_lms_id
+            RETURN b.id AS id, b.title AS title, b.theme AS theme,
+                   b.start AS start, b.end AS end_time,
+                   b.duration_min AS duration_min,
+                   b.importance AS importance,
+                   b.color AS color, b.course_title AS course_title,
+                   b.concepts AS concepts, b.source AS source,
+                   asg_lms_id, asg_course_lms_id
+            ORDER BY b.start
+            """,
+            {"email": email, "date": date_str},
+        )
+        for r in result.result_set:
+            items.append({
+                "type": "study_block",
+                "id": r[0],
+                "title": r[1] or r[2],
+                "theme": r[2],
+                "course": r[7],
+                "time": _extract_time(r[3]),
+                "duration_min": r[4],
+                "importance": r[5],
+                "concepts": r[6] or [],
+                "color": r[8] or "#7c5cff",
+                "source": r[9],
+                # Click-through targets — let the calendar UI route the
+                # student straight to the assignment drilldown so they
+                # can chat-RAG against it.
+                "assignment_lms_id": r[10],
+                "course_lms_id": r[11],
+            })
 
         days_data.append({
             "date": date_str,
@@ -608,26 +631,25 @@ async def get_week(request: Request, offset: int = 0):
 
     # Undated action items — show as a separate "anytime" list
     undated_actions = []
-    with driver.session() as session:
-        result = session.run(
-            """
-            MATCH (a:ActionItem {student_email: $email})
-            WHERE a.status = 'active' AND (a.due_date IS NULL OR a.due_date = '')
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
-            WITH a, collect(et.gmail_id)[0] AS gmail_id
-            RETURN DISTINCT a.description AS title, a.priority AS priority, a.type AS atype,
-                   gmail_id
-            ORDER BY CASE a.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END
-            LIMIT 10
-            """,
-            email=email,
-        )
-        for r in result:
-            item = {"type": "action", "title": r["title"], "priority": r["priority"],
-                    "subtype": r["atype"], "color": "#E8A838"}
-            if r["gmail_id"]:
-                item["gmail_id"] = r["gmail_id"]
-            undated_actions.append(item)
+    result = graph.query(
+        """
+        MATCH (a:ActionItem {student_email: $email})
+        WHERE a.status = 'active' AND (a.due_date IS NULL OR a.due_date = '')
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
+        WITH a, collect(et.gmail_id)[0] AS gmail_id
+        RETURN DISTINCT a.description AS title, a.priority AS priority, a.type AS atype,
+               gmail_id
+        ORDER BY CASE a.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END
+        LIMIT 10
+        """,
+        {"email": email},
+    )
+    for r in result.result_set:
+        item = {"type": "action", "title": r[0], "priority": r[1],
+                "subtype": r[2], "color": "#E8A838"}
+        if r[3]:
+            item["gmail_id"] = r[3]
+        undated_actions.append(item)
 
     week_label = f"{days_data[0]['day_label']} — {days_data[6]['day_label']}"
     if offset == 0:
@@ -661,125 +683,125 @@ async def get_month(request: Request, year: int = 0, month: int = 0):
     start = f"{year}-{month:02d}-01"
     end = f"{year}-{month:02d}-{days_in_month}"
 
-    driver = get_neo4j()
+    # Use student-specific graph
+    graph = get_student_graph(email)
     days: dict[str, list] = {}
 
-    with driver.session() as session:
-        # 1. Google Calendar events from Neo4j
-        result = session.run(
-            """
-            MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
-            WHERE ev.start >= $start AND ev.start <= $end
-            RETURN ev.title AS title, ev.start AS start, ev.end AS end_time,
-                   ev.location AS location, ev.recurring AS recurring
-            ORDER BY ev.start
-            """,
-            email=email, start=start, end=end + "T23:59:59",
-        )
-        for r in result:
-            date_key = _extract_date(r["start"])
-            if date_key:
-                days.setdefault(date_key, []).append({
-                    "type": "event",
-                    "title": r["title"],
-                    "time": _extract_time(r["start"]),
-                    "end_time": _extract_time(r["end_time"]),
-                    "location": r["location"],
-                    "color": "#4A90D9",
-                    "source": "google_calendar",
-                })
+    # 1. Google Calendar events from Neo4j
+    result = graph.query(
+        """
+        MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
+        WHERE ev.start >= $start AND ev.start <= $end
+        RETURN ev.title AS title, ev.start AS start, ev.end AS end_time,
+               ev.location AS location, ev.recurring AS recurring
+        ORDER BY ev.start
+        """,
+        {"email": email, "start": start, "end": end + "T23:59:59"},
+    )
+    for r in result.result_set:
+        date_key = _extract_date(r[1])
+        if date_key:
+            days.setdefault(date_key, []).append({
+                "type": "event",
+                "title": r[0],
+                "time": _extract_time(r[1]),
+                "end_time": _extract_time(r[2]),
+                "location": r[3],
+                "color": "#4A90D9",
+                "source": "google_calendar",
+            })
 
-        # 2. Deadlines from golden record
-        result = session.run(
-            """
-            MATCH (d:Deadline {student_email: $email})
-            WHERE d.status = 'active' AND d.due_date IS NOT NULL
-              AND d.due_date >= $start AND d.due_date <= $end
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(d)
-            RETURN d.title AS title, d.due_date AS due_date, d.type AS dtype,
-                   d.course_code AS course, d.confidence AS confidence,
-                   et.gmail_id AS gmail_id, et.subject AS email_subject
-            ORDER BY d.due_date
-            """,
-            email=email, start=start, end=end,
-        )
-        for r in result:
-            date_key = _extract_date(r["due_date"])
-            if date_key:
-                item = {
-                    "type": "deadline",
-                    "title": r["title"],
-                    "subtype": r["dtype"],
-                    "course": r["course"],
-                    "color": "#E85D75",
-                    "source": "golden_record",
-                    "confidence": r["confidence"],
-                }
-                if r["gmail_id"]:
-                    item["gmail_id"] = r["gmail_id"]
-                if r["email_subject"]:
-                    item["email_subject"] = r["email_subject"]
-                days.setdefault(date_key, []).append(item)
+    # 2. Deadlines from golden record
+    result = graph.query(
+        """
+        MATCH (d:Deadline {student_email: $email})
+        WHERE d.status = 'active' AND d.due_date IS NOT NULL
+          AND d.due_date >= $start AND d.due_date <= $end
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(d)
+        RETURN d.title AS title, d.due_date AS due_date, d.type AS dtype,
+               d.course_code AS course, d.confidence AS confidence,
+               et.gmail_id AS gmail_id, et.subject AS email_subject
+        ORDER BY d.due_date
+        """,
+        {"email": email, "start": start, "end": end},
+    )
+    for r in result.result_set:
+        date_key = _extract_date(r[1])
+        if date_key:
+            item = {
+                "type": "deadline",
+                "title": r[0],
+                "subtype": r[2],
+                "course": r[3],
+                "color": "#E85D75",
+                "source": "golden_record",
+                "confidence": r[4],
+            }
+            if r[5]:
+                item["gmail_id"] = r[5]
+            if r[6]:
+                item["email_subject"] = r[6]
+            days.setdefault(date_key, []).append(item)
 
-        # 3. Financial events with due dates
-        result = session.run(
-            """
-            MATCH (f:FinancialEvent {student_email: $email})
-            WHERE f.status = 'active' AND f.due_date IS NOT NULL
-              AND f.due_date >= $start AND f.due_date <= $end
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(f)
-            RETURN f.title AS title, f.due_date AS due_date, f.type AS ftype,
-                   f.amount AS amount, f.currency AS currency,
-                   f.action_required AS action_required,
-                   et.gmail_id AS gmail_id
-            ORDER BY f.due_date
-            """,
-            email=email, start=start, end=end,
-        )
-        for r in result:
-            date_key = _extract_date(r["due_date"])
-            if date_key:
-                item = {
-                    "type": "financial",
-                    "title": r["title"],
-                    "subtype": r["ftype"],
-                    "amount": r["amount"],
-                    "currency": r["currency"],
-                    "action_required": r["action_required"],
-                    "color": "#00b894",
-                    "source": "golden_record",
-                }
-                if r["gmail_id"]:
-                    item["gmail_id"] = r["gmail_id"]
-                days.setdefault(date_key, []).append(item)
+    # 3. Financial events with due dates
+    result = graph.query(
+        """
+        MATCH (f:FinancialEvent {student_email: $email})
+        WHERE f.status = 'active' AND f.due_date IS NOT NULL
+          AND f.due_date >= $start AND f.due_date <= $end
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(f)
+        RETURN f.title AS title, f.due_date AS due_date, f.type AS ftype,
+               f.amount AS amount, f.currency AS currency,
+               f.action_required AS action_required,
+               et.gmail_id AS gmail_id
+        ORDER BY f.due_date
+        """,
+        {"email": email, "start": start, "end": end},
+    )
+    for r in result.result_set:
+        date_key = _extract_date(r[1])
+        if date_key:
+            item = {
+                "type": "financial",
+                "title": r[0],
+                "subtype": r[2],
+                "amount": r[3],
+                "currency": r[4],
+                "action_required": r[5],
+                "color": "#00b894",
+                "source": "golden_record",
+            }
+            if r[6]:
+                item["gmail_id"] = r[6]
+            days.setdefault(date_key, []).append(item)
 
-        # 4. Action items with due dates
-        result = session.run(
-            """
-            MATCH (a:ActionItem {student_email: $email})
-            WHERE a.status = 'active' AND a.due_date IS NOT NULL
-              AND a.due_date >= $start AND a.due_date <= $end
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
-            RETURN a.description AS title, a.due_date AS due_date, a.type AS atype,
-                   a.priority AS priority, et.gmail_id AS gmail_id
-            ORDER BY a.due_date
-            """,
-            email=email, start=start, end=end,
-        )
-        for r in result:
-            date_key = _extract_date(r["due_date"])
-            if date_key:
-                item = {
-                    "type": "action",
-                    "title": r["title"],
-                    "subtype": r["atype"],
-                    "priority": r["priority"],
-                    "color": "#E8A838",
-                    "source": "golden_record",
-                }
-                if r["gmail_id"]:
-                    item["gmail_id"] = r["gmail_id"]
-                days.setdefault(date_key, []).append(item)
+    # 4. Action items with due dates
+    result = graph.query(
+        """
+        MATCH (a:ActionItem {student_email: $email})
+        WHERE a.status = 'active' AND a.due_date IS NOT NULL
+          AND a.due_date >= $start AND a.due_date <= $end
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(a)
+        RETURN a.description AS title, a.due_date AS due_date, a.type AS atype,
+               a.priority AS priority, et.gmail_id AS gmail_id
+        ORDER BY a.due_date
+        """,
+        {"email": email, "start": start, "end": end},
+    )
+    for r in result.result_set:
+        date_key = _extract_date(r[1])
+        if date_key:
+            item = {
+                "type": "action",
+                "title": r[0],
+                "subtype": r[2],
+                "priority": r[3],
+                "color": "#E8A838",
+                "source": "golden_record",
+            }
+            if r[4]:
+                item["gmail_id"] = r[4]
+            days.setdefault(date_key, []).append(item)
 
     return {
         "year": year,

@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from app.auth_utils import get_session_email
 from app.store import get_student_by_email
 from app.sync.run import _ensure_fresh_token
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -169,15 +169,14 @@ async def send_reply(request: Request, body: ReplyRequest):
         sent = send_resp.json()
 
     # Mark original as replied in Neo4j
-    driver = get_neo4j()
-    with driver.session() as session:
-        session.run(
-            """
-            MATCH (e:EmailThread {gmail_id: $gid, student_email: $email})
-            SET e.replied_at = datetime(), e.replied = true
-            """,
-            gid=body.gmail_id, email=email,
-        )
+    graph = get_student_graph(email)
+    result = graph.query(
+        """
+        MATCH (e:EmailThread {gmail_id: $gid, student_email: $email})
+        SET e.replied_at = datetime(), e.replied = true
+        """,
+        {"gid": body.gmail_id, "email": email},
+    )
 
     return {
         "ok": True,
@@ -250,12 +249,13 @@ def _extract_attachments(payload: dict) -> list:
     return attachments
 
 
+
 def _extract_resource_links(body_text: str) -> list[dict]:
     """Extract educational/administrative URLs from email body. Skip noise."""
     if not body_text:
         return []
 
-    urls = re.findall(r'https?://[^\s<>"\')\]]+', body_text)
+    urls = re.findall(r'https?://[^"]+', body_text)
 
     noise = [
         "unsubscribe", "tracking", "click.", "open.", "email.", "mailchimp",
@@ -307,6 +307,7 @@ def _url_label(url: str) -> str:
         return f"{last} ({host})" if last else host
     except Exception:
         return url[:60]
+
 
 
 def _strip_html(html: str) -> str:

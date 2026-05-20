@@ -16,8 +16,6 @@ import httpx
 import pdfplumber
 from pydantic import BaseModel
 
-from app.neo4j_driver import get_neo4j
-
 logger = logging.getLogger(__name__)
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -164,106 +162,16 @@ def _basic_extraction(text: str, course_code: str) -> ParsedSyllabus:
 
 
 def write_syllabus_to_neo4j(syllabus: ParsedSyllabus, pdf_path: str) -> None:
-    """Write parsed syllabus data to Neo4j, enriching the Course node and building topic DAG."""
-    driver = get_neo4j()
+    """Stubbed during the Neo4j → FalkorDB migration.
 
-    with driver.session() as session:
-        # Update course node with syllabus data
-        session.run(
-            """
-            MERGE (c:Course {code: $code})
-            SET c.title = COALESCE($title, c.title),
-                c.instructor = $instructor,
-                c.term = $term,
-                c.syllabus_description = $description,
-                c.office_hours = $office_hours,
-                c.syllabus_pdf = $pdf_path,
-                c.syllabus_parsed = true
-            """,
-            code=syllabus.course_code,
-            title=syllabus.course_title or None,
-            instructor=syllabus.instructor,
-            term=syllabus.term,
-            description=syllabus.description,
-            office_hours=syllabus.office_hours,
-            pdf_path=pdf_path,
-        )
-
-        # Create Topic nodes and COVERS relationships
-        for topic in syllabus.topics_covered:
-            topic_clean = topic.strip().lower()
-            if not topic_clean:
-                continue
-            session.run(
-                """
-                MERGE (t:Topic {name: $topic})
-                WITH t
-                MATCH (c:Course {code: $code})
-                MERGE (c)-[:COVERS]->(t)
-                """,
-                topic=topic_clean, code=syllabus.course_code,
-            )
-
-        # Create weekly schedule nodes
-        for wt in syllabus.weekly_topics:
-            session.run(
-                """
-                MATCH (c:Course {code: $code})
-                CREATE (w:WeeklyTopic {week: $week, topic: $topic, readings: $readings})
-                CREATE (c)-[:HAS_WEEK]->(w)
-                """,
-                code=syllabus.course_code, week=wt.week,
-                topic=wt.topic, readings=wt.readings,
-            )
-
-        # Create assignment nodes
-        for a in syllabus.assignments:
-            session.run(
-                """
-                MATCH (c:Course {code: $code})
-                CREATE (a:CourseAssignment {name: $name, type: $type, weight: $weight, due_date: $due})
-                CREATE (c)-[:HAS_ASSIGNMENT]->(a)
-                """,
-                code=syllabus.course_code, name=a.name,
-                type=a.type, weight=a.weight, due_date=a.due_date,
-            )
-
-        # Grading breakdown as properties on course
-        if syllabus.grading_breakdown:
-            session.run(
-                """
-                MATCH (c:Course {code: $code})
-                SET c.grading = $grading
-                """,
-                code=syllabus.course_code,
-                grading=json.dumps(syllabus.grading_breakdown),
-            )
-
-        # Textbooks
-        for book in syllabus.textbooks:
-            session.run(
-                """
-                MERGE (b:Textbook {title: $title})
-                WITH b
-                MATCH (c:Course {code: $code})
-                MERGE (c)-[:USES_TEXTBOOK]->(b)
-                """,
-                title=book, code=syllabus.course_code,
-            )
-
-        # Prerequisites as REQUIRES relationships
-        for prereq in syllabus.prerequisites:
-            prereq = prereq.strip()
-            if prereq:
-                session.run(
-                    """
-                    MATCH (c:Course {code: $code})
-                    MERGE (p:Course {code: $prereq})
-                    MERGE (c)-[:REQUIRES]->(p)
-                    """,
-                    code=syllabus.course_code, prereq=prereq,
-                )
-
-    logger.info(f"Wrote syllabus to Neo4j: {syllabus.course_code} — "
-                f"{len(syllabus.topics_covered)} topics, {len(syllabus.assignments)} assignments, "
-                f"{len(syllabus.weekly_topics)} weeks")
+    The original implementation wrote Course/Topic/Textbook nodes to a single
+    global Neo4j graph. Under per-student FalkorDB isolation, this function
+    needs a `student_email` parameter and a redesign of the schema (each
+    student owns their own copy of LMSCourse-related nodes, with no shared
+    Course/Topic catalog). It has no current callers, so the migration leaves
+    it stubbed rather than guess at the new shape.
+    """
+    raise NotImplementedError(
+        "write_syllabus_to_neo4j is disabled pending a per-student redesign. "
+        "Add a `student_email: str` parameter and use `get_student_graph(email)`."
+    )

@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import httpx
 
 from app.config import settings
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 
 logger = logging.getLogger(__name__)
 
@@ -100,19 +100,20 @@ async def cache_agent_briefing(student_email: str) -> dict:
         logger.error(f"Agent briefing failed for {student_email}: {e}")
         return {"briefing": None}
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        s.run(
-            """
-            MERGE (st:Student {email: $email})
-            SET st.briefing = $briefing,
-                st.briefing_generated_at = $now,
-                st.briefing_source = 'agent'
-            """,
-            email=student_email,
-            briefing=briefing_text,
-            now=now,
-        )
+    graph = get_student_graph(student_email)
+    result = graph.query(
+        """
+        MERGE (st:Student {email: $email})
+        SET st.briefing = $briefing,
+            st.briefing_generated_at = $now,
+            st.briefing_source = 'agent'
+        """,
+        {
+            "email": student_email,
+            "briefing": briefing_text,
+            "now": now,
+        },
+    )
 
     logger.info(f"Agent briefing cached for {student_email} ({len(briefing_text)} chars)")
     return {"briefing": briefing_text}

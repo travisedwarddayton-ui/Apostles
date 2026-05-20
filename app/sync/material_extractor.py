@@ -30,7 +30,7 @@ from typing import Any
 
 import httpx
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 from app.qwen import QwenError, understand_material
 
 logger = logging.getLogger(__name__)
@@ -51,30 +51,23 @@ USER_AGENT = (
 def _cookies_for(student_email: str, host: str) -> dict[str, str]:
     """Return a name→value cookie dict keyed by the host most likely to serve
     the resource.  Falls back to any session for the student."""
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run(
-            """
+    graph = get_student_graph(student_email)
+    result = graph.query("""
+        MATCH (ps:PortalSession {student_email: $email})
+        WHERE ps.status = 'active'
+          AND (ps.university_domain = $host OR $host ENDS WITH ps.university_domain)
+        RETURN ps.cookies_json AS cookies LIMIT 1
+        """, {"email": student_email, "host": host})
+    if not result.result_set:
+        result = graph.query("""
             MATCH (ps:PortalSession {student_email: $email})
             WHERE ps.status = 'active'
-              AND (ps.university_domain = $host OR $host ENDS WITH ps.university_domain)
             RETURN ps.cookies_json AS cookies LIMIT 1
-            """,
-            email=student_email, host=host,
-        ).single()
-        if not r:
-            r = s.run(
-                """
-                MATCH (ps:PortalSession {student_email: $email})
-                WHERE ps.status = 'active'
-                RETURN ps.cookies_json AS cookies LIMIT 1
-                """,
-                email=student_email,
-            ).single()
-    if not r:
+            """, {"email": student_email})
+    if not result.result_set:
         return {}
     try:
-        raw = json.loads(r["cookies"])
+        raw = json.loads(result.result_set[0][0])
     except (TypeError, json.JSONDecodeError):
         return {}
     out: dict[str, str] = {}
@@ -246,6 +239,7 @@ def _chunk(text: str, *, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -
 # ---------------------------------------------------------------------------
 
 import os as _os
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 JINA_EMBED_URL = _os.environ.get("JINA_EMBED_URL", "http://172.17.0.1:8089/v1/embeddings")
 JINA_EMBED_MODEL = _os.environ.get("JINA_EMBED_MODEL", "jina-code-v2")
 
@@ -290,21 +284,16 @@ async def _embed_batch(texts: list[str], fastapi_url: str) -> list[list[float]]:
 def _write_chunks(material_id: str, chunks: list[dict[str, Any]]) -> None:
     if not chunks:
         return
-    driver = get_neo4j()
-    with driver.session() as s:
-        s.run(
-            """
-            MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1
-            UNWIND $chunks AS c
-            CREATE (k:LMSChunk {
-                id: c.id, material_id: $material_id, position: c.position,
-                text: c.text, embedding: c.embedding, created_at: $now
-            })
-            CREATE (m)-[:HAS_CHUNK]->(k)
-            """,
-            material_id=material_id, chunks=chunks,
-            now=datetime.now(timezone.utc).isoformat(),
-        )
+    graph = get_student_graph(material_id)
+    result = graph.query("""
+        MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1
+        UNWIND $chunks AS c
+        CREATE (k:LMSChunk {
+            id: c.id, material_id: $material_id, position: c.position,
+            text: c.text, embedding: c.embedding, created_at: $now
+        })
+        CREATE (m)-[:HAS_CHUNK]->(k)
+        """, {"material_id": material_id, "chunks": chunks, "now": datetime.now(timezone.utc).isoformat()})
 
 
 def _write_concepts(*, course_lms_id: str, material_id: str,
@@ -315,90 +304,71 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
                     material_kind: str) -> None:
     """Upsert :LMSConcept per (student_email, course_lms_id, lower(name)).
     Wires MENTIONS from the material and COVERS from the course."""
-    driver = get_neo4j()
-    with driver.session() as s:
-        # Stamp the material itself with its summary + kind for fast retrieval.
-        s.run(
-            """
-            MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1
-            SET m.summary = $summary,
-                m.material_kind = $material_kind,
-                m.prerequisites = $prerequisites,
-                m.learning_objectives = $learning_objectives,
-                m.processed_at = $now
-            """,
-            material_id=material_id, summary=summary,
-            material_kind=material_kind,
-            prerequisites=prerequisites,
-            learning_objectives=learning_objectives,
-            now=datetime.now(timezone.utc).isoformat(),
-        )
-        # Per-concept upsert + edges.  Course-scoped LMSConcept keeps the
-        # graph tight, while a global :Concept node (keyed by lowercased
-        # name) lets the Coach see when "Linear Regression" appears in
-        # both Stats AND ML — cross-course reasoning.
-        for c in concepts:
-            name = (c.get("name") or "").strip()
-            if not name:
-                continue
-            s.run(
-                """
-                // Anchor: the material node (LMSResource or LMSAssignment) and
-                // its course up front so they survive the WITH chain.
-                MATCH (m)
-                WHERE (m.resource_id = $material_id OR m.lms_id = $material_id)
-                  AND (m:LMSResource OR m:LMSAssignment)
-                WITH m LIMIT 1
-                MATCH (course:LMSCourse {student_email: $email, lms_id: $course_lms_id})
-                // Per-course concept node (deduped by lower(name) within course).
-                MERGE (k:LMSConcept {
-                    student_email: $email,
-                    course_lms_id: $course_lms_id,
-                    name_key: toLower($name)
-                })
-                ON CREATE SET k.name = $name, k.description = $description,
-                              k.created_at = $now, k.mention_count = 0
-                ON MATCH  SET k.description = coalesce(k.description, $description)
-                SET k.mention_count = k.mention_count + 1,
-                    k.last_seen_at = $now
-                // Global per-student concept node — lets the Coach see one
-                // idea's footprint across every course.
-                MERGE (g:Concept {
-                    student_email: $email,
-                    name_key: toLower($name)
-                })
-                ON CREATE SET g.name = $name, g.created_at = $now,
-                              g.course_count = 0, g.mention_count = 0
-                SET g.last_seen_at = $now,
-                    g.mention_count = g.mention_count + 1
-                // Edges
-                MERGE (course)-[:COVERS]->(k)
-                MERGE (k)-[:CANONICALIZES_AS]->(g)
-                MERGE (m)-[:MENTIONS]->(k)
-                MERGE (m)-[:MENTIONS_CONCEPT]->(g)
-                WITH g
-                // Refresh course_count to reflect every course currently
-                // covering this canonical concept.
-                OPTIONAL MATCH (c2:LMSCourse {student_email: $email})-[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
-                WITH g, count(DISTINCT c2) AS cc
-                SET g.course_count = cc
-                """,
-                email=student_email, course_lms_id=course_lms_id,
-                material_id=material_id,
-                name=name, description=c.get("description") or "",
-                now=datetime.now(timezone.utc).isoformat(),
-            )
+    graph = get_student_graph(student_email)
+    # Stamp the material itself with its summary + kind for fast retrieval.
+    result = graph.query("""
+        MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1
+        SET m.summary = $summary,
+            m.material_kind = $material_kind,
+            m.prerequisites = $prerequisites,
+            m.learning_objectives = $learning_objectives,
+            m.processed_at = $now
+        """, {"material_id": material_id, "summary": summary, "material_kind": material_kind, "prerequisites": prerequisites, "learning_objectives": learning_objectives, "now": datetime.now(timezone.utc).isoformat()})
+    # Per-concept upsert + edges.  Course-scoped LMSConcept keeps the
+    # graph tight, while a global :Concept node (keyed by lowercased
+    # name) lets the Coach see when "Linear Regression" appears in
+    # both Stats AND ML — cross-course reasoning.
+    for c in concepts:
+        name = (c.get("name") or "").strip()
+        if not name:
+            continue
+        result = graph.query("""
+            // Anchor: the material node (LMSResource or LMSAssignment) and
+            // its course up front so they survive the WITH chain.
+            MATCH (m)
+            WHERE (m.resource_id = $material_id OR m.lms_id = $material_id)
+              AND (m:LMSResource OR m:LMSAssignment)
+            WITH m LIMIT 1
+            MATCH (course:LMSCourse {student_email: $email, lms_id: $course_lms_id})
+            // Per-course concept node (deduped by lower(name) within course).
+            MERGE (k:LMSConcept {
+                student_email: $email,
+                course_lms_id: $course_lms_id,
+                name_key: toLower($name)
+            })
+            ON CREATE SET k.name = $name, k.description = $description,
+                          k.created_at = $now, k.mention_count = 0
+            ON MATCH  SET k.description = coalesce(k.description, $description)
+            SET k.mention_count = k.mention_count + 1,
+                k.last_seen_at = $now
+            // Global per-student concept node — lets the Coach see one
+            // idea's footprint across every course.
+            MERGE (g:Concept {
+                student_email: $email,
+                name_key: toLower($name)
+            })
+            ON CREATE SET g.name = $name, g.created_at = $now,
+                          g.course_count = 0, g.mention_count = 0
+            SET g.last_seen_at = $now,
+                g.mention_count = g.mention_count + 1
+            // Edges
+            MERGE (course)-[:COVERS]->(k)
+            MERGE (k)-[:CANONICALIZES_AS]->(g)
+            MERGE (m)-[:MENTIONS]->(k)
+            MERGE (m)-[:MENTIONS_CONCEPT]->(g)
+            WITH g
+            // Refresh course_count to reflect every course currently
+            // covering this canonical concept.
+            OPTIONAL MATCH (c2:LMSCourse {student_email: $email})-[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
+            WITH g, count(DISTINCT c2) AS cc
+            SET g.course_count = cc
+            """, {"email": student_email, "course_lms_id": course_lms_id, "material_id": material_id, "name": name, "description": c.get("description") or "", "now": datetime.now(timezone.utc).isoformat()})
 
 
 def _mark_failed(material_id: str, reason: str) -> None:
-    driver = get_neo4j()
-    with driver.session() as s:
-        s.run(
-            "MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1\n         "
-            "SET m.processed_at = $now, m.process_error = $reason",
-            material_id=material_id, reason=reason[:500],
-            now=datetime.now(timezone.utc).isoformat(),
-        )
+    graph = get_student_graph(material_id)
+    result = graph.query("MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1\n         "
+        "SET m.processed_at = $now, m.process_error = $reason", {"material_id": material_id, "reason": reason[:500], "now": datetime.now(timezone.utc).isoformat()})
 
 
 # ---------------------------------------------------------------------------
@@ -481,11 +451,7 @@ def _list_unprocessed(student_email: str | None = None,
     assignment page) as their fetchable URL.
 
     Each row carries a `node_label` so the per-resource pipeline knows
-    what kind of node to MATCH/SET on.
-    """
-    driver = get_neo4j()
-    rows: list[dict] = []
-
+    what kind of node to MATCH/SET on."""
     # Pass 1 — :LMSResource (PDFs, files, links)
     res_where: list[str] = [
         "(r.processed_at IS NULL)",
@@ -528,9 +494,15 @@ def _list_unprocessed(student_email: str | None = None,
         params["email"] = student_email
     if course_lms_id:
         params["course_lms_id"] = course_lms_id
-    with driver.session() as s:
-        res_rows = [dict(r) for r in s.run(res_cypher, **params)]
-        asg_rows = [dict(r) for r in s.run(asg_cypher, **params)]
+    
+    # Process both queries with the student graph
+    graph = get_student_graph(student_email or "")
+    res_result = graph.query(res_cypher, {**params})
+    asg_result = graph.query(asg_cypher, {**params})
+    
+    res_rows = [dict(zip([h[1] for h in res_result.header], row)) for row in res_result.result_set]
+    asg_rows = [dict(zip([h[1] for h in asg_result.header], row)) for row in asg_result.result_set]
+    
     # Interleave so the daemon doesn't starve one kind while chewing through
     # a huge backlog of the other (e.g. all 39 resources before any of the
     # 85 assignments).
@@ -549,21 +521,20 @@ async def process_one_assignment(*, student_email: str, lms_id: str,
     """Process a single :LMSAssignment synchronously.  Used by the
     "Build understanding" button so the student gets fast feedback
     without waiting on a 80-item background sweep."""
-    driver = get_neo4j()
-    with driver.session() as s:
-        rec = s.run(
-            """
-            MATCH (course:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id: $lid})
-            RETURN a.lms_id AS id, a.html_url AS url, a.title AS title,
-                   'assignment' AS resource_type, a.student_email AS student_email,
-                   course.lms_id AS course_lms_id, course.title AS course_title,
-                   'LMSAssignment' AS node_label
-            """,
-            email=student_email, lid=lms_id,
-        ).single()
-    if not rec:
+    graph = get_student_graph(student_email)
+    result = graph.query("""
+        MATCH (course:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id: $lid})
+        RETURN a.lms_id AS id, a.html_url AS url, a.title AS title,
+               'assignment' AS resource_type, a.student_email AS student_email,
+               course.lms_id AS course_lms_id, course.title AS course_title,
+               'LMSAssignment' AS node_label
+        """, {"email": student_email, "lid": lms_id})
+    if not result.result_set:
         return {"id": lms_id, "status": "not_found"}
-    return await process_resource(material=dict(rec), fastapi_url=fastapi_url)
+    rec = result.result_set[0]
+    # Convert to dict format
+    rec_dict = dict(zip([h[1] for h in result.header], rec))
+    return await process_resource(material=dict(rec_dict), fastapi_url=fastapi_url)
 
 
 async def run_sweep(*, student_email: str | None = None,

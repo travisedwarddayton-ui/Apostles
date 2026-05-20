@@ -23,7 +23,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.auth_utils import get_session_email
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 router = APIRouter()
 
@@ -38,71 +39,69 @@ def _student_email(request: Request) -> str:
 @router.get("/syllabus/list")
 async def syllabus_list(request: Request):
     """Return one card per syllabus document the student has, grouped by
-    course.  Includes extraction status so the UI can grey out cards that
-    have no chunks yet."""
+course.  Includes extraction status so the UI can grey out cards that
+have no chunks yet."""
     email = _student_email(request)
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = list(s.run(
-            """
-            MATCH (c:LMSCourse {student_email: $email})
-            OPTIONAL MATCH (c)-[:HAS_RESOURCE|HAS_MODULE*1..3]->(r:LMSResource)
-            WITH c, r
-            WHERE r IS NOT NULL
-              AND (toLower(r.title) CONTAINS 'syllabus'
-                   OR toLower(coalesce(r.kind, '')) = 'syllabus')
-            OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
-            RETURN c.lms_id AS course_lms_id, c.title AS course_title,
-                   c.code AS course_code, c.color AS course_color,
-                   coalesce(r.resource_id, r.id) AS resource_id,
-                   r.title AS resource_title,
-                   r.summary AS summary,
-                   coalesce(r.resource_type, r.type) AS file_type,
-                   coalesce(r.material_kind, r.kind) AS kind, r.url AS url,
-                   count(ch) AS chunk_count
-            ORDER BY c.title, r.title
-            """,
-            email=email,
-        ))
+    graph = get_student_graph(email)
+    result = graph.query(
+        """
+        MATCH (c:LMSCourse {student_email: $email})
+        OPTIONAL MATCH (c)-[:HAS_RESOURCE|HAS_MODULE*1..3]->(r:LMSResource)
+        WITH c, r
+        WHERE r IS NOT NULL
+          AND (toLower(r.title) CONTAINS 'syllabus'
+               OR toLower(coalesce(r.kind, '')) = 'syllabus')
+        OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+        RETURN c.lms_id AS course_lms_id, c.title AS course_title,
+               c.code AS course_code, c.color AS course_color,
+               coalesce(r.resource_id, r.id) AS resource_id,
+               r.title AS resource_title,
+               r.summary AS summary,
+               coalesce(r.resource_type, r.type) AS file_type,
+               coalesce(r.material_kind, r.kind) AS kind, r.url AS url,
+               count(ch) AS chunk_count
+        ORDER BY c.title, r.title
+        """,
+        {"email": email},
+    )
 
     cards = []
-    for r in rows:
+    for row in result.result_set:
         cards.append({
-            "resource_id": r["resource_id"],
-            "title": r["resource_title"] or "Syllabus",
-            "summary": r["summary"] or "",
-            "file_type": r["file_type"] or "",
-            "kind": r["kind"] or "syllabus",
-            "url": r["url"] or "",
-            "chunk_count": int(r["chunk_count"] or 0),
-            "has_text": (r["chunk_count"] or 0) > 0,
+            "resource_id": row[4],
+            "title": row[6] or "Syllabus",
+            "summary": row[7] or "",
+            "file_type": row[8] or "",
+            "kind": row[9] or "syllabus",
+            "url": row[10] or "",
+            "chunk_count": int(row[11] or 0),
+            "has_text": (row[11] or 0) > 0,
             "course": {
-                "lms_id": r["course_lms_id"],
-                "title": r["course_title"],
-                "code": r["course_code"] or "",
-                "color": r["course_color"] or "#175CFF",
+                "lms_id": row[0],
+                "title": row[1],
+                "code": row[2] or "",
+                "color": row[3] or "#175CFF",
             },
         })
 
     # Also surface courses that have NO syllabus on file so the student
     # knows what's missing.  These are rendered as faint "no syllabus
     # detected" cards.
-    with driver.session() as s:
-        all_courses = list(s.run(
-            """
-            MATCH (c:LMSCourse {student_email: $email})
-            RETURN c.lms_id AS lms_id, c.title AS title,
-                   c.code AS code, c.color AS color
-            ORDER BY c.title
-            """,
-            email=email,
-        ))
+    result = graph.query(
+        """
+        MATCH (c:LMSCourse {student_email: $email})
+        RETURN c.lms_id AS lms_id, c.title AS title,
+               c.code AS code, c.color AS color
+        ORDER BY c.title
+        """,
+        {"email": email},
+    )
     have = {c["course"]["lms_id"] for c in cards}
-    for c in all_courses:
-        if c["lms_id"] in have:
+    for row in result.result_set:
+        if row[0] in have:
             continue
         cards.append({
             "resource_id": None,
@@ -114,10 +113,10 @@ async def syllabus_list(request: Request):
             "chunk_count": 0,
             "has_text": False,
             "course": {
-                "lms_id": c["lms_id"],
-                "title": c["title"],
-                "code": c["code"] or "",
-                "color": c["color"] or "#9CA3AF",
+                "lms_id": row[0],
+                "title": row[1],
+                "code": row[2] or "",
+                "color": row[3] or "#9CA3AF",
             },
         })
 
@@ -131,7 +130,7 @@ async def syllabus_list(request: Request):
 
 def _join_chunks_dedupe_overlap(chunks: list[str], overlap: int = 150) -> str:
     """Reassemble chunks while stripping the sliding-window overlap that
-    the material extractor adds between consecutive chunks."""
+the material extractor adds between consecutive chunks."""
     if not chunks:
         return ""
     parts = [chunks[0]]
@@ -153,55 +152,55 @@ def _join_chunks_dedupe_overlap(chunks: list[str], overlap: int = 150) -> str:
 @router.get("/syllabus/{resource_id}/text")
 async def syllabus_text(resource_id: str, request: Request):
     """Return the reassembled extracted text + metadata so the frontend
-    can render the syllabus inline (no auth-walled iframe)."""
+can render the syllabus inline (no auth-walled iframe)."""
     email = _student_email(request)
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        meta = s.run(
-            """
-            MATCH (r:LMSResource {student_email: $email})
-            WHERE coalesce(r.resource_id, r.id) = $rid
-            OPTIONAL MATCH (c:LMSCourse {student_email: $email})
-                          -[:HAS_RESOURCE|HAS_MODULE*1..3]->(r)
-            RETURN r.title AS title, r.summary AS summary,
-                   r.url AS url,
-                   coalesce(r.resource_type, r.type) AS file_type,
-                   coalesce(r.material_kind, r.kind) AS kind,
-                   c.title AS course_title, c.code AS course_code
-            LIMIT 1
-            """,
-            email=email, rid=resource_id,
-        ).single()
-        if not meta:
-            raise HTTPException(404, "Syllabus not found")
+    graph = get_student_graph(email)
+    result = graph.query(
+        """
+        MATCH (r:LMSResource {student_email: $email})
+        WHERE coalesce(r.resource_id, r.id) = $rid
+        OPTIONAL MATCH (c:LMSCourse {student_email: $email})
+                      -[:HAS_RESOURCE|HAS_MODULE*1..3]->(r)
+        RETURN r.title AS title, r.summary AS summary,
+               r.url AS url,
+               coalesce(r.resource_type, r.type) AS file_type,
+               coalesce(r.material_kind, r.kind) AS kind,
+               c.title AS course_title, c.code AS course_code
+        LIMIT 1
+        """,
+        {"email": email, "rid": resource_id},
+    )
+    meta = first_dict(result)
+    if not meta:
+        raise HTTPException(404, "Syllabus not found")
 
-        rows = list(s.run(
-            """
-            MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
-            WHERE coalesce(r.resource_id, r.id) = $rid
-            RETURN ch.text AS text, ch.position AS pos
-            ORDER BY ch.position ASC
-            """,
-            email=email, rid=resource_id,
-        ))
+    result = graph.query(
+        """
+        MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
+        WHERE coalesce(r.resource_id, r.id) = $rid
+        RETURN ch.text AS text, ch.position AS pos
+        ORDER BY ch.position ASC
+        """,
+        {"email": email, "rid": resource_id},
+    )
 
-    chunk_texts = [r["text"] or "" for r in rows]
+    chunk_texts = [row[0] or "" for row in result.result_set]
     full_text = _join_chunks_dedupe_overlap(chunk_texts)
 
     return {
         "ok": True,
-        "title": meta["title"],
-        "summary": meta["summary"],
-        "course_title": meta["course_title"],
-        "course_code": meta["course_code"],
-        "file_type": meta["file_type"],
-        "kind": meta["kind"],
-        "external_url": meta["url"],   # so the UI can offer "view original" as a tertiary option
+        "title": meta[0],
+        "summary": meta[1],
+        "course_title": meta[5],
+        "course_code": meta[6],
+        "file_type": meta[3],
+        "kind": meta[4],
+        "external_url": meta[2],   # so the UI can offer "view original" as a tertiary option
         "text": full_text,
-        "chunk_count": len(rows),
+        "chunk_count": len(result.result_set),
         "char_count": len(full_text),
     }
 
@@ -243,8 +242,8 @@ async def _embed_question(text: str) -> list[float]:
 @router.post("/syllabus/{resource_id}/chat")
 async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Request):
     """RAG over a specific syllabus document.  Retrieval is scoped to that
-    document's own chunks — the syllabus IS the authority on what's in the
-    course.  Falls back to the resource summary when no chunks exist."""
+document's own chunks — the syllabus IS the authority on what's in the
+course.  Falls back to the resource summary when no chunks exist."""
     from app.qwen import chat_json as qwen_chat_json, QwenError
 
     email = _student_email(request)
@@ -254,43 +253,43 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
     if not question:
         raise HTTPException(400, "Empty question")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        meta = s.run(
-            """
-            MATCH (r:LMSResource {student_email: $email})
-            WHERE coalesce(r.resource_id, r.id) = $rid
-            OPTIONAL MATCH (c:LMSCourse {student_email: $email})
-                          -[:HAS_RESOURCE|HAS_MODULE*1..3]->(r)
-            RETURN r.title AS title, r.summary AS summary,
-                   coalesce(r.resource_type, r.type) AS file_type,
-                   coalesce(r.material_kind, r.kind) AS kind,
-                   c.title AS course_title, c.code AS course_code
-            LIMIT 1
-            """,
-            email=email, rid=resource_id,
-        ).single()
-        if not meta:
-            raise HTTPException(404, "Syllabus not found")
+    graph = get_student_graph(email)
+    result = graph.query(
+        """
+        MATCH (r:LMSResource {student_email: $email})
+        WHERE coalesce(r.resource_id, r.id) = $rid
+        OPTIONAL MATCH (c:LMSCourse {student_email: $email})
+                      -[:HAS_RESOURCE|HAS_MODULE*1..3]->(r)
+        RETURN r.title AS title, r.summary AS summary,
+               coalesce(r.resource_type, r.type) AS file_type,
+               coalesce(r.material_kind, r.kind) AS kind,
+               c.title AS course_title, c.code AS course_code
+        LIMIT 1
+        """,
+        {"email": email, "rid": resource_id},
+    )
+    meta = first_dict(result)
+    if not meta:
+        raise HTTPException(404, "Syllabus not found")
 
-        chunks = list(s.run(
-            """
-            MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
-            WHERE coalesce(r.resource_id, r.id) = $rid
-            RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding
-            """,
-            email=email, rid=resource_id,
-        ))
+    result = graph.query(
+        """
+        MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
+        WHERE coalesce(r.resource_id, r.id) = $rid
+        RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding
+        """,
+        {"email": email, "rid": resource_id},
+    )
 
     citations: list[dict] = []
-    if chunks:
+    if result.result_set:
         try:
             qvec = await _embed_question(question)
         except (httpx.HTTPError, KeyError) as e:
             raise HTTPException(503, f"Embed service unavailable: {e}")
         scored = [
-            {**dict(c), "score": _cosine(qvec, c.get("embedding") or [])}
-            for c in chunks
+            {**dict(zip(["id", "text", "embedding"], row)), "score": _cosine(qvec, row[2] or [])}
+            for row in result.result_set
         ]
         scored.sort(key=lambda x: x["score"], reverse=True)
         top = scored[: int(body.top_k)]
@@ -308,7 +307,7 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         )
     else:
         context_blocks = (
-            f"[Summary] {meta['summary'] or '(no extracted text yet — only the document title is known)'}"
+            f"[Summary] {meta[1] or '(no extracted text yet — only the document title is known)'}"
         )
 
     system = (
@@ -322,8 +321,8 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         "no preamble, no code fences."
     )
     user_payload = (
-        f"Course: {meta['course_title'] or '?'} ({meta['course_code'] or ''})\n"
-        f"Document: {meta['title']}\n\n"
+        f"Course: {meta[5] or '?'} ({meta[6] or ''})\n"
+        f"Document: {meta[0]}\n\n"
         f"Retrieved context:\n---\n{context_blocks}\n---\n\n"
         f"Student question: {question}\n\n"
         f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
@@ -349,6 +348,6 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         "ok": True,
         "answer": answer,
         "citations": citations,
-        "course": {"title": meta["course_title"], "code": meta["course_code"]},
-        "syllabus_title": meta["title"],
+        "course": {"title": meta[5], "code": meta[6]},
+        "syllabus_title": meta[0],
     }

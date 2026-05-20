@@ -7,4 +7,8 @@ export const config = {
   fastapiUrl: process.env.FASTAPI_URL || 'http://web:8000',
   defaultModel: process.env.DEFAULT_MODEL || 'claude-sonnet-4-6',
   coordinatorModel: process.env.COORDINATOR_MODEL || 'claude-sonnet-4-6',
+  falkorHost: process.env.FALKOR_HOST || 'falkordb',
+  falkorPort: parseInt(process.env.FALKOR_PORT || '6379', 10),
+  falkorPassword: process.env.FALKOR_PASSWORD || '',
+  falkorDbPrefix: process.env.FALKOR_DB_PREFIX || 'student_',
 } as const

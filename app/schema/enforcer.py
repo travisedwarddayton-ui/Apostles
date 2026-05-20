@@ -24,7 +24,8 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 
@@ -155,10 +156,8 @@ class StudentGraph:
 
     def __init__(self, student_email: str):
         self.email = student_email
-        self._driver = get_neo4j()
-
-    def _session(self):
-        return self._driver.session()
+        # Using FalkorDB per-student graphs
+        self.graph = get_student_graph(student_email)
 
     def _validate_label(self, label: str):
         if label not in STUDENT_TREE_SCHEMA and label not in SHARED_NODES:
@@ -223,29 +222,23 @@ class StudentGraph:
             # Build SET clause from props
             set_parts = ", ".join(f"n.{k} = ${k}" for k, v in props.items() if v is not None)
 
-            with self._session() as session:
-                session.run(
-                    f"""
-                    MATCH (s:Student {{email: $email}})
-                    CREATE (n:{label})
-                    SET {set_parts}
-                    CREATE (s)-[:{parent_rel}]->(n)
-                    """,
-                    email=self.email,
-                    **{k: v for k, v in props.items() if v is not None},
-                )
+            # Using FalkorDB query API
+            query = f"""
+            MATCH (s:Student {{email: $email}})
+            CREATE (n:{label})
+            SET {set_parts}
+            CREATE (s)-[:{parent_rel}]->(n)
+            """
+            self.graph.query(query, {"email": self.email, **{k: v for k, v in props.items() if v is not None}})
         else:
             # Shared node — no student link
             set_parts = ", ".join(f"n.{k} = ${k}" for k, v in props.items() if v is not None)
             merge_key = next(iter(props))  # Use first prop as merge key
-            with self._session() as session:
-                session.run(
-                    f"""
-                    MERGE (n:{label} {{{merge_key}: ${merge_key}}})
-                    SET {set_parts}
-                    """,
-                    **{k: v for k, v in props.items() if v is not None},
-                )
+            query = f"""
+            MERGE (n:{label} {{{merge_key}: ${merge_key}}})
+            SET {set_parts}
+            """
+            self.graph.query(query, {**{k: v for k, v in props.items() if v is not None}})
 
     def merge_node(self, label: str, merge_props: dict, set_props: dict = None,
                    link_to_student: bool = True) -> None:
@@ -269,28 +262,23 @@ class StudentGraph:
             if set_props:
                 set_clause = "SET " + ", ".join(f"n.{k} = ${k}" for k, v in set_props.items() if v is not None)
 
-            with self._session() as session:
-                session.run(
-                    f"""
-                    MATCH (s:Student {{email: $email}})
-                    MERGE (n:{label} {{{merge_clause}}})
-                    {set_clause}
-                    MERGE (s)-[:{parent_rel}]->(n)
-                    """,
-                    email=self.email,
-                    **{k: v for k, v in all_props.items() if v is not None},
-                )
+            # Using FalkorDB query API
+            query = f"""
+            MATCH (s:Student {{email: $email}})
+            MERGE (n:{label} {{{merge_clause}}})
+            {set_clause}
+            MERGE (s)-[:{parent_rel}]->(n)
+            """
+            self.graph.query(query, {"email": self.email, **{k: v for k, v in all_props.items() if v is not None}})
         else:
             merge_clause = ", ".join(f"{k}: ${k}" for k in merge_props)
             set_clause = ""
             if set_props:
                 set_clause = "ON CREATE SET " + ", ".join(f"n.{k} = ${k}" for k, v in set_props.items() if v is not None)
 
-            with self._session() as session:
-                session.run(
-                    f"MERGE (n:{label} {{{merge_clause}}}) {set_clause}",
-                    **{k: v for k, v in all_props.items() if v is not None},
-                )
+            # Using FalkorDB query API
+            query = f"MERGE (n:{label} {{{merge_clause}}}) {set_clause}"
+            self.graph.query(query, {**{k: v for k, v in all_props.items() if v is not None}})
 
     def create_relationship(self, from_label: str, from_match: dict,
                             rel_type: str, to_label: str, to_match: dict,
@@ -312,16 +300,16 @@ class StudentGraph:
         if from_label not in SHARED_NODES:
             student_filter = f" AND a.student_email = $email"
 
-        with self._session() as session:
-            session.run(
-                f"""
-                MATCH (a:{from_label} {{{from_clause}}}){student_filter.replace('$email', "'" + self.email + "'")}
-                MATCH (b:{to_label} {{{to_clause.replace('t_', '')}}})
-                MERGE (a)-[r:{rel_type}]->(b)
-                {rel_set}
-                """.replace(to_clause.replace('t_', ''), to_clause),
-                **from_match, **to_params,
-            )
+        # Using FalkorDB query API
+        query = f"""
+        MATCH (a:{from_label} {{{from_clause}}}){student_filter.replace('$email', "'" + self.email + "'")}
+        MATCH (b:{to_label} {{{to_clause.replace('t_', '')}}})
+        MERGE (a)-[r:{rel_type}]->(b)
+        {rel_set}
+        """
+        # Fix the replacement logic
+        final_query = query.replace(to_clause.replace('t_', ''), to_clause)
+        self.graph.query(final_query, {**from_match, **to_params})
 
     # ----- Convenience methods for common operations -----
 
@@ -403,48 +391,41 @@ class StudentGraph:
 
     def audit(self) -> dict:
         """Check for orphaned nodes or schema violations. Returns report."""
-        with self._session() as session:
-            # Count nodes per type
-            result = session.run(
-                """
-                MATCH (s:Student {email: $email})-[r]->()
-                RETURN type(r) AS rel, count(r) AS cnt
-                ORDER BY cnt DESC
-                """,
-                email=self.email,
-            )
-            tree = {r["rel"]: r["cnt"] for r in result}
+        # Using FalkorDB query API
+        query = """
+        MATCH (s:Student {email: $email})-[r]->()
+        RETURN type(r) AS rel, count(r) AS cnt
+        ORDER BY cnt DESC
+        """
+        result = self.graph.query(query, {"email": self.email})
+        tree = {r[0]: r[1] for r in result.result_set}
 
-            # Find orphans
-            result = session.run(
-                """
-                MATCH (n)
-                WHERE n.student_email = $email
-                  AND NOT (n:Student)
-                  AND NOT EXISTS { (s:Student {email: $email})-[*1..2]->(n) }
-                RETURN labels(n)[0] AS label, count(n) AS cnt
-                """,
-                email=self.email,
-            )
-            orphans = {r["label"]: r["cnt"] for r in result}
+        # Find orphans
+        query = """
+        MATCH (n)
+        WHERE n.student_email = $email
+          AND NOT (n:Student)
+          AND NOT EXISTS {{ (s:Student {{email: $email}}})-[*1..2]->(n) }}
+        RETURN labels(n)[0] AS label, count(n) AS cnt
+        """
+        result = self.graph.query(query, {"email": self.email})
+        orphans = {r[0]: r[1] for r in result.result_set}
 
-            # Validate all relationships are in schema
-            result = session.run(
-                """
-                MATCH (s:Student {email: $email})-[r]->(n)
-                WITH type(r) AS rel, labels(n)[0] AS target
-                RETURN DISTINCT rel, target
-                """,
-                email=self.email,
-            )
-            relationships = [(r["rel"], r["target"]) for r in result]
+        # Validate all relationships are in schema
+        query = """
+        MATCH (s:Student {email: $email})-[r]->(n)
+        WITH type(r) AS rel, labels(n)[0] AS target
+        RETURN DISTINCT rel, target
+        """
+        result = self.graph.query(query, {"email": self.email})
+        relationships = [(r[0], r[1]) for r in result.result_set]
 
-            violations = []
-            expected_rels = {s["parent_rel"] for s in STUDENT_TREE_SCHEMA.values()}
-            expected_rels.update({"ATTENDS", "ENROLLED_IN"})
-            for rel, target in relationships:
-                if rel not in expected_rels:
-                    violations.append(f"Unexpected Student-[{rel}]->{target}")
+        violations = []
+        expected_rels = {s["parent_rel"] for s in STUDENT_TREE_SCHEMA.values()}
+        expected_rels.update({"ATTENDS", "ENROLLED_IN"})
+        for rel, target in relationships:
+            if rel not in expected_rels:
+                violations.append(f"Unexpected Student-[{rel}]->{target}")
 
         return {
             "student": self.email,

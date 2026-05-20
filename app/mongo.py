@@ -1,5 +1,11 @@
-"""MongoDB removed — all data now lives in Neo4j. This module is a tombstone."""
+"""Compat shim: real Mongo client lives in app.mongo_driver after the FalkorDB migration.
+
+Kept as a redirect so any stale `from app.mongo import ...` import surfaces as a clear
+error pointing at the new module name.
+"""
 
 raise ImportError(
-    "app.mongo is removed. Use app.neo4j_driver.get_neo4j() instead."
+    "app.mongo is the historical (deleted-then-restored) module name. "
+    "Use `from app.mongo_driver import get_students_collection, get_db, get_mongo_client` instead. "
+    "See app/mongo_driver.py."
 )

@@ -23,7 +23,8 @@ Used by the study_coach agent + a "weak spots" panel on the dashboard.
 from fastapi import APIRouter, HTTPException, Request
 
 from app.auth_utils import get_session_email
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 router = APIRouter()
 
@@ -39,17 +40,10 @@ def _agency_block(email: str) -> str:
     """Return the student's North Star (goals + value) as a prompt block.
     Empty string if the student hasn't onboarded.  Used to ground every
     Coach prompt so suggestions reference the student's own direction."""
-    driver = get_neo4j()
-    with driver.session() as s:
-        goals = list(s.run(
-            "MATCH (g:LearningGoal {student_email: $e}) "
-            "RETURN g.text AS text ORDER BY g.position",
-            e=email,
-        ))
-        value = s.run(
-            "MATCH (v:StudentValue {student_email: $e}) RETURN v.text AS text LIMIT 1",
-            e=email,
-        ).single()
+    graph = get_student_graph(email)
+    goals = rows_to_dicts(graph.query("MATCH (g:LearningGoal {student_email: $e}) "
+        "RETURN g.text AS text ORDER BY g.position", {"e": email}))
+    value = first_dict(graph.query("MATCH (v:StudentValue {student_email: $e}) RETURN v.text AS text LIMIT 1", {"e": email}))
     if not goals and not value:
         return ""
     parts: list[str] = ["\nThe student's North Star (their stated direction — "
@@ -78,37 +72,32 @@ async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15,
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
-                  (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
-            WHERE a.submission_score IS NOT NULL
-              AND coalesce(a.points_possible, a.points, 0) >= $min_points
-              // Only past-due (or undated, which usually means pre-loaded/optional).
-              AND (a.due_date IS NULL OR a.due_date <= toString(date()))
-            WITH g, a,
-                 (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
-            WITH g, count(DISTINCT a) AS asg_count, avg(pct) AS avg_pct,
-                 collect(DISTINCT {title: a.title, course_lms_id: a.course_lms_id,
-                                   score: a.submission_score,
-                                   points: coalesce(a.points_possible, a.points)})[..6] AS samples
-            WHERE asg_count >= $min_assignments AND avg_pct < $threshold
-            RETURN g.name AS concept,
-                   round(avg_pct * 10) / 10.0 AS avg_pct,
-                   asg_count, samples,
-                   g.course_count AS course_count,
-                   g.mention_count AS mention_count
-            ORDER BY avg_pct ASC, asg_count DESC
-            LIMIT $limit
-            """,
-            email=email, threshold=float(threshold), limit=int(limit),
-            min_assignments=int(min_assignments), min_points=float(min_points),
-        ))
+    graph = get_student_graph(email)
+    rows = rows_to_dicts(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
+              (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
+        WHERE a.submission_score IS NOT NULL
+          AND coalesce(a.points_possible, a.points, 0) >= $min_points
+          // Only past-due (or undated, which usually means pre-loaded/optional).
+          AND (a.due_date IS NULL OR a.due_date <= toString(date()))
+        WITH g, a,
+             (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
+        WITH g, count(DISTINCT a) AS asg_count, avg(pct) AS avg_pct,
+             collect(DISTINCT {title: a.title, course_lms_id: a.course_lms_id,
+                               score: a.submission_score,
+                               points: coalesce(a.points_possible, a.points)})[..6] AS samples
+        WHERE asg_count >= $min_assignments AND avg_pct < $threshold
+        RETURN g.name AS concept,
+               round(avg_pct * 10) / 10.0 AS avg_pct,
+               asg_count, samples,
+               g.course_count AS course_count,
+               g.mention_count AS mention_count
+        ORDER BY avg_pct ASC, asg_count DESC
+        LIMIT $limit
+        """, {"email": email, "threshold": float(threshold), "limit": int(limit), "min_assignments": int(min_assignments), "min_points": float(min_points)}))
     return {
         "threshold": threshold,
-        "weaknesses": [dict(r) for r in rows],
+        "weaknesses": [dict(zip(['concept', 'avg_pct', 'asg_count', 'samples', 'course_count', 'mention_count'], r)) for r in rows],
         "count": len(rows),
     }
 
@@ -120,73 +109,60 @@ async def concept_detail(name: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        rec = s.run(
-            """
-            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
-            RETURN g.name AS name, g.mention_count AS mentions,
-                   g.course_count AS course_count
-            """,
-            email=email, name=name,
-        ).single()
-        if not rec:
-            raise HTTPException(404, f"Concept not found: {name}")
+    graph = get_student_graph(email)
+    rec = first_dict(graph.query("""
+        MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+        RETURN g.name AS name, g.mention_count AS mentions,
+               g.course_count AS course_count
+        """, {"email": email, "name": name}))
+    if not rec:
+        raise HTTPException(404, f"Concept not found: {name}")
 
-        courses = list(s.run(
-            """
-            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
-              <-[:CANONICALIZES_AS]-(:LMSConcept)<-[:COVERS]-(c:LMSCourse)
-            RETURN DISTINCT c.lms_id AS lms_id, c.title AS title, c.code AS code
-            ORDER BY c.title
-            """,
-            email=email, name=name,
-        ))
+    courses = rows_to_dicts(graph.query("""
+        MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+          <-[:CANONICALIZES_AS]-(:LMSConcept)<-[:COVERS]-(c:LMSCourse)
+        RETURN DISTINCT c.lms_id AS lms_id, c.title AS title, c.code AS code
+        ORDER BY c.title
+        """, {"email": email, "name": name}))
 
-        assignments = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email})
-              -[:MENTIONS]->(:LMSConcept)
-              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
-            OPTIONAL MATCH (course:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a)
-            RETURN DISTINCT a.lms_id AS lms_id, a.title AS title,
-                   a.due_date AS due_date,
-                   a.submission_score AS score,
-                   coalesce(a.points_possible, a.points) AS out_of,
-                   course.title AS course_title, course.lms_id AS course_lms_id
-            ORDER BY a.due_date DESC
-            LIMIT 50
-            """,
-            email=email, name=name,
-        ))
+    assignments = rows_to_dicts(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email})
+          -[:MENTIONS]->(:LMSConcept)
+          -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+        OPTIONAL MATCH (course:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a)
+        RETURN DISTINCT a.lms_id AS lms_id, a.title AS title,
+               a.due_date AS due_date,
+               a.submission_score AS score,
+               coalesce(a.points_possible, a.points) AS out_of,
+               course.title AS course_title, course.lms_id AS course_lms_id
+        ORDER BY a.due_date DESC
+        LIMIT 50
+        """, {"email": email, "name": name}))
 
-        # Materials: include resource_id so the UI can deep-link into the
-        # same inline drawer pattern used by the assignment viewport.
-        materials = list(s.run(
-            """
-            MATCH (m)-[:MENTIONS]->(:LMSConcept)
-              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
-            WHERE m:LMSResource OR m:LMSAssignment
-            OPTIONAL MATCH (m)-[:HAS_CHUNK]->(ch:LMSChunk)
-            WITH m, count(DISTINCT ch) AS chunk_count
-            RETURN DISTINCT
-                   coalesce(m.resource_id, m.lms_id) AS id,
-                   labels(m)[0] AS node_label,
-                   m.title AS title,
-                   m.material_kind AS kind,
-                   m.summary AS summary,
-                   chunk_count
-            ORDER BY chunk_count DESC, m.title
-            LIMIT 25
-            """,
-            email=email, name=name,
-        ))
+    # Materials: include resource_id so the UI can deep-link into the
+    # same inline drawer pattern used by the assignment viewport.
+    materials = rows_to_dicts(graph.query("""
+        MATCH (m)-[:MENTIONS]->(:LMSConcept)
+          -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+        WHERE m:LMSResource OR m:LMSAssignment
+        OPTIONAL MATCH (m)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WITH m, count(DISTINCT ch) AS chunk_count
+        RETURN DISTINCT
+               coalesce(m.resource_id, m.lms_id) AS id,
+               labels(m)[0] AS node_label,
+               m.title AS title,
+               m.material_kind AS kind,
+               m.summary AS summary,
+               chunk_count
+        ORDER BY chunk_count DESC, m.title
+        LIMIT 25
+        """, {"email": email, "name": name}))
 
     return {
-        "concept": dict(rec),
-        "courses": [dict(c) for c in courses],
-        "assignments": [dict(a) for a in assignments],
-        "materials": [dict(m) for m in materials],
+        "concept": rec,
+        "courses": [dict(zip(['lms_id', 'title', 'code'], c)) for c in courses],
+        "assignments": [dict(zip(['lms_id', 'title', 'due_date', 'score', 'out_of', 'course_title', 'course_lms_id'], a)) for a in assignments],
+        "materials": [dict(zip(['id', 'node_label', 'title', 'kind', 'summary', 'chunk_count'], m)) for m in materials],
     }
 
 
@@ -212,60 +188,50 @@ async def concept_study_plan(name: str, request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        rec = s.run(
-            """
-            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
-            OPTIONAL MATCH (g)<-[:CANONICALIZES_AS]-(lc:LMSConcept)
-            WITH g, collect(DISTINCT lc.description)[0..3] AS descriptions
-            RETURN g.name AS name,
-                   g.study_plan_text AS cached,
-                   g.study_plan_built_at AS built_at,
-                   descriptions
-            """,
-            email=email, name=name,
-        ).single()
-        if not rec:
-            raise HTTPException(404, f"Concept not found: {name}")
+    graph = get_student_graph(email)
+    rec = first_dict(graph.query("""
+        MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+        OPTIONAL MATCH (g)<-[:CANONICALIZES_AS]-(lc:LMSConcept)
+        WITH g, collect(DISTINCT lc.description)[0..3] AS descriptions
+        RETURN g.name AS name,
+               g.study_plan_text AS cached,
+               g.study_plan_built_at AS built_at,
+               descriptions
+        """, {"email": email, "name": name}))
+    if not rec:
+        raise HTTPException(404, f"Concept not found: {name}")
 
-        # Pull the same materials list and a couple of low-scored
-        # assignments so Qwen knows what specifically tripped the student up.
-        materials = list(s.run(
-            """
-            MATCH (m)-[:MENTIONS]->(:LMSConcept)
-              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
-            WHERE (m:LMSResource OR m:LMSAssignment)
-            OPTIONAL MATCH (m)-[:HAS_CHUNK]->(ch:LMSChunk)
-            WITH m, count(DISTINCT ch) AS chunk_count
-            RETURN DISTINCT
-                   coalesce(m.resource_id, m.lms_id) AS id,
-                   labels(m)[0] AS node_label,
-                   m.title AS title,
-                   m.material_kind AS kind,
-                   m.summary AS summary,
-                   chunk_count
-            ORDER BY chunk_count DESC, m.title
-            LIMIT 12
-            """,
-            email=email, name=name,
-        ))
+    # Pull the same materials list and a couple of low-scored
+    # assignments so Qwen knows what specifically tripped the student up.
+    materials = rows_to_dicts(graph.query("""
+        MATCH (m)-[:MENTIONS]->(:LMSConcept)
+          -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+        WHERE (m:LMSResource OR m:LMSAssignment)
+        OPTIONAL MATCH (m)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WITH m, count(DISTINCT ch) AS chunk_count
+        RETURN DISTINCT
+               coalesce(m.resource_id, m.lms_id) AS id,
+               labels(m)[0] AS node_label,
+               m.title AS title,
+               m.material_kind AS kind,
+               m.summary AS summary,
+               chunk_count
+        ORDER BY chunk_count DESC, m.title
+        LIMIT 12
+        """, {"email": email, "name": name}))
 
-        weak_assignments = list(s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email})
-              -[:MENTIONS]->(:LMSConcept)
-              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
-            WHERE a.submission_score IS NOT NULL
-              AND coalesce(a.points_possible, a.points, 0) > 0
-            WITH a, (toFloat(a.submission_score) /
-                     toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
-            WHERE pct < 75
-            RETURN a.title AS title, pct
-            ORDER BY pct ASC LIMIT 4
-            """,
-            email=email, name=name,
-        ))
+    weak_assignments = rows_to_dicts(graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email})
+          -[:MENTIONS]->(:LMSConcept)
+          -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+        WHERE a.submission_score IS NOT NULL
+          AND coalesce(a.points_possible, a.points, 0) > 0
+        WITH a, (toFloat(a.submission_score) /
+                 toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
+        WHERE pct < 75
+        RETURN a.title AS title, pct
+        ORDER BY pct ASC LIMIT 4
+        """, {"email": email, "name": name}))
 
     # Cache check.
     if rec["cached"] and rec["built_at"]:
@@ -279,7 +245,7 @@ async def concept_study_plan(name: str, request: Request):
                         "concept": rec["name"],
                         "target_questions": cached.get("target_questions") or [],
                         "reading": cached.get("reading") or [],
-                        "materials": [dict(m) for m in materials],
+                        "materials": [dict(zip(['id', 'node_label', 'title', 'kind', 'summary', 'chunk_count'], m)) for m in materials],
                     }
         except (ValueError, TypeError, AttributeError):
             pass
@@ -352,23 +318,18 @@ async def concept_study_plan(name: str, request: Request):
         ]
 
     blob = json.dumps({"target_questions": target_questions, "reading": reading})
-    with driver.session() as s:
-        s.run(
-            """
-            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
-            SET g.study_plan_text = $blob,
-                g.study_plan_built_at = $now
-            """,
-            email=email, name=name, blob=blob,
-            now=datetime.now(timezone.utc).isoformat(),
-        )
+    graph.query("""
+        MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+        SET g.study_plan_text = $blob,
+            g.study_plan_built_at = $now
+        """, {"email": email, "name": name, "blob": blob, "now": datetime.now(timezone.utc).isoformat()})
 
     return {
         "ok": True, "cached": False,
         "concept": rec["name"],
         "target_questions": target_questions,
         "reading": reading,
-        "materials": [dict(m) for m in materials],
+        "materials": [dict(zip(['id', 'node_label', 'title', 'kind', 'summary', 'chunk_count'], m)) for m in materials],
     }
 
 
@@ -380,25 +341,21 @@ async def cross_course(request: Request, min_courses: int = 2, limit: int = 25):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        rows = list(s.run(
-            """
-            MATCH (g:Concept {student_email: $email})
-            WHERE g.course_count >= $min_courses
-            OPTIONAL MATCH (course:LMSCourse {student_email: $email})
-              -[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
-            WITH g, collect(DISTINCT course.title) AS courses
-            RETURN g.name AS concept, g.course_count AS course_count,
-                   g.mention_count AS mentions, courses
-            ORDER BY g.course_count DESC, g.mention_count DESC
-            LIMIT $limit
-            """,
-            email=email, min_courses=int(min_courses), limit=int(limit),
-        ))
+    graph = get_student_graph(email)
+    rows = rows_to_dicts(graph.query("""
+        MATCH (g:Concept {student_email: $email})
+        WHERE g.course_count >= $min_courses
+        OPTIONAL MATCH (course:LMSCourse {student_email: $email})
+          -[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
+        WITH g, collect(DISTINCT course.title) AS courses
+        RETURN g.name AS concept, g.course_count AS course_count,
+               g.mention_count AS mentions, courses
+        ORDER BY g.course_count DESC, g.mention_count DESC
+        LIMIT $limit
+        """, {"email": email, "min_courses": int(min_courses), "limit": int(limit)}))
     return {
         "min_courses": min_courses,
-        "concepts": [dict(r) for r in rows],
+        "concepts": [dict(zip(['concept', 'course_count', 'mentions', 'courses'], r)) for r in rows],
         "count": len(rows),
     }
 
@@ -442,34 +399,27 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
     if not question:
         raise HTTPException(400, "Empty question")
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        concept = s.run(
-            """
-            MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
-            OPTIONAL MATCH (g)<-[:CANONICALIZES_AS]-(lc:LMSConcept)
-            RETURN g.name AS name,
-                   collect(DISTINCT lc.description)[0..3] AS descriptions
-            """,
-            email=email, name=name,
-        ).single()
-        if not concept:
-            raise HTTPException(404, f"Concept not found: {name}")
+    graph = get_student_graph(email)
+    concept = first_dict(graph.query("""
+        MATCH (g:Concept {student_email: $email, name_key: toLower($name)})
+        OPTIONAL MATCH (g)<-[:CANONICALIZES_AS]-(lc:LMSConcept)
+        RETURN g.name AS name,
+               collect(DISTINCT lc.description)[0..3] AS descriptions
+        """, {"email": email, "name": name}))
+    if not concept:
+        raise HTTPException(404, f"Concept not found: {name}")
 
-        # Pull every chunk from materials/assignments tagged with this concept.
-        chunks = list(s.run(
-            """
-            MATCH (m)-[:MENTIONS]->(:LMSConcept)
-              -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
-            WHERE m:LMSResource OR m:LMSAssignment
-            MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk)
-            RETURN DISTINCT c.id AS id, c.text AS text, c.embedding AS embedding,
-                   coalesce(m.title, m.name) AS material_title,
-                   labels(m)[0] AS source
-            LIMIT 200
-            """,
-            email=email, name=name,
-        ))
+    # Pull every chunk from materials/assignments tagged with this concept.
+    chunks = rows_to_dicts(graph.query("""
+        MATCH (m)-[:MENTIONS]->(:LMSConcept)
+          -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
+        WHERE m:LMSResource OR m:LMSAssignment
+        MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk)
+        RETURN DISTINCT c.id AS id, c.text AS text, c.embedding AS embedding,
+               coalesce(m.title, m.name) AS material_title,
+               labels(m)[0] AS source
+        LIMIT 200
+        """, {"email": email, "name": name}))
 
     citations: list[dict] = []
     if chunks:

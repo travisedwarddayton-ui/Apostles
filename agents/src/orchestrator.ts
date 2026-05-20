@@ -20,7 +20,7 @@ import { notificationAgentConfig } from './agents/notification.js'
 import { syllabusAgentConfig } from './agents/syllabus.js'
 
 // Tools
-import { neo4jQueryTool, neo4jSemanticSearchTool } from './tools/neo4j.js'
+import { neo4jQueryTool, neo4jSemanticSearchTool, graphQueryTool, graphSemanticSearchTool } from './tools/neo4j.js'
 import { fastapiCallTool } from './tools/fastapi.js'
 import { mongoReadTool, mongoWriteTool } from './tools/mongo.js'
 import {
@@ -70,6 +70,8 @@ registerBuiltInTools(toolRegistry)
 // Data tools
 toolRegistry.register(neo4jQueryTool)
 toolRegistry.register(neo4jSemanticSearchTool)
+toolRegistry.register(graphQueryTool)
+toolRegistry.register(graphSemanticSearchTool)
 toolRegistry.register(fastapiCallTool)
 toolRegistry.register(mongoReadTool)
 toolRegistry.register(mongoWriteTool)

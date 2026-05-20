@@ -9,7 +9,8 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Request
 
 from app.auth_utils import get_session_email
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 router = APIRouter()
 
@@ -49,10 +50,8 @@ async def dio_overview(request: Request):
     week_end = (today + timedelta(days=7)).isoformat()
     month_end = (today + timedelta(days=30)).isoformat()
 
-    driver = get_neo4j()
-    with driver.session() as s:
-        # ---- Time-bucketed assignments ----
-        bucket_rows = list(s.run(
+    # ---- Time-bucketed assignments ----
+    bucket_rows = rows_to_dicts(get_student_graph(email).query(
             """
             MATCH (a:LMSAssignment {student_email: $email})
             WHERE a.due_date IS NOT NULL AND a.due_date <> ''
@@ -72,11 +71,15 @@ async def dio_overview(request: Request):
             ORDER BY a.due_date ASC
             LIMIT 60
             """,
-            email=email, today=today_iso, month_end=month_end,
+            {
+                "email": email,
+                "today": today_iso,
+                "month_end": month_end,
+            },
         ))
 
-        # ---- Today's study blocks + week's blocks (for hours_studied) ----
-        sb_rows = list(s.run(
+    # ---- Today's study blocks + week's blocks (for hours_studied) ----
+    sb_rows = rows_to_dicts(get_student_graph(email).query(
             """
             MATCH (b:StudyBlock {student_email: $email})
             WHERE b.block_date >= $today AND b.block_date < $month_end
@@ -87,11 +90,15 @@ async def dio_overview(request: Request):
                    b.assignment_lms_ids AS assignment_lms_ids
             ORDER BY b.block_date, b.start
             """,
-            email=email, today=today_iso, month_end=month_end,
+            {
+                "email": email,
+                "today": today_iso,
+                "month_end": month_end,
+            },
         ))
 
-        # ---- Recent completions (positive signal) ----
-        completed = list(s.run(
+    # ---- Recent completions (positive signal) ----
+    completed = rows_to_dicts(get_student_graph(email).query(
             """
             MATCH (a:LMSAssignment {student_email: $email})
             WHERE a.completed_at IS NOT NULL
@@ -102,56 +109,58 @@ async def dio_overview(request: Request):
             ORDER BY a.completed_at DESC
             LIMIT 6
             """,
-            email=email,
+            {"email": email},
         ))
 
-        # ---- Completion rate: graded in last 30 days at >= 80% ----
-        comp_rate = s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email})
-            WHERE a.submission_score IS NOT NULL
-              AND coalesce(a.points_possible, a.points, 0) > 0
-              AND a.due_date IS NOT NULL
-              AND a.due_date >= $back_30
-              AND a.due_date <= $today_iso
-            WITH (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
-            RETURN count(*) AS total,
-                   sum(CASE WHEN pct >= 80 THEN 1 ELSE 0 END) AS strong
-            """,
-            email=email,
-            back_30=(today - timedelta(days=30)).isoformat(),
-            today_iso=today_iso,
-        ).single()
+    # ---- Completion rate: graded in last 30 days at >= 80% ----
+    comp_rate = first_dict(get_student_graph(email).query(
+        """
+        MATCH (a:LMSAssignment {student_email: $email})
+        WHERE a.submission_score IS NOT NULL
+          AND coalesce(a.points_possible, a.points, 0) > 0
+          AND a.due_date IS NOT NULL
+          AND a.due_date >= $back_30
+          AND a.due_date <= $today_iso
+        WITH (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
+        RETURN count(*) AS total,
+               sum(CASE WHEN pct >= 80 THEN 1 ELSE 0 END) AS strong
+        """,
+        {
+            "email": email,
+            "back_30": (today - timedelta(days=30)).isoformat(),
+            "today_iso": today_iso,
+        },
+    ))
 
-        # ---- Weak spots count (uses same filter as /coach/weaknesses) ----
-        weak_count = s.run(
-            """
-            MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
-                  (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
-            WHERE a.submission_score IS NOT NULL
-              AND coalesce(a.points_possible, a.points, 0) >= 5
-              AND (a.due_date IS NULL OR a.due_date <= $today_iso)
-            WITH g, a,
-                 (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
-            WITH g, count(DISTINCT a) AS n, avg(pct) AS avg_pct
-            WHERE n >= 2 AND avg_pct < 75.0
-            RETURN count(g) AS weak_count
-            """,
-            email=email, today_iso=today_iso,
-        ).single()
+    # ---- Weak spots count (uses same filter as /coach/weaknesses) ----
+    weak_count = first_dict(get_student_graph(email).query(
+        """
+        MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
+              (lc:LMSConcept)-[:CANONICALIZES_AS]->(g:Concept {student_email: $email})
+        WHERE a.submission_score IS NOT NULL
+          AND coalesce(a.points_possible, a.points, 0) >= 5
+          AND (a.due_date IS NULL OR a.due_date <= $today_iso)
+        WITH g, a,
+             (toFloat(a.submission_score) / toFloat(coalesce(a.points_possible, a.points))) * 100.0 AS pct
+        WITH g, count(DISTINCT a) AS n, avg(pct) AS avg_pct
+        WHERE n >= 2 AND avg_pct < 75.0
+        RETURN count(g) AS weak_count
+        """,
+        {"email": email, "today_iso": today_iso},
+    ))
 
-        # ---- Cross-course concept threads ----
-        cross = s.run(
-            """
-            MATCH (g:Concept {student_email: $email})
-            WHERE g.course_count >= 2
-            RETURN count(g) AS n
-            """,
-            email=email,
-        ).single()
+    # ---- Cross-course concept threads ----
+    cross = first_dict(get_student_graph(email).query(
+        """
+        MATCH (g:Concept {student_email: $email})
+        WHERE g.course_count >= 2
+        RETURN count(g) AS n
+        """,
+        {"email": email},
+    ))
 
-        # ---- Per-course average grade (last 60 days) → at-risk count ----
-        course_grades = list(s.run(
+    # ---- Per-course average grade (last 60 days) → at-risk count ----
+    course_grades = rows_to_dicts(get_student_graph(email).query(
             """
             MATCH (c:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT|HAS_MODULE*1..2]->(a:LMSAssignment)
             WHERE a.submission_score IS NOT NULL
@@ -164,12 +173,14 @@ async def dio_overview(request: Request):
                    round(avg_pct * 10) / 10.0 AS avg_pct, n
             ORDER BY avg_pct ASC
             """,
-            email=email,
-            back_60=(today - timedelta(days=60)).isoformat(),
+            {
+                "email": email,
+                "back_60": (today - timedelta(days=60)).isoformat(),
+            },
         ))
 
-        # ---- Streak: consecutive days with a StudyBlock OR completion (back from today) ----
-        active_days_rows = list(s.run(
+    # ---- Streak: consecutive days with a StudyBlock OR completion (back from today) ----
+    active_days_rows = rows_to_dicts(get_student_graph(email).query(
             """
             MATCH (a:LMSAssignment {student_email: $email})
             WHERE a.completed_at IS NOT NULL
@@ -179,23 +190,23 @@ async def dio_overview(request: Request):
             WHERE b.block_date IS NOT NULL
             RETURN DISTINCT substring(b.block_date, 0, 10) AS day
             """,
-            email=email,
+            {"email": email},
         ))
 
     # ---- Bucket the assignments in Python ----
     bucket = {"today": [], "this_week": [], "this_month": []}
     for r in bucket_rows:
-        d = r["due_day"]
+        d = r[9]  # due_day
         item = {
-            "lms_id": r["lms_id"],
-            "title": r["title"],
-            "due_date": r["due_date"],
-            "points": r["points"],
-            "kind": r["kind"],
-            "synthesized": r["synthesized"],
-            "course_title": r["course_title"],
-            "course_color": r["course_color"] or "#4A90D9",
-            "course_lms_id": r["course_lms_id"],
+            "lms_id": r[0],  # lms_id
+            "title": r[1],  # title
+            "due_date": r[2],  # due_date
+            "points": r[3],  # points
+            "kind": r[4],  # kind
+            "synthesized": r[5],  # synthesized
+            "course_title": r[6],  # course_title
+            "course_color": r[7] or "#4A90D9",  # course_color
+            "course_lms_id": r[8],  # course_lms_id
         }
         if d == today_iso:
             bucket["today"].append(item)
@@ -211,15 +222,20 @@ async def dio_overview(request: Request):
     sb_week_total = 0
     sb_by_course: dict[str, dict] = {}
     for b in sb_rows:
-        d = b["block_date"][:10] if b["block_date"] else ""
+        d = b[3][:10] if b[3] else ""  # block_date
         item = {
-            "id": b["id"], "title": b["title"], "block_date": b["block_date"],
-            "start": b["start"], "end": b["end"],
-            "duration_min": b["duration_min"], "course_title": b["course_title"],
-            "color": b["color"] or "#4A90D9",
-            "theme": b["theme"], "importance": b["importance"],
-            "kind": b.get("kind") or "prep",
-            "assignment_lms_ids": b["assignment_lms_ids"] or [],
+            "id": b[0],  # id
+            "title": b[1],  # title
+            "block_date": b[2],  # block_date
+            "start": b[4],  # start
+            "end": b[5],  # end
+            "duration_min": b[6],  # duration_min
+            "course_title": b[7],  # course_title
+            "color": b[8] or "#4A90D9",  # color
+            "theme": b[9],  # theme
+            "importance": b[10],  # importance
+            "kind": b[11].get("kind") if b[11] else "prep",  # kind
+            "assignment_lms_ids": b[12] or [],  # assignment_lms_ids
         }
         if d == today_iso:
             sb_today.append(item)
@@ -229,14 +245,14 @@ async def dio_overview(request: Request):
             sb_month.append(item)
         # Week aggregate (today + next 7) for the analytics tile.
         if d and d < week_end:
-            mins = b["duration_min"] or 0
+            mins = b[6] or 0  # duration_min
             sb_week_total += mins
-            ck = b["course_title"] or "Other"
+            ck = b[7] or "Other"  # course_title
             sb_by_course.setdefault(ck, {"course": ck, "color": item["color"], "minutes": 0})
             sb_by_course[ck]["minutes"] += mins
 
     # ---- Streak calc ----
-    active_days = sorted({r["day"] for r in active_days_rows if r["day"]}, reverse=True)
+    active_days = sorted({r[0] for r in active_days_rows if r[0]}, reverse=True)  # day
     streak = 0
     cursor = today
     for day in active_days:
@@ -248,11 +264,11 @@ async def dio_overview(request: Request):
         else:
             break
 
-    total_graded = (comp_rate["total"] or 0) if comp_rate else 0
-    strong_graded = (comp_rate["strong"] or 0) if comp_rate else 0
+    total_graded = (comp_rate[0] or 0) if comp_rate else 0  # total
+    strong_graded = (comp_rate[1] or 0) if comp_rate else 0  # strong
     completion_rate = round((strong_graded / total_graded) * 100) if total_graded else None
 
-    at_risk = [c for c in course_grades if c["avg_pct"] is not None and c["avg_pct"] < 70]
+    at_risk = [c for c in course_grades if c[3] is not None and c[3] < 70]  # avg_pct
 
     return {
         "ok": True,
@@ -273,10 +289,11 @@ async def dio_overview(request: Request):
         },
         "completed_recent": [
             {
-                "lms_id": r["lms_id"], "title": r["title"],
-                "completed_at": r["completed_at"],
-                "course_title": r["course_title"],
-                "course_color": r["course_color"] or "#4A90D9",
+                "lms_id": r[0],  # lms_id
+                "title": r[1],  # title
+                "completed_at": r[2],  # completed_at
+                "course_title": r[3],  # course_title
+                "course_color": r[4] or "#4A90D9",  # course_color
             }
             for r in completed
         ],
@@ -286,18 +303,20 @@ async def dio_overview(request: Request):
             "hours_studied_week_min": sb_week_total,
             "hours_by_course_week": sorted(sb_by_course.values(),
                                            key=lambda x: x["minutes"], reverse=True),
-            "weak_spots": (weak_count["weak_count"] if weak_count else 0) or 0,
-            "cross_course_threads": (cross["n"] if cross else 0) or 0,
+            "weak_spots": (weak_count[0] if weak_count else 0) or 0,  # weak_count
+            "cross_course_threads": (cross[0] if cross else 0) or 0,  # n
             "course_grades": [
                 {
-                    "lms_id": c["lms_id"], "title": c["title"],
-                    "color": c["color"] or "#4A90D9",
-                    "avg_pct": c["avg_pct"], "n": c["n"],
+                    "lms_id": c[0],  # lms_id
+                    "title": c[1],  # title
+                    "color": c[2] or "#4A90D9",  # color
+                    "avg_pct": c[3],  # avg_pct
+                    "n": c[4],  # n
                 }
                 for c in course_grades
             ],
             "at_risk_courses": [
-                {"lms_id": c["lms_id"], "title": c["title"], "avg_pct": c["avg_pct"]}
+                {"lms_id": c[0], "title": c[1], "avg_pct": c[3]}  # lms_id, title, avg_pct
                 for c in at_risk
             ],
             "streak_days": streak,

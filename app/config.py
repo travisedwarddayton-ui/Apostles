@@ -2,11 +2,6 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    # Neo4j (single database)
-    neo4j_uri: str = "bolt://localhost:7687"
-    neo4j_user: str = "neo4j"
-    neo4j_password: str = "dio_dev_2026"
-
     # Redis (sessions)
     redis_url: str = "redis://localhost:6379/0"
 
@@ -26,6 +21,17 @@ class Settings(BaseSettings):
 
     # Agent service
     agent_service_url: str = "http://agents:3100"
+
+    # FalkorDB (per-student database isolation)
+    falkor_host: str = 'localhost'
+    falkor_port: int = 6379
+    falkor_password: str = ''
+    falkor_db_prefix: str = 'student_'
+
+    # MongoDB (student registry — identity, OAuth tokens, sync state)
+    mongo_uri: str = 'mongodb://mongodb:27017'
+    mongo_db: str = 'dio'
+    mongo_students_collection: str = 'students'
 
     class Config:
         env_file = ".env"

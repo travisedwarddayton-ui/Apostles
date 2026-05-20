@@ -5,9 +5,10 @@ import logging
 
 import httpx
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 from app.store import get_student_by_email
 from app.sync.run import _ensure_fresh_token
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +23,8 @@ async def backfill_gmail_ids(student_email: str):
     token = await _ensure_fresh_token(student)
     url = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
     headers = {"Authorization": f"Bearer {token}"}
-    driver = get_neo4j()
+    # Use student-specific graph for isolation
+    graph = get_student_graph(student_email)
 
     total_matched = 0
     params = {"maxResults": 100}
@@ -57,18 +59,14 @@ async def backfill_gmail_ids(student_email: str):
                     continue
 
                 # Match to Neo4j EmailThread by subject + student_email
-                with driver.session() as session:
-                    result = session.run(
-                        """
-                        MATCH (e:EmailThread {subject: $subject, student_email: $email})
-                        WHERE e.gmail_id IS NULL
-                        SET e.gmail_id = $gmail_id
-                        RETURN count(e) AS matched
-                        """,
-                        subject=subject, email=student_email, gmail_id=msg_id,
-                    )
-                    matched = result.single()["matched"]
-                    total_matched += matched
+                result = graph.query("""
+                    MATCH (e:EmailThread {subject: $subject, student_email: $email})
+                    WHERE e.gmail_id IS NULL
+                    SET e.gmail_id = $gmail_id
+                    RETURN count(e) AS matched
+                    """, {"subject": subject, "email": student_email, "gmail_id": msg_id})
+                matched = result.result_set[0][0]
+                total_matched += matched
 
             next_token = data.get("nextPageToken")
             if not next_token:

@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 
 import numpy as np
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 
@@ -29,25 +30,21 @@ def detect_anomalies(
         return []
 
     # Get existing cluster centroids from Neo4j
-    driver = get_neo4j()
-    with driver.session() as session:
-        result = session.run(
-            """
-            MATCH (s:Student {email: $email})-[:HAS_EMAIL]->(e:EmailThread)
-            WHERE e.embedding IS NOT NULL
-            WITH e.category AS cat, collect(e.embedding) AS embeddings
-            WHERE size(embeddings) >= 5
-            RETURN cat, embeddings
-            """,
-            email=student_email,
-        )
+    graph = get_student_graph(student_email)
+    result = graph.query("""
+        MATCH (s:Student {email: $email})-[:HAS_EMAIL]->(e:EmailThread)
+        WHERE e.embedding IS NOT NULL
+        WITH e.category AS cat, collect(e.embedding) AS embeddings
+        WHERE size(embeddings) >= 5
+        RETURN cat, embeddings
+        """, {"email": student_email})
 
-        centroids = []
-        for record in result:
-            embs = record["embeddings"]
-            if embs:
-                centroid = np.mean([np.array(e, dtype=np.float32) for e in embs], axis=0)
-                centroids.append(centroid)
+    centroids = []
+    for row in result.result_set:
+        embs = row[1]  # embeddings column
+        if embs:
+            centroid = np.mean([np.array(e, dtype=np.float32) for e in embs], axis=0)
+            centroids.append(centroid)
 
     if not centroids:
         return []  # No clusters yet — can't detect anomalies
@@ -68,15 +65,12 @@ def detect_anomalies(
 
     # Write anomaly scores back to Neo4j
     if anomalies:
-        with driver.session() as session:
-            for a in anomalies:
-                session.run(
-                    """
-                    MATCH (e:EmailThread {subject: $subject, student_email: $email})
-                    SET e.anomaly_score = $score
-                    """,
-                    subject=a["subject"], email=student_email, score=a["score"],
-                )
+        graph = get_student_graph(student_email)
+        for a in anomalies:
+            graph.query("""
+                MATCH (e:EmailThread {subject: $subject, student_email: $email})
+                SET e.anomaly_score = $score
+                """, {"subject": a["subject"], "email": student_email, "score": a["score"]})
 
     if anomalies:
         logger.info(f"Detected {len(anomalies)} anomalous emails for {student_email}")

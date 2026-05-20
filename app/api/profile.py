@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
 
 
 def get_session_email(request: Request) -> str:
@@ -71,12 +71,11 @@ def _profile_from_node(node_props: dict) -> dict:
 @router.get("/profile")
 async def get_profile(request: Request):
     email = get_session_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run("MATCH (st:Student {email: $email}) RETURN st", email=email).single()
-    if not r:
+    graph = get_student_graph(email)
+    result = graph.query("MATCH (st:Student {email: $email}) RETURN st", {"email": email})
+    if not result.result_set:
         return {"email": email, "profile": {}}
-    props = dict(r["st"])
+    props = dict(result.result_set[0][0])
     return {
         "email": email,
         "profile": _profile_from_node(props),
@@ -92,15 +91,14 @@ async def update_profile(request: Request, profile: StudentProfile):
         return {"ok": False, "error": "No fields provided"}
 
     now = datetime.now(timezone.utc).isoformat()
-    driver = get_neo4j()
-    with driver.session() as s:
-        # Build SET clauses for profile_ prefixed properties
-        set_parts = ", ".join(f"st.profile_{k} = ${k}" for k in profile_dict)
-        params = {**profile_dict, "email": email, "now": now}
-        s.run(
-            f"MERGE (st:Student {{email: $email}}) SET {set_parts}, st.updated_at = $now",
-            **params,
-        )
+    graph = get_student_graph(email)
+    # Build SET clauses for profile_ prefixed properties
+    set_parts = ", ".join(f"st.profile_{k} = ${k}" for k in profile_dict)
+    params = {**profile_dict, "email": email, "now": now}
+    graph.query(
+        f"MERGE (st:Student {{email: $email}}) SET {set_parts}, st.updated_at = $now",
+        params,
+    )
 
     return {"ok": True, "fields_updated": list(profile_dict.keys())}
 
@@ -108,14 +106,13 @@ async def update_profile(request: Request, profile: StudentProfile):
 @router.post("/profile/autofill")
 async def autofill_form(request: Request, body: dict):
     email = get_session_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run("MATCH (st:Student {email: $email}) RETURN st", email=email).single()
+    graph = get_student_graph(email)
+    result = graph.query("MATCH (st:Student {email: $email}) RETURN st", {"email": email})
 
-    if not r:
+    if not result.result_set:
         return {"filled": {}, "missing": body.get("fields", [])}
 
-    props = dict(r["st"])
+    props = dict(result.result_set[0][0])
     profile = _profile_from_node(props)
     requested = body.get("fields", [])
 

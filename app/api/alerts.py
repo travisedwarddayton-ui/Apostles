@@ -6,7 +6,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.auth_utils import get_session_email
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -16,7 +17,7 @@ router = APIRouter()
 async def list_alerts(request: Request, status: str | None = None, limit: int = 20):
     """Get alerts for the current student, newest first."""
     email = get_session_email(request)
-    driver = get_neo4j()
+    graph = get_student_graph(email)
 
     where = "WHERE a.student_email = $email"
     if status:
@@ -25,55 +26,52 @@ async def list_alerts(request: Request, status: str | None = None, limit: int = 
         # Default: hide actioned and dismissed
         where += " AND a.status IN ['new', 'seen']"
 
-    with driver.session() as session:
-        result = session.run(
-            f"""
-            MATCH (a:StudentAlert)
-            {where}
-            // Try to find the source email via EXTRACTED relationship
-            OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(src {{id: a.id}})
-            // Fallback: find email by matching title keywords to subject
-            WITH a, et
-            OPTIONAL MATCH (et2:EmailThread {{student_email: $email}})
-            WHERE et IS NULL AND et2.subject CONTAINS substring(a.title, 0, 30)
-            WITH a, COALESCE(et, et2) AS source_email
-            RETURN a.id AS id, a.type AS type, a.title AS title, a.body AS body,
-                   a.priority AS priority, a.status AS status, a.entity_type AS entity_type,
-                   a.created_at AS created_at,
-                   source_email.gmail_id AS gmail_id,
-                   source_email.subject AS email_subject,
-                   source_email.from_addr AS email_from
-            ORDER BY
-                CASE a.priority
-                    WHEN 'critical' THEN 0
-                    WHEN 'high' THEN 1
-                    WHEN 'normal' THEN 2
-                    WHEN 'low' THEN 3
-                END,
-                a.created_at DESC
-            LIMIT $limit
-            """,
-            email=email, status=status, limit=limit,
-        )
-        alerts = []
-        for r in result:
-            created = r["created_at"]
-            gmail_id = r["gmail_id"]
-            alert = {
-                "id": r["id"],
-                "type": r["type"],
-                "title": r["title"],
-                "body": r["body"],
-                "priority": r["priority"],
-                "status": r["status"],
-                "entity_type": r["entity_type"],
-                "created_at": created.iso_format() if hasattr(created, "iso_format") else str(created),
-                "email_subject": r["email_subject"],
-                "email_from": r["email_from"],
-            }
-            if gmail_id:
-                alert["gmail_id"] = gmail_id
-            alerts.append(alert)
+    result = graph.query(f"""
+        MATCH (a:StudentAlert)
+        {where}
+        // Try to find the source email via EXTRACTED relationship
+        OPTIONAL MATCH (et:EmailThread)-[:EXTRACTED]->(src {{id: a.id}})
+        // Fallback: find email by matching title keywords to subject
+        WITH a, et
+        OPTIONAL MATCH (et2:EmailThread {{student_email: $email}})
+        WHERE et IS NULL AND et2.subject CONTAINS substring(a.title, 0, 30)
+        WITH a, COALESCE(et, et2) AS source_email
+        RETURN a.id AS id, a.type AS type, a.title AS title, a.body AS body,
+               a.priority AS priority, a.status AS status, a.entity_type AS entity_type,
+               a.created_at AS created_at,
+               source_email.gmail_id AS gmail_id,
+               source_email.subject AS email_subject,
+               source_email.from_addr AS email_from
+        ORDER BY
+            CASE a.priority
+                WHEN 'critical' THEN 0
+                WHEN 'high' THEN 1
+                WHEN 'normal' THEN 2
+                WHEN 'low' THEN 3
+            END,
+            a.created_at DESC
+        LIMIT $limit
+        """, {"email": email, "status": status, "limit": limit})
+    rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+    alerts = []
+    for r in rows:
+        created = r["created_at"]
+        gmail_id = r["gmail_id"]
+        alert = {
+            "id": r["id"],
+            "type": r["type"],
+            "title": r["title"],
+            "body": r["body"],
+            "priority": r["priority"],
+            "status": r["status"],
+            "entity_type": r["entity_type"],
+            "created_at": created.iso_format() if hasattr(created, "iso_format") else str(created),
+            "email_subject": r["email_subject"],
+            "email_from": r["email_from"],
+        }
+        if gmail_id:
+            alert["gmail_id"] = gmail_id
+        alerts.append(alert)
     return alerts
 
 
@@ -81,14 +79,11 @@ async def list_alerts(request: Request, status: str | None = None, limit: int = 
 async def alert_count(request: Request):
     """Count unread alerts."""
     email = get_session_email(request)
-    driver = get_neo4j()
+    graph = get_student_graph(email)
 
-    with driver.session() as session:
-        result = session.run(
-            "MATCH (a:StudentAlert {student_email: $email, status: 'new'}) RETURN count(a) AS count",
-            email=email,
-        )
-        count = result.single()["count"]
+    result = graph.query("MATCH (a:StudentAlert {student_email: $email, status: 'new'}) RETURN count(a) AS count", {"email": email})
+    rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+    count = rows[0]["count"]
     return {"count": count}
 
 
@@ -96,16 +91,12 @@ async def alert_count(request: Request):
 async def mark_seen(alert_id: str, request: Request):
     """Mark an alert as seen."""
     email = get_session_email(request)
-    driver = get_neo4j()
+    graph = get_student_graph(email)
 
-    with driver.session() as session:
-        session.run(
-            """
-            MATCH (a:StudentAlert {id: $id, student_email: $email})
-            SET a.status = 'seen', a.seen_at = datetime()
-            """,
-            id=alert_id, email=email,
-        )
+    graph.query("""
+        MATCH (a:StudentAlert {id: $id, student_email: $email})
+        SET a.status = 'seen', a.seen_at = datetime()
+        """, {"id": alert_id, "email": email})
     return {"ok": True}
 
 
@@ -113,16 +104,12 @@ async def mark_seen(alert_id: str, request: Request):
 async def dismiss_alert(alert_id: str, request: Request):
     """Dismiss an alert."""
     email = get_session_email(request)
-    driver = get_neo4j()
+    graph = get_student_graph(email)
 
-    with driver.session() as session:
-        session.run(
-            """
-            MATCH (a:StudentAlert {id: $id, student_email: $email})
-            SET a.status = 'dismissed', a.dismissed_at = datetime()
-            """,
-            id=alert_id, email=email,
-        )
+    graph.query("""
+        MATCH (a:StudentAlert {id: $id, student_email: $email})
+        SET a.status = 'dismissed', a.dismissed_at = datetime()
+        """, {"id": alert_id, "email": email})
     return {"ok": True}
 
 
@@ -136,7 +123,7 @@ class ScheduleAlertRequest(BaseModel):
 async def schedule_alert(alert_id: str, body: ScheduleAlertRequest, request: Request):
     """Schedule an alert as a calendar block, mark it as actioned, dedupe."""
     email = get_session_email(request)
-    driver = get_neo4j()
+    graph = get_student_graph(email)
     from datetime import datetime, timezone, timedelta
     now = datetime.now(timezone.utc)
 
@@ -150,94 +137,81 @@ async def schedule_alert(alert_id: str, body: ScheduleAlertRequest, request: Req
     else:
         target_date = body.when  # accept ISO date
 
-    with driver.session() as session:
-        # Get the alert
-        result = session.run(
-            "MATCH (a:StudentAlert {id: $id, student_email: $email}) RETURN a.title AS title, a.entity_type AS entity_type",
-            id=alert_id, email=email,
-        ).single()
-        if not result:
-            from fastapi import HTTPException
-            raise HTTPException(404, "Alert not found")
+    # Get the alert
+    result = graph.query("MATCH (a:StudentAlert {id: $id, student_email: $email}) RETURN a.title AS title, a.entity_type AS entity_type", {"id": alert_id, "email": email})
+    rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+    if not rows:
+        raise HTTPException(404, "Alert not found")
 
-        title = result["title"]
-        entity_type = result["entity_type"]
+    title = rows[0]["title"]
+    entity_type = rows[0]["entity_type"]
 
-        # Dedup check: is there already a Deadline or ActionItem on this date with this title?
-        existing = session.run(
-            """
-            OPTIONAL MATCH (d:Deadline {student_email: $email, title: $title, due_date: $date}) WHERE d.status = 'active'
-            OPTIONAL MATCH (a:ActionItem {student_email: $email, description: $title, due_date: $date}) WHERE a.status = 'active'
-            RETURN d.id AS d_id, a.id AS a_id
-            """,
-            email=email, title=title, date=target_date,
-        ).single()
+    # Dedup check: is there already a Deadline or ActionItem on this date with this title?
+    result = graph.query("""
+        OPTIONAL MATCH (d:Deadline {student_email: $email, title: $title, due_date: $date}) WHERE d.status = 'active'
+        OPTIONAL MATCH (a:ActionItem {student_email: $email, description: $title, due_date: $date}) WHERE a.status = 'active'
+        RETURN d.id AS d_id, a.id AS a_id
+        """, {"email": email, "title": title, "date": target_date})
+    rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+    existing = rows[0] if rows else {}
 
-        already_scheduled = bool(existing and (existing["d_id"] or existing["a_id"]))
+    already_scheduled = bool(existing and (existing["d_id"] or existing["a_id"]))
 
-        if not already_scheduled:
-            # Find the linked entity and update its due_date, OR create a new ActionItem
-            # First try to find by title match
-            updated = session.run(
-                """
-                OPTIONAL MATCH (d:Deadline {student_email: $email})
-                WHERE d.status = 'active' AND d.title CONTAINS substring($title, 0, 30)
-                  AND (d.due_date IS NULL OR d.due_date = '')
-                WITH d LIMIT 1
-                SET d.due_date = $date
-                RETURN d.id AS updated_id
-                """,
-                email=email, title=title, date=target_date,
-            ).single()
+    if not already_scheduled:
+        # Find the linked entity and update its due_date, OR create a new ActionItem
+        # First try to find by title match
+        result = graph.query("""
+            OPTIONAL MATCH (d:Deadline {student_email: $email})
+            WHERE d.status = 'active' AND d.title CONTAINS substring($title, 0, 30)
+              AND (d.due_date IS NULL OR d.due_date = '')
+            WITH d LIMIT 1
+            SET d.due_date = $date
+            RETURN d.id AS updated_id
+            """, {"email": email, "title": title, "date": target_date})
+        rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+        updated = rows[0] if rows else {}
 
-            if not updated or not updated["updated_id"]:
-                # Try ActionItem
-                updated = session.run(
-                    """
-                    OPTIONAL MATCH (a:ActionItem {student_email: $email})
-                    WHERE a.status = 'active' AND a.description CONTAINS substring($title, 0, 30)
-                      AND (a.due_date IS NULL OR a.due_date = '')
-                    WITH a LIMIT 1
-                    SET a.due_date = $date
-                    RETURN a.id AS updated_id
-                    """,
-                    email=email, title=title, date=target_date,
-                ).single()
+        if not updated or not updated["updated_id"]:
+            # Try ActionItem
+            result = graph.query("""
+                OPTIONAL MATCH (a:ActionItem {student_email: $email})
+                WHERE a.status = 'active' AND a.description CONTAINS substring($title, 0, 30)
+                  AND (a.due_date IS NULL OR a.due_date = '')
+                WITH a LIMIT 1
+                SET a.due_date = $date
+                RETURN a.id AS updated_id
+                """, {"email": email, "title": title, "date": target_date})
+            rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+            updated = rows[0] if rows else {}
 
-            if not updated or not updated["updated_id"]:
-                # No existing entity — create a new ActionItem
-                import hashlib
-                new_id = hashlib.sha256(f"{email}:scheduled:{title}:{target_date}".encode()).hexdigest()[:16]
-                session.run(
-                    """
-                    MATCH (s:Student {email: $email})
-                    CREATE (a:ActionItem {
-                        id: $id,
-                        description: $title,
-                        student_email: $email,
-                        status: 'active',
-                        type: 'other',
-                        priority: 'normal',
-                        due_date: $date,
-                        completed: false,
-                        confidence: 1.0,
-                        created_at: datetime()
-                    })
-                    CREATE (s)-[:HAS_ACTION]->(a)
-                    """,
-                    id=new_id, email=email, title=title, date=target_date,
-                )
+        if not updated or not updated["updated_id"]:
+            # No existing entity — create a new ActionItem
+            import hashlib
+            new_id = hashlib.sha256(f"{email}:scheduled:{title}:{target_date}".encode()).hexdigest()[:16]
+            graph.query("""
+                MATCH (s:Student {email: $email})
+                CREATE (a:ActionItem {
+                    id: $id,
+                    description: $title,
+                    student_email: $email,
+                    status: 'active',
+                    type: 'other',
+                    priority: 'normal',
+                    due_date: $date,
+                    completed: false,
+                    confidence: 1.0,
+                    created_at: datetime()
+                })
+                CREATE (s)-[:HAS_ACTION]->(a)
+                """, {"id": new_id, "email": email, "title": title, "date": target_date})
 
-        # Mark the alert as actioned (so it disappears from urgent list)
-        session.run(
-            """
-            MATCH (a:StudentAlert {id: $id, student_email: $email})
-            SET a.status = 'actioned',
-                a.actioned_at = datetime(),
-                a.scheduled_for = $date
-            """,
-            id=alert_id, email=email, date=target_date,
-        )
+    # Mark the alert as actioned (so it disappears from urgent list)
+    graph.query("""
+        MATCH (a:StudentAlert {id: $id, student_email: $email})
+        SET a.status = 'actioned',
+            a.actioned_at = datetime(),
+            a.scheduled_for = $date
+        """, {"id": alert_id, "email": email, "date": target_date})
 
     return {
         "ok": True,
@@ -255,27 +229,23 @@ async def resolve_alert(alert_id: str, request: Request):
     Action types: open_email, schedule_block, click_link, draft_reply, mark_done
     """
     email = get_session_email(request)
-    driver = get_neo4j()
+    graph = get_student_graph(email)
 
     # Get alert + source email
-    with driver.session() as session:
-        result = session.run(
-            """
-            MATCH (a:StudentAlert {id: $id, student_email: $email})
-            OPTIONAL MATCH (et:EmailThread {student_email: $email})
-            WHERE et.subject CONTAINS substring(a.title, 0, 30)
-            WITH a, et LIMIT 1
-            RETURN a.title AS title, a.body AS body, a.type AS type,
-                   a.priority AS priority, a.entity_type AS entity_type,
-                   et.gmail_id AS gmail_id, et.subject AS email_subject,
-                   et.from_addr AS email_from
-            """,
-            id=alert_id, email=email,
-        )
-        record = result.single()
-        if not record:
-            from fastapi import HTTPException
-            raise HTTPException(404, "Alert not found")
+    result = graph.query("""
+        MATCH (a:StudentAlert {id: $id, student_email: $email})
+        OPTIONAL MATCH (et:EmailThread {student_email: $email})
+        WHERE et.subject CONTAINS substring(a.title, 0, 30)
+        WITH a, et LIMIT 1
+        RETURN a.title AS title, a.body AS body, a.type AS type,
+               a.priority AS priority, a.entity_type AS entity_type,
+               et.gmail_id AS gmail_id, et.subject AS email_subject,
+               et.from_addr AS email_from
+        """, {"id": alert_id, "email": email})
+    rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+    record = rows[0] if rows else {}
+    if not record:
+        raise HTTPException(404, "Alert not found")
 
     actions = []
     gmail_id = record["gmail_id"]
@@ -318,7 +288,7 @@ async def resolve_alert(alert_id: str, request: Request):
                         from app.api.gmail_actions import _extract_body
                         body_text = _extract_body(resp.json().get("payload", {}))
                         # Find URLs in the email body
-                        urls = re.findall(r'https?://[^\s<>"\']+', body_text)
+                        urls = re.findall(r'https?://[^ - <>"]+', body_text)
                         # Filter to relevant ones (skip tracking, images, etc.)
                         skip_patterns = ["unsubscribe", "tracking", "click.", "/u/", ".gif", ".png", ".jpg",
                                           "google.com/calendar", "fonts.google", "googleusercontent"]
@@ -361,14 +331,11 @@ async def resolve_alert(alert_id: str, request: Request):
 async def get_briefing(request: Request):
     """Get the pre-computed briefing (instant, no LLM call)."""
     email = get_session_email(request)
-    driver = get_neo4j()
-    with driver.session() as s:
-        r = s.run(
-            "MATCH (st:Student {email: $email}) RETURN st.briefing AS briefing, st.briefing_generated_at AS generated_at",
-            email=email,
-        ).single()
-    if r and r["briefing"]:
-        return {"briefing": r["briefing"], "generated_at": r["generated_at"]}
+    graph = get_student_graph(email)
+    result = graph.query("MATCH (st:Student {email: $email}) RETURN st.briefing AS briefing, st.briefing_generated_at AS generated_at", {"email": email})
+    rows = [dict(zip([h[1] for h in result.header], r)) for r in result.result_set]
+    if rows and rows[0]["briefing"]:
+        return {"briefing": rows[0]["briefing"], "generated_at": rows[0]["generated_at"]}
     return {"briefing": None, "generated_at": None}
 
 
@@ -377,9 +344,8 @@ async def refresh_briefing(request: Request):
     """Clear cached briefing and regenerate via the email agent immediately."""
     email = get_session_email(request)
     from app.mining.briefing import cache_agent_briefing
-    driver = get_neo4j()
-    with driver.session() as s:
-        s.run("MATCH (st:Student {email: $email}) REMOVE st.briefing, st.briefing_generated_at", email=email)
+    graph = get_student_graph(email)
+    graph.query("MATCH (st:Student {email: $email}) REMOVE st.briefing, st.briefing_generated_at", {"email": email})
     result = await cache_agent_briefing(email)
     if result.get("briefing"):
         return {"ok": True, "briefing": result["briefing"]}
@@ -399,15 +365,11 @@ async def schema_audit(request: Request):
 async def dismiss_all(request: Request):
     """Dismiss all alerts for the student."""
     email = get_session_email(request)
-    driver = get_neo4j()
+    graph = get_student_graph(email)
 
-    with driver.session() as session:
-        session.run(
-            """
-            MATCH (a:StudentAlert {student_email: $email})
-            WHERE a.status = 'new'
-            SET a.status = 'dismissed', a.dismissed_at = datetime()
-            """,
-            email=email,
-        )
+    graph.query("""
+        MATCH (a:StudentAlert {student_email: $email})
+        WHERE a.status = 'new'
+        SET a.status = 'dismissed', a.dismissed_at = datetime()
+        """, {"email": email})
     return {"ok": True}

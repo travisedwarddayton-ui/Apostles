@@ -20,7 +20,8 @@ The data already exists thanks to:
 from fastapi import APIRouter, HTTPException, Request
 
 from app.auth_utils import get_session_email
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 router = APIRouter()
 
@@ -51,66 +52,63 @@ async def transformative_portfolio(request: Request):
     if not email:
         raise HTTPException(401, "Not authenticated")
 
-    driver = get_neo4j()
     competencies: list[dict] = []
-    with driver.session() as s:
-        for name in TRANSFORMATIVE:
-            sk = s.run(
-                """
-                MATCH (sk:Skill {student_email: $email, name: $name})
-                RETURN sk.name AS name, sk.description AS description,
-                       coalesce(sk.evidence_count, 0) AS evidence_count,
-                       sk.last_exercised_at AS last_exercised_at
-                """,
-                email=email, name=name,
-            ).single()
-            if not sk:
-                continue
-            evidence = list(s.run(
-                """
-                MATCH (a:LMSAssignment {student_email: $email})
-                  -[r:EXERCISES]->(sk:Skill {student_email: $email, name: $name})
-                OPTIONAL MATCH (c:LMSCourse {student_email: $email})
-                  -[:HAS_ASSIGNMENT|HAS_MODULE*1..2]->(a)
-                RETURN a.lms_id AS lms_id,
-                       a.title AS title,
-                       a.due_date AS due_date,
-                       coalesce(a.aar_anticipation, '') AS anticipation,
-                       coalesce(a.aar_reflection, '') AS reflection,
-                       a.aar_reflected_at AS reflected_at,
-                       a.completed_at AS completed_at,
-                       r.evidence AS evidence,
-                       r.tagged_at AS tagged_at,
-                       c.title AS course_title,
-                       c.color AS course_color
-                ORDER BY
-                  CASE WHEN a.aar_reflection IS NOT NULL AND a.aar_reflection <> '' THEN 0 ELSE 1 END,
-                  a.due_date DESC
-                """,
-                email=email, name=name,
-            ))
-            courses = list(s.run(
-                """
-                MATCH (a:LMSAssignment {student_email: $email})
-                  -[:EXERCISES]->(:Skill {student_email: $email, name: $name})
-                MATCH (c:LMSCourse {student_email: $email})
-                  -[:HAS_ASSIGNMENT|HAS_MODULE*1..2]->(a)
-                RETURN DISTINCT c.lms_id AS lms_id, c.title AS title, c.color AS color
-                ORDER BY c.title
-                """,
-                email=email, name=name,
-            ))
-            evidence_dicts = [dict(e) for e in evidence]
-            reflected_count = sum(1 for e in evidence_dicts if e["reflection"])
-            competencies.append({
-                "name": sk["name"],
-                "description": sk["description"],
-                "evidence_count": sk["evidence_count"],
-                "reflected_count": reflected_count,
-                "last_exercised_at": sk["last_exercised_at"],
-                "courses": [dict(c) for c in courses],
-                "evidence": evidence_dicts,
-            })
+    graph = get_student_graph(email)
+    for name in TRANSFORMATIVE:
+        sk = rows_to_dicts(graph.query("""
+            MATCH (sk:Skill {student_email: $email, name: $name})
+            RETURN sk.name AS name, sk.description AS description,
+                   coalesce(sk.evidence_count, 0) AS evidence_count,
+                   sk.last_exercised_at AS last_exercised_at
+            """, {"email": email, "name": name}))
+        if not sk:
+            continue
+        sk = sk[0]
+        evidence = rows_to_dicts(graph.query("""
+            MATCH (a:LMSAssignment {student_email: $email})
+              -[r:EXERCISES]->(sk:Skill {student_email: $email, name: $name})
+            OPTIONAL MATCH (c:LMSCourse {student_email: $email})
+              -[:HAS_ASSIGNMENT|HAS_MODULE*1..2]->(a)
+            RETURN a.lms_id AS lms_id,
+                   a.title AS title,
+                   a.due_date AS due_date,
+                   coalesce(a.aar_anticipation, '') AS anticipation,
+                   coalesce(a.aar_reflection, '') AS reflection,
+                   a.aar_reflected_at AS reflected_at,
+                   a.completed_at AS completed_at,
+                   r.evidence AS evidence,
+                   r.tagged_at AS tagged_at,
+                   c.title AS course_title,
+                   c.color AS course_color
+            ORDER BY
+              CASE WHEN a.aar_reflection IS NOT NULL AND a.aar_reflection <> '' THEN 0 ELSE 1 END,
+              a.due_date DESC
+            """, {"email": email, "name": name}))
+        courses = rows_to_dicts(graph.query("""
+            MATCH (a:LMSAssignment {student_email: $email})
+              -[:EXERCISES]->(:Skill {student_email: $email, name: $name})
+            MATCH (c:LMSCourse {student_email: $email})
+              -[:HAS_ASSIGNMENT|HAS_MODULE*1..2]->(a)
+            RETURN DISTINCT c.lms_id AS lms_id, c.title AS title, c.color AS color
+            ORDER BY c.title
+            """, {"email": email, "name": name}))
+        evidence_cols = [
+            "lms_id", "title", "due_date", "anticipation", "reflection",
+            "reflected_at", "completed_at", "evidence", "tagged_at",
+            "course_title", "course_color",
+        ]
+        course_cols = ["lms_id", "title", "color"]
+        evidence_dicts = [dict(zip(evidence_cols, row)) for row in evidence]
+        reflected_count = sum(1 for e in evidence_dicts if e["reflection"])
+        competencies.append({
+            "name": sk[0],
+            "description": sk[1],
+            "evidence_count": sk[2],
+            "reflected_count": reflected_count,
+            "last_exercised_at": sk[3],
+            "courses": [dict(zip(course_cols, row)) for row in courses],
+            "evidence": evidence_dicts,
+        })
 
     return {
         "competencies": competencies,

@@ -28,7 +28,7 @@ from app.api.agency import router as agency_router
 from app.api.portfolio import router as portfolio_router
 from app.api.anthropic_shim import router as anthropic_shim_router
 from app.api.syllabus import router as syllabus_router
-from app.neo4j_driver import neo4j_driver, get_neo4j
+from app.neo4j_driver import get_student_graph
 from app.config import settings
 from app.store import get_student_by_email
 from app.graph.queries import get_courses, get_upcoming_deadlines
@@ -41,9 +41,15 @@ async def lifespan(app: FastAPI):
     log = logging.getLogger(__name__)
     try:
         from app.schema.migrate import run_migrations
-        run_migrations()
+        await run_migrations()
     except Exception as e:
         log.warning(f"Migration warning: {e}")
+
+    try:
+        from app.mongo_driver import ensure_mongo_indexes
+        await ensure_mongo_indexes()
+    except Exception as e:
+        log.warning(f"Mongo index ensure warning: {e}")
 
     # Material-extractor daemon — keeps sweeping LMS resources/assignments
     # so they always have Qwen-extracted summaries + concepts available.
@@ -87,11 +93,12 @@ async def lifespan(app: FastAPI):
         await asyncio.sleep(60)  # let extractor + grade-sync go first
         while True:
             try:
-                with neo4j_driver.session() as s:
-                    emails = [r["email"] for r in s.run(
-                        "MATCH (g:LearningGoal) "
-                        "RETURN DISTINCT g.student_email AS email"
-                    )]
+                graph = get_student_graph("dummy@example.com")
+                result = graph.query(
+                    "MATCH (g:LearningGoal) "
+                    "RETURN DISTINCT g.student_email AS email"
+                )
+                emails = [r[1] for r in result.result_set]
                 aligned_total = edges_total = 0
                 for email in emails:
                     try:
@@ -124,11 +131,12 @@ async def lifespan(app: FastAPI):
         await asyncio.sleep(20)  # let the app finish booting
         while True:
             try:
-                with neo4j_driver.session() as s:
-                    emails = [r["email"] for r in s.run(
-                        "MATCH (st:Student)-[:ENROLLED_IN]->(:LMSCourse) "
-                        "RETURN DISTINCT st.email AS email"
-                    )]
+                graph = get_student_graph("dummy@example.com")
+                result = graph.query(
+                    "MATCH (st:Student)-[:ENROLLED_IN]->(:LMSCourse) "
+                    "RETURN DISTINCT st.email AS email"
+                )
+                emails = [r[1] for r in result.result_set]
                 created_total = 0
                 for email in emails:
                     try:
@@ -160,7 +168,7 @@ async def lifespan(app: FastAPI):
                     await t
                 except (asyncio.CancelledError, Exception):
                     pass
-        neo4j_driver.close()
+        # neo4j_driver.close() removed — per-student FalkorDB client manages its own pool.
 
 
 app = FastAPI(
@@ -233,17 +241,17 @@ async def dashboard(request: Request):
     student = get_student_by_email(email)
     if not student:
         # Portal-login students may not be in the OAuth store — check Neo4j directly
-        driver = get_neo4j()
-        with driver.session() as s:
-            r = s.run(
-                "MATCH (st:Student {email: $email}) RETURN st.email AS email, st.name AS name, st.university_domain AS domain",
-                email=email,
-            ).single()
-        if r:
+        graph = get_student_graph(email)
+        result = graph.query(
+            "MATCH (st:Student {email: $email}) RETURN st.email AS email, st.name AS name, st.university_domain AS domain",
+            {"email": email},
+        )
+        if result.result_set:
+            r = result.result_set[0]
             student = {
                 "email": email,
-                "name": r["name"] or email.split("@")[0],
-                "domain": r["domain"] or "",
+                "name": r[1] or email.split("@")[0],
+                "domain": r[2] or "",
                 "provider": "portal",
                 "sync_status": "active",
             }

@@ -3,44 +3,21 @@
 Pipeline per email:
 1. spaCy extracts entities (people, orgs, dates, money, courses)
 2. sentence-transformers creates vector embedding
-3. Everything written to Neo4j as nodes + edges + vectors
+3. Everything written to FalkorDB as nodes + edges + vectors
 """
 
 import logging
 
-from app.neo4j_driver import get_neo4j
+from app.neo4j_driver import get_student_graph, initialize_student_graph
 from app.graph.embedder import embed_email, embed_calendar_event, VECTOR_DIMENSIONS
 from app.graph.extractor import extract_entities
+from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
 
 
-def ensure_vector_indexes():
-    """Create vector indexes if they don't exist."""
-    driver = get_neo4j()
-    with driver.session() as session:
-        session.run(
-            """
-            CREATE VECTOR INDEX email_embeddings IF NOT EXISTS
-            FOR (e:EmailThread) ON (e.embedding)
-            OPTIONS {indexConfig: {
-                `vector.dimensions`: $dims,
-                `vector.similarity_function`: 'cosine'
-            }}
-            """,
-            dims=VECTOR_DIMENSIONS,
-        )
-        session.run(
-            """
-            CREATE VECTOR INDEX event_embeddings IF NOT EXISTS
-            FOR (e:CalendarEvent) ON (e.embedding)
-            OPTIONS {indexConfig: {
-                `vector.dimensions`: $dims,
-                `vector.similarity_function`: 'cosine'
-            }}
-            """,
-            dims=VECTOR_DIMENSIONS,
-        )
+# Removed: ensure_vector_indexes()
+# Now handled by initialize_student_graph(student_email) in build_graph_from_sync
 
 
 def build_graph_from_sync(
@@ -50,34 +27,32 @@ def build_graph_from_sync(
     calendar_events: list[dict],
 ):
     """Build semantic knowledge graph from raw data."""
-    driver = get_neo4j()
-    ensure_vector_indexes()
+    # Initialize student graph (creates vector indexes if needed)
+    initialize_student_graph(student_email)
+    
+    # Get the student graph instance
+    graph = get_student_graph(student_email)
 
-    with driver.session() as session:
-        session.run(
-            """
-            MERGE (u:University {domain: $domain})
-            MERGE (s:Student {email: $email})
-            MERGE (s)-[:ATTENDS]->(u)
-            """,
-            domain=university_domain,
-            email=student_email,
-        )
+    graph.query("""
+        MERGE (u:University {domain: $domain})
+        MERGE (s:Student {email: $email})
+        MERGE (s)-[:ATTENDS]->(u)
+        """, {"domain": university_domain, "email": student_email})
 
-        logger.info(f"Processing {len(emails)} emails...")
-        for i, email in enumerate(emails):
-            _process_email(session, student_email, email)
-            if (i + 1) % 10 == 0:
-                logger.info(f"  {i+1}/{len(emails)} emails processed")
+    logger.info(f"Processing {len(emails)} emails...")
+    for i, email in enumerate(emails):
+        _process_email(graph, student_email, email)
+        if (i + 1) % 10 == 0:
+            logger.info(f"  {i+1}/{len(emails)} emails processed")
 
-        logger.info(f"Processing {len(calendar_events)} calendar events...")
-        for event in calendar_events:
-            _process_calendar_event(session, student_email, event)
+    logger.info(f"Processing {len(calendar_events)} calendar events...")
+    for event in calendar_events:
+        _process_calendar_event(graph, student_email, event)
 
     logger.info(f"Graph built for {student_email}")
 
 
-def _process_email(session, student_email: str, email: dict):
+def _process_email(graph, student_email: str, email: dict):
     """Process one email: extract entities, embed, write to graph."""
     subject = _extract_email_subject(email)
     if not subject:
@@ -95,8 +70,7 @@ def _process_email(session, student_email: str, email: dict):
     embedding = embed_email(subject, from_addr, snippet)
 
     # 3. Write email node with embedding + category
-    session.run(
-        """
+    graph.query("""
         MATCH (s:Student {email: $student_email})
         MERGE (et:EmailThread {subject: $subject, date: $date, student_email: $student_email})
         ON CREATE SET et.from_addr = $from_addr,
@@ -105,22 +79,12 @@ def _process_email(session, student_email: str, email: dict):
                       et.category = $category,
                       et.gmail_id = $gmail_id
         MERGE (s)-[:HAS_EMAIL]->(et)
-        """,
-        student_email=student_email,
-        subject=subject,
-        date=date,
-        gmail_id=gmail_id,
-        from_addr=from_addr,
-        snippet=snippet,
-        embedding=embedding,
-        category=extraction.category,
-    )
+        """, {"student_email": student_email, "subject": subject, "date": date, "gmail_id": gmail_id, "from_addr": from_addr, "snippet": snippet, "embedding": embedding, "category": extraction.category})
 
     # 4. Write contact node — linked to both Student and EmailThread
     if from_addr:
         domain = from_addr.split("@")[-1] if "@" in from_addr else ""
-        session.run(
-            """
+        graph.query("""
             MATCH (s:Student {email: $student_email})
             MERGE (c:Contact {email: $from_addr})
             ON CREATE SET c.domain = $domain
@@ -128,13 +92,7 @@ def _process_email(session, student_email: str, email: dict):
             WITH c
             MATCH (et:EmailThread {subject: $subject, date: $date, student_email: $student_email})
             MERGE (c)-[:SENT]->(et)
-            """,
-            from_addr=from_addr,
-            domain=domain,
-            subject=subject,
-            date=date,
-            student_email=student_email,
-        )
+            """, {"from_addr": from_addr, "domain": domain, "subject": subject, "date": date, "student_email": student_email})
 
     # 5. Write extracted entity nodes + edges
     for entity in extraction.entities:
@@ -152,19 +110,16 @@ def _process_email(session, student_email: str, email: dict):
                 props_set += f", e.{k} = ${k}"
                 params[k] = v
 
-        session.run(
-            f"""
+        graph.query(f"""
             MERGE (e:{entity.type} {{name: $name}})
             ON CREATE SET e.created_at = datetime(){props_set}
             WITH e
             MATCH (et:EmailThread {{subject: $subject, date: $date, student_email: $student_email}})
             MERGE (et)-[:MENTIONS]->(e)
-            """,
-            **params,
-        )
+            """, {**params})
 
 
-def _process_calendar_event(session, student_email: str, event: dict):
+def _process_calendar_event(graph, student_email: str, event: dict):
     """Process one calendar event: embed and write to graph."""
     title = event.get("subject") or event.get("summary") or ""
     if not title:
@@ -177,25 +132,17 @@ def _process_calendar_event(session, student_email: str, event: dict):
 
     embedding = embed_calendar_event(title, location)
 
-    session.run(
-        """
+    graph.query("""
         MATCH (s:Student {email: $student_email})
         MERGE (ev:CalendarEvent {title: $title, start: $start, student_email: $student_email})
         ON CREATE SET ev.end = $end, ev.location = $location,
                       ev.recurring = $recurring, ev.embedding = $embedding
         MERGE (s)-[:HAS_EVENT]->(ev)
-        """,
-        student_email=student_email,
-        title=title,
-        start=start,
-        end=end,
-        location=location,
-        recurring=recurring,
-        embedding=embedding,
-    )
+        """, {"student_email": student_email, "title": title, "start": start, "end": end, "location": location, "recurring": recurring, "embedding": embedding})
 
 
 # --- Helpers ---
+
 
 def _extract_time(t) -> str | None:
     if isinstance(t, dict):
