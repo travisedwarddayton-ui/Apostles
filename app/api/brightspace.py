@@ -1,7 +1,8 @@
 """Brightspace LMS — serves course/module/assignment/resource data from Neo4j graph."""
 
 import logging
-from datetime import datetime, timezone
+import math
+from datetime import date, datetime, timezone
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -9,6 +10,32 @@ from pydantic import BaseModel
 
 from app.neo4j_driver import get_student_graph
 from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
+
+
+def _current_term_prefixes(today: date | None = None) -> set[str]:
+    """Term-code prefixes considered 'active right now' for this student.
+
+    Northeastern-style semester layout (matches NYU course-code conventions
+    in the captured data):
+        Aug-Dec → FA{yy}
+        Jan-May → SP{yy} + J{yy}  (January term overlaps spring)
+        Jun-Jul → SU{yy} + SP{yy} (summer + late-spring grace until grades close)
+    """
+    today = today or date.today()
+    yy = today.year % 100
+    m = today.month
+    if 1 <= m <= 5:
+        return {f"SP{yy:02d}", f"J{yy:02d}"}
+    if 6 <= m <= 7:
+        return {f"SU{yy:02d}", f"SP{yy:02d}"}
+    return {f"FA{yy:02d}"}
+
+
+def _code_in_current_term(code: str | None, prefixes: set[str]) -> bool:
+    if not code:
+        return False
+    u = code.upper()
+    return any(u.startswith(p) for p in prefixes)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -273,12 +300,299 @@ async def workbench_courses(request: Request):
     activity.sort(key=lambda a: a["ts"] or "", reverse=True)
     activity = activity[:14]
 
+    # ── filter to current semester + sort by grade desc ──────────────────────
+    show_all = request.query_params.get("term") == "all"
+    prefixes = _current_term_prefixes()
+    if not show_all:
+        courses = [c for c in courses if _code_in_current_term(c.get("code"), prefixes)]
+    # Highest grade first; courses with no grade (current_pct is None) go last.
+    courses.sort(key=lambda c: (c.get("current_pct") if c.get("current_pct") is not None else -1.0),
+                 reverse=True)
+
     return {
         "courses": courses,
         "activity": activity,
-        "term": (courses[0]["term"] if courses else None),
+        "term": sorted(prefixes)[0] if prefixes else None,
+        "term_prefixes": sorted(prefixes),
+        "filtered": not show_all,
         "total_courses": len(courses),
         "total_credits": sum(c.get("credits") or 0 for c in courses),
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Course detail for the workbench course-detail modal — every captured material
+# (modules, resources, assignments, announcements, discussions, grades) plus
+# stats for the "chat with this course" entry point.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@router.get("/courses/{lms_id}/detail")
+async def workbench_course_detail(lms_id: str, request: Request):
+    student_email = _require_student(request)
+    graph = get_student_graph(student_email)
+
+    cr = graph.query(
+        """
+        MATCH (s:Student {email: $e})-[:ENROLLED_IN]->(c:LMSCourse {lms_id: $lid})
+        RETURN c.lms_id, c.title, c.code, c.term, c.instructor, c.color,
+               c.lms_url, c.credits, c.description
+        """,
+        {"e": student_email, "lid": lms_id},
+    )
+    if not cr.result_set:
+        raise HTTPException(404, "Course not found or not enrolled")
+    r = cr.result_set[0]
+    course = {
+        "lms_id": r[0], "title": r[1], "code": r[2], "term": r[3],
+        "instructor": r[4], "color": r[5] or "#57068C",
+        "lms_url": r[6], "credits": r[7], "description": r[8],
+    }
+
+    # Modules with items (resources + assignments via HAS_ITEM)
+    mod_res = graph.query(
+        """
+        MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_MODULE]->(m:LMSModule)
+        OPTIONAL MATCH (m)-[:HAS_ITEM]->(item)
+            WHERE item:LMSResource OR item:LMSAssignment
+        WITH m, item
+        ORDER BY coalesce(item.position, 9999), item.lms_id
+        WITH m, collect({
+            kind: labels(item)[0],
+            lms_id: item.lms_id,
+            title: coalesce(item.title, item.name),
+            due_date: item.due_date,
+            html_url: item.html_url,
+            material_kind: item.material_kind,
+            points: item.points,
+            chunk_count: coalesce(item.chunk_count, 0),
+            file_url: item.file_url
+        }) AS items
+        RETURN m.lms_id, m.title, m.position, items
+        ORDER BY coalesce(m.position, 9999) ASC, m.title ASC
+        """,
+        {"lid": lms_id},
+    )
+    modules = []
+    for row in mod_res.result_set:
+        items = [it for it in (row[3] or []) if it and it.get("kind")]
+        modules.append({
+            "lms_id": row[0], "title": row[1] or "(untitled module)",
+            "position": row[2] or 0, "items": items, "item_count": len(items),
+        })
+
+    # Standalone assignments not attached to any module (safety net)
+    sa_res = graph.query(
+        """
+        MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        WHERE NOT (a)<-[:HAS_ITEM]-(:LMSModule)
+        RETURN a.lms_id, a.title, a.due_date, a.html_url, a.points
+        ORDER BY a.due_date DESC
+        """,
+        {"lid": lms_id},
+    )
+    standalone_assignments = [
+        {"kind": "LMSAssignment", "lms_id": x[0], "title": x[1],
+         "due_date": x[2], "html_url": x[3], "points": x[4]}
+        for x in sa_res.result_set
+    ]
+
+    ann_res = graph.query(
+        """
+        MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_ANNOUNCEMENT]->(an:LMSAnnouncement)
+        RETURN an.lms_id, an.title, an.posted_at, an.body_html, an.body_plain
+        ORDER BY an.posted_at DESC LIMIT 50
+        """,
+        {"lid": lms_id},
+    )
+    announcements = [
+        {"lms_id": x[0], "title": x[1] or "(announcement)",
+         "posted_at": str(x[2]) if x[2] else None,
+         "body_html": x[3], "body_plain": x[4]}
+        for x in ann_res.result_set
+    ]
+
+    disc_res = graph.query(
+        """
+        MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_DISCUSSION]->(d:LMSDiscussion)
+        RETURN d.lms_id, d.title, d.posted_at, d.html_url
+        ORDER BY d.posted_at DESC LIMIT 50
+        """,
+        {"lid": lms_id},
+    )
+    discussions = [
+        {"lms_id": x[0], "title": x[1], "posted_at": str(x[2]) if x[2] else None,
+         "html_url": x[3]}
+        for x in disc_res.result_set
+    ]
+
+    gr_res = graph.query(
+        """
+        MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_GRADE]->(g:LMSGrade)
+        RETURN g.item_name, g.points_earned, g.points_possible, g.letter_grade,
+               g.last_crawled_at
+        ORDER BY g.last_crawled_at DESC
+        """,
+        {"lid": lms_id},
+    )
+    grades = [
+        {"item": x[0], "earned": x[1], "possible": x[2], "letter": x[3],
+         "ts": str(x[4]) if x[4] else None}
+        for x in gr_res.result_set
+    ]
+
+    # Counts for header pills
+    def _scalar(q):
+        try: return int(graph.query(q, {"lid": lms_id}).result_set[0][0] or 0)
+        except Exception: return 0
+    chunk_count = _scalar(
+        "MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_MODULE]->(:LMSModule)-[:HAS_ITEM]->"
+        "(r:LMSResource)-[:HAS_CHUNK]->(ch:LMSChunk) RETURN count(DISTINCT ch)"
+    )
+    concept_count = _scalar(
+        "MATCH (c:LMSCourse {lms_id: $lid}) "
+        "MATCH (c)-[:HAS_MODULE|HAS_ASSIGNMENT*1..3]->()-[:MENTIONS]->(k:LMSConcept) "
+        "RETURN count(DISTINCT k)"
+    )
+
+    return {
+        "course": course,
+        "modules": modules,
+        "standalone_assignments": standalone_assignments,
+        "announcements": announcements,
+        "discussions": discussions,
+        "grades": grades,
+        "chunk_count": chunk_count,
+        "concept_count": concept_count,
+        "module_count": len(modules),
+        "resource_count": sum(1 for m in modules for it in m["items"] if it["kind"] == "LMSResource"),
+        "assignment_count": sum(1 for m in modules for it in m["items"] if it["kind"] == "LMSAssignment") + len(standalone_assignments),
+    }
+
+
+class CourseChatRequest(BaseModel):
+    question: str
+    history: list[dict] | None = None
+    top_k: int = 8
+
+
+@router.post("/courses/{lms_id}/chat")
+async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: Request):
+    """RAG-grounded chat for a whole course: cosine-search every LMSChunk
+    in the course's resources, take top-K, send to Qwen for synthesis.
+
+    Uses the local 384-dim MiniLM embedder (matches chunk embedding dim).
+    Returns {answer, citations[], context_used}.
+    """
+    from app.graph.embedder import embed_text
+
+    student_email = _require_student(request)
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(400, "Empty question")
+    graph = get_student_graph(student_email)
+
+    course_row = graph.query(
+        "MATCH (c:LMSCourse {lms_id: $lid}) RETURN c.title, c.code",
+        {"lid": lms_id},
+    ).result_set
+    if not course_row:
+        raise HTTPException(404, "Course not found")
+    title, code = course_row[0]
+
+    qvec = embed_text(question)
+
+    chunks_res = graph.query(
+        """
+        MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_MODULE]->(:LMSModule)
+             -[:HAS_ITEM]->(r:LMSResource)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WHERE ch.embedding IS NOT NULL
+        RETURN ch.id, ch.text, ch.embedding, r.title, r.lms_id, r.html_url
+        """,
+        {"lid": lms_id},
+    )
+    candidates = [
+        {"id": x[0], "text": x[1] or "", "embedding": x[2] or [],
+         "title": x[3], "resource_id": x[4], "url": x[5]}
+        for x in chunks_res.result_set
+    ]
+
+    if not candidates:
+        return {
+            "answer": (
+                "I don't have any indexed material for this course yet. "
+                "Once Brightspace resources are crawled and chunked, you "
+                "can ask me about lecture notes, readings, slides, or any "
+                "uploaded document."
+            ),
+            "citations": [],
+            "context_used": 0,
+            "course": {"title": title, "code": code},
+        }
+
+    def cos(a, b):
+        if not a or not b or len(a) != len(b):
+            return 0.0
+        dot = sum(x * y for x, y in zip(a, b))
+        na = math.sqrt(sum(x * x for x in a))
+        nb = math.sqrt(sum(x * x for x in b))
+        return dot / (na * nb) if na and nb else 0.0
+
+    scored = [{**c, "score": cos(qvec, c["embedding"])} for c in candidates]
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    top = scored[: body.top_k]
+
+    context = "\n\n".join(
+        f"[Source: {c['title'] or 'resource'}]\n{c['text'][:1800]}"
+        for c in top if c["text"]
+    )
+
+    # Generate answer via Qwen (local vLLM)
+    try:
+        from app.qwen import chat_json, QwenError
+    except Exception as e:
+        raise HTTPException(503, f"Qwen client unavailable: {e}")
+
+    system = (
+        "/no_think\n"
+        "You are a study coach grounded in the materials of one college "
+        "course. Answer the student's question using ONLY the retrieved "
+        "context below. Be concrete, cite material titles, and if the "
+        "context doesn't cover the question say so plainly and suggest "
+        "what to look up next. "
+        "Output ONLY a JSON object: {\"answer\": \"...\"}. No reasoning, "
+        "no preamble, no code fences."
+    )
+    user_payload = (
+        f"Course: {title} ({code})\n\n"
+        f"Retrieved context:\n---\n{context}\n---\n\n"
+        f"Student question: {question}\n\n"
+        "Reply with: {\"answer\": \"...\"}"
+    )
+    messages = [{"role": "system", "content": system}]
+    for h in (body.history or [])[-6:]:
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            messages.append({"role": h["role"], "content": h["content"]})
+    messages.append({"role": "user", "content": user_payload})
+
+    try:
+        result = await chat_json(messages, max_tokens=700)
+        answer = (result.get("answer") or "(empty)").strip()
+    except QwenError as e:
+        raise HTTPException(503, f"Qwen error: {e}")
+    except Exception as e:
+        logger.exception("course chat generation failed")
+        raise HTTPException(500, f"Generation failed: {e}")
+
+    return {
+        "answer": answer,
+        "citations": [
+            {"chunk_id": c["id"], "title": c["title"], "url": c.get("url"),
+             "preview": (c["text"] or "")[:240], "score": round(c["score"], 4)}
+            for c in top
+        ],
+        "context_used": len(top),
+        "course": {"title": title, "code": code},
     }
 
 
