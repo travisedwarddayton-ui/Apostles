@@ -3982,7 +3982,7 @@ function brightspaceRenderTree(data) {
     // ─── New drill-down sections — announcements, discussions, grades,
     //     calendar events, quizzes, syllabus. Each is a collapsible
     //     <div class="brightspace-module"> block reusing existing styles. ─
-    const { announcements, discussions, grades, calendar_events, quizzes, syllabus, counts } = data;
+    const { announcements, discussions, grades, calendar_events, quizzes, syllabus } = data;
 
     function section(icon, label, count, body) {
         if (!count) return '';
