@@ -6,8 +6,10 @@ falkor_client = FalkorDB(host=settings.falkor_host, port=settings.falkor_port, p
 
 
 def _sanitise_id(student_id: str) -> str:
-    # Strip to alphanumerics and underscores
-    cleaned = ''.join(c for c in student_id if c.isalnum() or c == '_')
+    # Replace invalid chars with _ — matches TS sanitiseStudentId in
+    # agents/src/tools/neo4j.ts so Python and TS land on the same graph name.
+    import re
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", student_id)
     if not cleaned:
         raise ValueError("Student ID must contain at least one alphanumeric character after sanitization")
     return cleaned
@@ -30,7 +32,12 @@ def initialize_student_graph(student_email: str) -> None:
     so we swallow that specific error.
     """
     graph = get_student_graph(student_email)
-    for label in ('EmailThread', 'CalendarEvent'):
+    # Extend with every text-bearing LMS node so semantic search across
+    # coursework works alongside email/calendar. All share the same _VECTOR_DIM.
+    for label in ('EmailThread', 'CalendarEvent',
+                  'LMSAnnouncement', 'LMSDiscussion',
+                  'LMSAssignment', 'LMSResource',
+                  'LMSCourse'):
         try:
             graph.query(
                 f"CREATE VECTOR INDEX FOR (n:{label}) ON (n.embedding) "
