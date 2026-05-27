@@ -281,11 +281,17 @@ async def _embed_batch(texts: list[str], fastapi_url: str) -> list[list[float]]:
 # Graph writes
 # ---------------------------------------------------------------------------
 
-def _write_chunks(material_id: str, chunks: list[dict[str, Any]]) -> None:
+def _write_chunks(material_id: str, chunks: list[dict[str, Any]], *, student_email: str) -> None:
+    """Write :LMSChunk nodes for one material into the student's isolated
+    graph.  Previously this called get_student_graph(material_id) — which
+    sanitised the resource_id into a graph name like
+    student_d2l_503010_topic_12247308 and wrote chunks into a brand-new
+    orphan graph the student's reads never touch. student_email is
+    mandatory now."""
     if not chunks:
         return
-    graph = get_student_graph(material_id)
-    result = graph.query("""
+    graph = get_student_graph(student_email)
+    graph.query("""
         MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1
         UNWIND $chunks AS c
         CREATE (k:LMSChunk {
@@ -365,10 +371,18 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
             """, {"email": student_email, "course_lms_id": course_lms_id, "material_id": material_id, "name": name, "description": c.get("description") or "", "now": datetime.now(timezone.utc).isoformat()})
 
 
-def _mark_failed(material_id: str, reason: str) -> None:
-    graph = get_student_graph(material_id)
-    result = graph.query("MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) WITH m LIMIT 1\n         "
-        "SET m.processed_at = $now, m.process_error = $reason", {"material_id": material_id, "reason": reason[:500], "now": datetime.now(timezone.utc).isoformat()})
+def _mark_failed(material_id: str, reason: str, *, student_email: str) -> None:
+    """Set processed_at + process_error on the material so the sweeper
+    doesn't pick it again.  student_email is mandatory — previously the
+    function used material_id as the graph key, which routed writes to
+    a brand-new orphan graph the student's reads never touch."""
+    graph = get_student_graph(student_email)
+    graph.query(
+        "MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) "
+        "WITH m LIMIT 1 "
+        "SET m.processed_at = $now, m.process_error = $reason",
+        {"material_id": material_id, "reason": reason[:500], "now": datetime.now(timezone.utc).isoformat()},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -389,19 +403,19 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
     course_lms_id = material.get("course_lms_id") or ""
     student_email = material.get("student_email") or ""
     if not url or not student_email or not course_lms_id:
-        _mark_failed(material_id, "missing_url_or_metadata")
+        _mark_failed(material_id, "missing_url_or_metadata", student_email=student_email)
         return {"id": material_id, "status": "skipped", "reason": "missing_metadata"}
 
     cookies = _cookies_for(student_email, _resource_host(url))
     try:
         body, ct = await _fetch(url, cookies)
     except httpx.HTTPError as e:
-        _mark_failed(material_id, f"fetch_failed: {e}")
+        _mark_failed(material_id, f"fetch_failed: {e}", student_email=student_email)
         return {"id": material_id, "status": "fetch_failed", "reason": str(e)[:200]}
 
     text = _bytes_to_text(body, ct, url)
     if len(text.strip()) < 100:
-        _mark_failed(material_id, f"empty_or_too_short ({len(text)} chars)")
+        _mark_failed(material_id, f"empty_or_too_short ({len(text)} chars)", student_email=student_email)
         return {"id": material_id, "status": "no_content", "chars": len(text)}
 
     # Chunk + embed for retrieval
@@ -412,7 +426,7 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
          "text": chunks[i], "embedding": embeddings[i] if i < len(embeddings) else None}
         for i in range(len(chunks))
     ]
-    _write_chunks(material_id, chunk_records)
+    _write_chunks(material_id, chunk_records, student_email=student_email)
 
     # Qwen pass — summary + concepts + prerequisites + objectives
     try:
@@ -420,7 +434,7 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
             course_title=course_title, material_title=title, content=text,
         )
     except QwenError as e:
-        _mark_failed(material_id, f"qwen_failed: {e}")
+        _mark_failed(material_id, f"qwen_failed: {e}", student_email=student_email)
         return {"id": material_id, "status": "qwen_failed", "reason": str(e)[:200]}
 
     _write_concepts(
@@ -460,13 +474,19 @@ def _list_unprocessed(student_email: str | None = None,
     ]
     if student_email:
         res_where.append("r.student_email = $email")
+    # Path matches what CourseAgent's _persist.ts actually writes:
+    #   (course)-[:HAS_MODULE]->(:LMSModule)-[:HAS_ITEM]->(:LMSResource)
+    # The previous query walked [:HAS_RESOURCE|HAS_ASSIGNMENT] — a rel
+    # type the writer never emits — and silently returned zero rows.
+    # That's why ContentExtractor produced 0 :LMSChunk for 216 resources.
     res_cypher = f"""
-        MATCH (course:LMSCourse)-[:HAS_RESOURCE|HAS_ASSIGNMENT*1..2]->(r:LMSResource)
+        MATCH (course:LMSCourse)-[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r:LMSResource)
         WHERE {' AND '.join(res_where)}
         {'AND course.lms_id = $course_lms_id' if course_lms_id else ''}
         RETURN 'LMSResource' AS node_label,
-               r.resource_id AS id, r.url AS url, r.title AS title,
-               r.resource_type AS resource_type,
+               coalesce(r.resource_id, r.id) AS id,
+               r.url AS url, r.title AS title,
+               coalesce(r.resource_type, r.type) AS resource_type,
                r.student_email AS student_email,
                course.lms_id AS course_lms_id, course.title AS course_title
         LIMIT $limit
@@ -554,7 +574,7 @@ async def run_sweep(*, student_email: str | None = None,
                 return await process_resource(material=material, fastapi_url=fastapi_url)
             except Exception as e:
                 logger.exception("extractor crashed on %s", material.get("id"))
-                _mark_failed(material["id"], f"crash: {e}")
+                _mark_failed(material["id"], f"crash: {e}", student_email=material.get("student_email") or "")
                 return {"id": material["id"], "status": "crash", "reason": str(e)[:200]}
 
     results = await asyncio.gather(*(_go(m) for m in pending))
