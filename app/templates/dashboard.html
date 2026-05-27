@@ -3868,6 +3868,97 @@ function brightspaceRenderTree(data) {
         html += '<div style="padding:24px;text-align:center;color:#555;font-size:13px;">No assignments found yet. Brightspace is still crawling.</div>';
     }
 
+    // ─── New drill-down sections — announcements, discussions, grades,
+    //     calendar events, quizzes, syllabus. Each is a collapsible
+    //     <div class="brightspace-module"> block reusing existing styles. ─
+    const { announcements, discussions, grades, calendar_events, quizzes, syllabus, counts } = data;
+
+    function section(icon, label, count, body) {
+        if (!count) return '';
+        return `
+            <div class="brightspace-module">
+                <div class="brightspace-module-title" onclick="this.parentElement.classList.toggle('brightspace-module-open')">
+                    <i class="ph-duotone ph-caret-right brightspace-caret"></i>
+                    <i class="ph-duotone ph-${icon}" style="margin-right:6px;"></i>
+                    ${esc(label)} <span style="color:#888;font-weight:400;margin-left:6px;">(${count})</span>
+                </div>
+                <div class="brightspace-module-assignments">${body}</div>
+            </div>`;
+    }
+
+    // Announcements
+    html += section('megaphone', 'Announcements', (announcements || []).length,
+        (announcements || []).map(a => `
+            <div class="brightspace-assignment-row" style="flex-direction:column;align-items:flex-start;">
+                <div style="font-weight:500;">${esc(a.title || '(untitled)')}</div>
+                ${a.posted_at ? `<div style="font-size:11px;color:#888;">${esc(a.posted_at)}${a.author ? ' — ' + esc(a.author) : ''}</div>` : ''}
+                ${a.body ? `<div style="font-size:12px;color:#555;margin-top:4px;max-height:120px;overflow:auto;">${a.body}</div>` : ''}
+            </div>`).join('')
+    );
+
+    // Discussions
+    html += section('chats-circle', 'Discussions', (discussions || []).length,
+        (discussions || []).map(d => `
+            <div class="brightspace-assignment-row" style="flex-direction:column;align-items:flex-start;">
+                <div style="font-weight:500;">${esc(d.title || '(untitled)')}</div>
+                ${d.posted_at ? `<div style="font-size:11px;color:#888;">${esc(d.posted_at)}${d.reply_count != null ? ' · ' + d.reply_count + ' replies' : ''}</div>` : ''}
+                ${d.body ? `<div style="font-size:12px;color:#555;margin-top:4px;max-height:120px;overflow:auto;">${d.body}</div>` : ''}
+            </div>`).join('')
+    );
+
+    // Grades
+    html += section('chart-bar', 'Grades', (grades || []).length,
+        (grades || []).map(g => `
+            <div class="brightspace-assignment-row" style="justify-content:space-between;">
+                <span>${esc(g.item_name || '(untitled)')}</span>
+                <span style="font-variant-numeric:tabular-nums;color:#444;">
+                    ${g.points_earned != null && g.points_possible != null
+                        ? `${g.points_earned}/${g.points_possible}`
+                        : (g.letter_grade || '—')}
+                    ${g.weighted_pct != null ? ` (${Math.round(g.weighted_pct)}%)` : ''}
+                </span>
+            </div>`).join('')
+    );
+
+    // Calendar events
+    html += section('calendar', 'Calendar Events', (calendar_events || []).length,
+        (calendar_events || []).map(e => `
+            <div class="brightspace-assignment-row" style="flex-direction:column;align-items:flex-start;">
+                <div style="font-weight:500;">${esc(e.title || '(untitled)')}</div>
+                <div style="font-size:11px;color:#888;">${esc(e.start || '')}${e.location ? ' · ' + esc(e.location) : ''}</div>
+                ${e.description ? `<div style="font-size:12px;color:#555;margin-top:4px;">${esc(e.description)}</div>` : ''}
+            </div>`).join('')
+    );
+
+    // Quizzes
+    html += section('exam', 'Quizzes', (quizzes || []).length,
+        (quizzes || []).map(q => `
+            <div class="brightspace-assignment-row" style="justify-content:space-between;">
+                <div>
+                    <div style="font-weight:500;">${esc(q.title || '(untitled)')}</div>
+                    ${q.due_date ? `<div style="font-size:11px;color:#888;">Due ${esc(q.due_date)}${q.time_limit_min ? ' · ' + q.time_limit_min + 'min limit' : ''}</div>` : ''}
+                </div>
+                ${q.points_possible != null ? `<span style="color:#666;font-size:12px;">${q.points_possible} pts</span>` : ''}
+            </div>`).join('')
+    );
+
+    // Syllabus
+    if (syllabus && (syllabus.html || syllabus.text)) {
+        html += `
+            <div class="brightspace-module">
+                <div class="brightspace-module-title" onclick="this.parentElement.classList.toggle('brightspace-module-open')">
+                    <i class="ph-duotone ph-caret-right brightspace-caret"></i>
+                    <i class="ph-duotone ph-file-text" style="margin-right:6px;"></i>
+                    Syllabus
+                </div>
+                <div class="brightspace-module-assignments" style="padding:12px;">
+                    ${syllabus.html
+                        ? `<div style="font-size:13px;color:#333;">${syllabus.html}</div>`
+                        : `<pre style="font-size:12px;color:#333;white-space:pre-wrap;">${esc(syllabus.text || '')}</pre>`}
+                </div>
+            </div>`;
+    }
+
     return html;
 }
 

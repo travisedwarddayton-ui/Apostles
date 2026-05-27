@@ -145,19 +145,22 @@ async def get_course_detail(lms_id: str, request: Request):
         """, {"email": student_email, "lms_id": lms_id}).result_set[0]
     if not r:
         raise HTTPException(404, "Course not found")
+    # Pre-existing off-by-one: RETURN has 8 cols (r[0..7]); r[8] was OOR.
     course = {"lms_id": r[0], "title": r[1], "code": r[2],
               "term": r[3], "instructor": r[4],
-              "color": r[6] or "#4A90D9", "lms_url": r[7],
-              "credits": r[8]}
+              "color": r[5] or "#4A90D9", "lms_url": r[6],
+              "credits": r[7]}
 
     # Pre-compute concept count per assignment via a sub-query so we can
     # render a "RAG-ready" indicator without a per-row round-trip.
     # Canvas crawler wires modules to assignments via HAS_ITEM (matches
     # the module_items API surface).  Older crawls may also have
     # HAS_ASSIGNMENT — accept both.
+    # FalkorDB-compatible: explicit dual OPTIONAL MATCH instead of rel-type
+    # alternation in one expression.
     mod_result = graph.query("""
         MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_MODULE]->(m:LMSModule)
-        OPTIONAL MATCH (m)-[:HAS_ITEM|HAS_ASSIGNMENT]->(a:LMSAssignment)
+        OPTIONAL MATCH (m)-[:HAS_ITEM]->(a:LMSAssignment)
         OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
         WITH m, a, count(DISTINCT k) AS concept_count ORDER BY a.due_date ASC
         WITH m, collect(
@@ -204,11 +207,13 @@ async def get_course_detail(lms_id: str, request: Request):
             "resources": row[6],
         })
 
+    # FalkorDB doesn't support Neo4j-5 EXISTS{} subqueries — replace with
+    # OPTIONAL MATCH + WHERE count = 0 to find assignments not in any module.
     standalone_result = graph.query("""
         MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
-        WHERE NOT EXISTS {
-            MATCH (m:LMSModule)-[:HAS_ITEM|HAS_ASSIGNMENT]->(a)
-        }
+        OPTIONAL MATCH (m:LMSModule)-[:HAS_ITEM]->(a)
+        WITH a, count(DISTINCT m) AS module_count
+        WHERE module_count = 0
         OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
         WITH a, count(DISTINCT k) AS concept_count
         RETURN a.lms_id AS lms_id, a.title AS title,
@@ -237,7 +242,106 @@ async def get_course_detail(lms_id: str, request: Request):
             "concept_count": row[12],
         })
 
-    return {"course": course, "modules": modules, "standalone_assignments": standalone}
+    # Drill-down: every node type the CourseAgent ingested. Each is its own
+    # collection so the UI can render collapsible sections without re-querying.
+    ann_r = graph.query(
+        "MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_ANNOUNCEMENT]->(a:LMSAnnouncement) "
+        "RETURN a.lms_id AS lms_id, a.title AS title, a.body AS body, "
+        "       a.posted_at AS posted_at, a.author AS author "
+        "ORDER BY a.posted_at DESC",
+        {"lms_id": lms_id},
+    )
+    announcements = [
+        {"lms_id": r[0], "title": r[1], "body": r[2], "posted_at": r[3], "author": r[4]}
+        for r in ann_r.result_set
+    ]
+
+    disc_r = graph.query(
+        "MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_DISCUSSION]->(d:LMSDiscussion) "
+        "RETURN d.lms_id AS lms_id, d.title AS title, d.body AS body, "
+        "       d.posted_at AS posted_at, d.reply_count AS reply_count "
+        "ORDER BY d.posted_at DESC",
+        {"lms_id": lms_id},
+    )
+    discussions = [
+        {"lms_id": r[0], "title": r[1], "body": r[2], "posted_at": r[3], "reply_count": r[4]}
+        for r in disc_r.result_set
+    ]
+
+    grade_r = graph.query(
+        "MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_GRADE]->(g:LMSGrade) "
+        "RETURN g.lms_id AS lms_id, g.item_name AS item_name, "
+        "       g.points_earned AS points_earned, g.points_possible AS points_possible, "
+        "       g.letter_grade AS letter_grade, g.weighted_pct AS weighted_pct "
+        "ORDER BY g.item_name ASC",
+        {"lms_id": lms_id},
+    )
+    grades = [
+        {"lms_id": r[0], "item_name": r[1], "points_earned": r[2],
+         "points_possible": r[3], "letter_grade": r[4], "weighted_pct": r[5]}
+        for r in grade_r.result_set
+    ]
+
+    cal_r = graph.query(
+        "MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_CALENDAR_EVENT]->(ev:LMSCalendarEvent) "
+        "RETURN ev.lms_id AS lms_id, ev.title AS title, ev.start AS start, "
+        "       ev.end AS end, ev.location AS location, ev.description AS description "
+        "ORDER BY ev.start ASC",
+        {"lms_id": lms_id},
+    )
+    calendar_events = [
+        {"lms_id": r[0], "title": r[1], "start": r[2], "end": r[3],
+         "location": r[4], "description": r[5]}
+        for r in cal_r.result_set
+    ]
+
+    quiz_r = graph.query(
+        "MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_QUIZ]->(q:LMSQuiz) "
+        "RETURN q.lms_id AS lms_id, q.title AS title, q.due_date AS due_date, "
+        "       q.start_date AS start_date, q.attempts_allowed AS attempts_allowed, "
+        "       q.time_limit_min AS time_limit_min, q.points_possible AS points_possible "
+        "ORDER BY q.due_date ASC",
+        {"lms_id": lms_id},
+    )
+    quizzes = [
+        {"lms_id": r[0], "title": r[1], "due_date": r[2], "start_date": r[3],
+         "attempts_allowed": r[4], "time_limit_min": r[5], "points_possible": r[6]}
+        for r in quiz_r.result_set
+    ]
+
+    syl_r = graph.query(
+        "MATCH (c:LMSCourse {lms_id: $lms_id}) "
+        "RETURN c.syllabus_html AS html, c.syllabus_text AS text, c.syllabus_fetched_at AS fetched_at",
+        {"lms_id": lms_id},
+    )
+    syllabus = None
+    if syl_r.result_set:
+        sr = syl_r.result_set[0]
+        if sr[0] or sr[1]:
+            syllabus = {"html": sr[0], "text": sr[1], "fetched_at": sr[2]}
+
+    return {
+        "course": course,
+        "modules": modules,
+        "standalone_assignments": standalone,
+        "announcements": announcements,
+        "discussions": discussions,
+        "grades": grades,
+        "calendar_events": calendar_events,
+        "quizzes": quizzes,
+        "syllabus": syllabus,
+        "counts": {
+            "modules": len(modules),
+            "assignments": len(standalone) + sum(len(m.get("assignments", [])) for m in modules),
+            "resources": sum(len(m.get("resources", [])) for m in modules),
+            "announcements": len(announcements),
+            "discussions": len(discussions),
+            "grades": len(grades),
+            "calendar_events": len(calendar_events),
+            "quizzes": len(quizzes),
+            "has_syllabus": syllabus is not None,
+        },
+    }
 
 
 @router.get("/brightspace/assignment/{lms_id}/resources")

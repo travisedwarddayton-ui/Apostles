@@ -115,16 +115,21 @@ def get_top_contacts(email: str, limit: int = 10) -> list[dict]:
 
 
 def get_courses(email: str) -> list[dict]:
-    """Get courses (if any academic entities detected)."""
+    """Get courses populated by the CourseAgent LangGraph.
+
+    Reads :LMSCourse (and counts :LMSAssignment children) — the labels
+    written by agents/src/course-graph. The legacy :Course / :Assignment
+    labels are not written by the current sync path.
+    """
     graph = get_student_graph(email)
     result = graph.query("""
-        MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(c:Course)
-        OPTIONAL MATCH (c)-[:HAS_ASSIGNMENT]->(a:Assignment)
-        OPTIONAL MATCH (c)-[:HAS_EXAM]->(e:Exam)
-        WITH c, count(DISTINCT a) AS assignments, count(DISTINCT e) AS exams
+        MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(c:LMSCourse)
+        OPTIONAL MATCH (c)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        OPTIONAL MATCH (c)-[:HAS_MODULE]->(m:LMSModule)
+        WITH c, count(DISTINCT a) AS assignments, count(DISTINCT m) AS modules
         RETURN {
-            code: c.code, name: c.name,
-            assignments: assignments, exams: exams
+            code: c.code, name: c.title,
+            assignments: assignments, exams: 0, modules: modules
         } AS course
         ORDER BY c.code
         """, {"email": email})
