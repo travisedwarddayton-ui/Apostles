@@ -15,6 +15,8 @@ retrieval focused on its own chunks.
 from __future__ import annotations
 
 import os
+import logging
+logger = logging.getLogger(__name__)
 from typing import Any
 
 import httpx
@@ -357,11 +359,69 @@ async def _embed_question(text: str) -> list[float]:
     return data["data"][0]["embedding"]
 
 
+async def _on_the_fly_pdf_text(
+    *, student_email: str, resource_id: str, url: str
+) -> str:
+    """When no :LMSChunk exists for this syllabus yet (ContentExtractor
+    hasn't run / is still in flight), fetch the original PDF using the
+    student's PortalSession cookies and run pypdf locally so chat has
+    REAL syllabus text instead of just the title.
+
+    Cheap: byte cache shared with /api/syllabus/{id}/file means each
+    document is fetched at most once per container lifetime."""
+    import hashlib
+    import os
+    from app.sync.material_extractor import (
+        _canvas_rewrite_url, _resource_host, _cookies_for, _bytes_to_text,
+    )
+
+    cache_key = hashlib.sha1(url.encode()).hexdigest()[:16]
+    cache_path = f"/tmp/syllabus-files/{cache_key}"
+    cache_meta = f"{cache_path}.ct"
+    os.makedirs("/tmp/syllabus-files", exist_ok=True)
+
+    if os.path.exists(cache_path) and os.path.exists(cache_meta):
+        with open(cache_path, "rb") as f:
+            body = f.read()
+        with open(cache_meta) as f:
+            content_type = f.read().strip()
+    else:
+        cookies = _cookies_for(student_email, _resource_host(url))
+        download_url = _canvas_rewrite_url(url)
+        async with httpx.AsyncClient(
+            cookies=cookies, follow_redirects=True, timeout=60,
+            headers={"User-Agent": "Mozilla/5.0 Dio/syllabus-chat",
+                     "Accept": "*/*"},
+        ) as client:
+            r = await client.get(download_url)
+            r.raise_for_status()
+            body = r.content
+            content_type = (r.headers.get("content-type") or "application/octet-stream").split(";")[0].strip()
+        with open(cache_path, "wb") as f:
+            f.write(body)
+        with open(cache_meta, "w") as f:
+            f.write(content_type)
+
+    if body[:4] == b"%PDF":
+        content_type = "application/pdf"
+    return _bytes_to_text(body, content_type, url)
+
+
 @router.post("/syllabus/{resource_id}/chat")
 async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Request):
-    """RAG over a specific syllabus document.  Retrieval is scoped to that
-document's own chunks — the syllabus IS the authority on what's in the
-course.  Falls back to the resource summary when no chunks exist."""
+    """RAG over a specific syllabus document.
+
+    Two retrieval paths:
+      1. Indexed :LMSChunk → vector search via Jina + Qwen answer (best,
+         used when ContentExtractor has already processed this resource).
+      2. On-the-fly: pull the cached PDF/DOCX bytes, run pypdf locally,
+         pass the head of the document straight to Qwen (used until the
+         extractor has populated chunks).
+
+    The user-visible behaviour is identical — both paths talk to the
+    same local Qwen via app.qwen.chat_json.  Difference is only that
+    path #1 gives precise citations + a slimmer prompt; path #2 is the
+    fallback that prevents the chat from being a dead end."""
     from app.qwen import chat_json as qwen_chat_json, QwenError
 
     email = _student_email(request)
@@ -372,13 +432,15 @@ course.  Falls back to the resource summary when no chunks exist."""
         raise HTTPException(400, "Empty question")
 
     graph = get_student_graph(email)
+    # Use the same correct rel path as /text — HAS_MODULE -> LMSModule -> HAS_ITEM.
     result = graph.query(
         """
         MATCH (r:LMSResource {student_email: $email})
         WHERE coalesce(r.resource_id, r.id) = $rid
         OPTIONAL MATCH (c:LMSCourse {student_email: $email})
-                      -[:HAS_RESOURCE|HAS_MODULE*1..3]->(r)
+                      -[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r)
         RETURN r.title AS title, r.summary AS summary,
+               r.url AS url,
                coalesce(r.resource_type, r.type) AS file_type,
                coalesce(r.material_kind, r.kind) AS kind,
                c.title AS course_title, c.code AS course_code
@@ -390,7 +452,7 @@ course.  Falls back to the resource summary when no chunks exist."""
     if not meta:
         raise HTTPException(404, "Syllabus not found")
 
-    result = graph.query(
+    chunk_rows = graph.query(
         """
         MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
         WHERE coalesce(r.resource_id, r.id) = $rid
@@ -400,14 +462,17 @@ course.  Falls back to the resource summary when no chunks exist."""
     )
 
     citations: list[dict] = []
-    if result.result_set:
+    retrieval_mode: str
+    if chunk_rows.result_set:
+        retrieval_mode = "chunks"
         try:
             qvec = await _embed_question(question)
         except (httpx.HTTPError, KeyError) as e:
             raise HTTPException(503, f"Embed service unavailable: {e}")
         scored = [
-            {**dict(zip(["id", "text", "embedding"], row)), "score": _cosine(qvec, row[2] or [])}
-            for row in result.result_set
+            {**dict(zip(["id", "text", "embedding"], row)),
+             "score": _cosine(qvec, row[2] or [])}
+            for row in chunk_rows.result_set
         ]
         scored.sort(key=lambda x: x["score"], reverse=True)
         top = scored[: int(body.top_k)]
@@ -420,13 +485,34 @@ course.  Falls back to the resource summary when no chunks exist."""
             for c in top
         ]
         context_blocks = "\n\n".join(
-            f"[Chunk {i+1}]\n{c['text']}"
-            for i, c in enumerate(top)
+            f"[Chunk {i+1}]\n{c['text']}" for i, c in enumerate(top)
         )
     else:
-        context_blocks = (
-            f"[Summary] {meta[1] or '(no extracted text yet — only the document title is known)'}"
-        )
+        # On-the-fly path — pull the PDF / DOCX bytes and parse locally.
+        url = meta.get("url") or ""
+        # Un-mangle the malformed "https://brightspace.nyu.eduhttps://docs..." URLs.
+        if "https://" in url[8:]:
+            url = "https://" + url.split("https://", 2)[-1]
+        full_text = ""
+        if url:
+            try:
+                full_text = await _on_the_fly_pdf_text(
+                    student_email=email, resource_id=resource_id, url=url,
+                )
+            except Exception as e:
+                logger.warning("[syllabus-chat] on-the-fly parse failed for %s: %s",
+                               resource_id, e)
+        if full_text:
+            retrieval_mode = "on_the_fly_pdf"
+            # Cap at ~12k chars to keep Qwen prompt within window; head of the
+            # PDF is where syllabus meta (textbooks, grading, contact, schedule)
+            # lives. Far cheaper than an embed pass for a 1-shot question.
+            context_blocks = f"[Full document (first chars)]\n{full_text[:12000]}"
+        else:
+            retrieval_mode = "summary_only"
+            context_blocks = (
+                f"[Summary] {meta.get('summary') or '(no extracted text yet — only the document title is known)'}"
+            )
 
     system = (
         "/no_think\n"
@@ -439,8 +525,8 @@ course.  Falls back to the resource summary when no chunks exist."""
         "no preamble, no code fences."
     )
     user_payload = (
-        f"Course: {meta[5] or '?'} ({meta[6] or ''})\n"
-        f"Document: {meta[0]}\n\n"
+        f"Course: {meta.get('course_title') or '?'} ({meta.get('course_code') or ''})\n"
+        f"Document: {meta.get('title') or '(untitled)'}\n\n"
         f"Retrieved context:\n---\n{context_blocks}\n---\n\n"
         f"Student question: {question}\n\n"
         f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
@@ -466,6 +552,7 @@ course.  Falls back to the resource summary when no chunks exist."""
         "ok": True,
         "answer": answer,
         "citations": citations,
-        "course": {"title": meta[5], "code": meta[6]},
-        "syllabus_title": meta[0],
+        "retrieval_mode": retrieval_mode,
+        "course": {"title": meta.get("course_title"), "code": meta.get("course_code")},
+        "syllabus_title": meta.get("title"),
     }
