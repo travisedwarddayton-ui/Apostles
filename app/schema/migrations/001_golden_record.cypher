@@ -1,27 +1,25 @@
-// Migration 001: Golden record constraints + indexes
-// Idempotent — safe to run multiple times
+// Migration 001: Golden record indexes (FalkorDB dialect)
+// Uniqueness constraints are applied via GRAPH.CONSTRAINT in apply_constraints;
+// see app/schema/migrate.py.
+// Re-runs raise "already indexed" — caller is expected to swallow that.
 
-// Uniqueness constraints (deduplication)
-CREATE CONSTRAINT deadline_id IF NOT EXISTS FOR (d:Deadline) REQUIRE d.id IS UNIQUE;
-CREATE CONSTRAINT schedule_id IF NOT EXISTS FOR (s:ScheduleChange) REQUIRE s.id IS UNIQUE;
-CREATE CONSTRAINT financial_id IF NOT EXISTS FOR (f:FinancialEvent) REQUIRE f.id IS UNIQUE;
-CREATE CONSTRAINT grade_id IF NOT EXISTS FOR (g:GradeUpdate) REQUIRE g.id IS UNIQUE;
-CREATE CONSTRAINT action_id IF NOT EXISTS FOR (a:ActionItem) REQUIRE a.id IS UNIQUE;
-CREATE CONSTRAINT alert_id IF NOT EXISTS FOR (a:StudentAlert) REQUIRE a.id IS UNIQUE;
+// id indexes — required as the supporting exact-match index for GRAPH.CONSTRAINT UNIQUE below.
+CREATE INDEX FOR (d:Deadline)        ON (d.id);
+CREATE INDEX FOR (s:ScheduleChange)  ON (s.id);
+CREATE INDEX FOR (f:FinancialEvent)  ON (f.id);
+CREATE INDEX FOR (g:GradeUpdate)     ON (g.id);
+CREATE INDEX FOR (a:ActionItem)      ON (a.id);
+CREATE INDEX FOR (a:StudentAlert)    ON (a.id);
 
-// Student isolation indexes
-CREATE INDEX deadline_student IF NOT EXISTS FOR (d:Deadline) ON (d.student_email);
-CREATE INDEX schedule_student IF NOT EXISTS FOR (s:ScheduleChange) ON (s.student_email);
-CREATE INDEX financial_student IF NOT EXISTS FOR (f:FinancialEvent) ON (f.student_email);
-CREATE INDEX grade_student IF NOT EXISTS FOR (g:GradeUpdate) ON (g.student_email);
-CREATE INDEX action_student IF NOT EXISTS FOR (a:ActionItem) ON (a.student_email);
-CREATE INDEX alert_student IF NOT EXISTS FOR (a:StudentAlert) ON (a.student_email);
+CREATE INDEX FOR (d:Deadline)        ON (d.student_email);
+CREATE INDEX FOR (s:ScheduleChange)  ON (s.student_email);
+CREATE INDEX FOR (f:FinancialEvent)  ON (f.student_email);
+CREATE INDEX FOR (g:GradeUpdate)     ON (g.student_email);
+CREATE INDEX FOR (a:ActionItem)      ON (a.student_email);
+CREATE INDEX FOR (a:StudentAlert)    ON (a.student_email);
 
-// Mining state
-CREATE INDEX email_mined IF NOT EXISTS FOR (e:EmailThread) ON (e.mined_at);
-
-// Time-based queries
-CREATE INDEX deadline_due IF NOT EXISTS FOR (d:Deadline) ON (d.due_date);
-CREATE INDEX alert_created IF NOT EXISTS FOR (a:StudentAlert) ON (a.created_at);
-CREATE INDEX financial_due IF NOT EXISTS FOR (f:FinancialEvent) ON (f.due_date);
-CREATE INDEX alert_status IF NOT EXISTS FOR (a:StudentAlert) ON (a.status);
+CREATE INDEX FOR (e:EmailThread)     ON (e.mined_at);
+CREATE INDEX FOR (d:Deadline)        ON (d.due_date);
+CREATE INDEX FOR (a:StudentAlert)    ON (a.created_at);
+CREATE INDEX FOR (f:FinancialEvent)  ON (f.due_date);
+CREATE INDEX FOR (a:StudentAlert)    ON (a.status);
