@@ -95,8 +95,10 @@ def get_graph_stats(email: str) -> dict:
              count(DISTINCT c) AS contacts
         RETURN emails, events, contacts
         """, {"email": email})
-    record = first_dict(result)
-    return dict(zip([h[1] for h in result.header], record)) if record else {}
+    # first_dict already returns a {header: value} dict; the old code was
+    # zipping headers against the dict (which iterates its keys), producing
+    # {emails: "emails", events: "events", contacts: "contacts"}.
+    return first_dict(result) or {}
 
 
 def get_top_contacts(email: str, limit: int = 10) -> list[dict]:

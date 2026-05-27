@@ -238,7 +238,7 @@ async def dashboard(request: Request):
         return RedirectResponse("/")
 
     # Look up student from Neo4j (single source of truth)
-    student = get_student_by_email(email)
+    student = await get_student_by_email(email)
     if not student:
         # Portal-login students may not be in the OAuth store — check Neo4j directly
         graph = get_student_graph(email)
@@ -259,6 +259,11 @@ async def dashboard(request: Request):
     if not student:
         request.session.clear()
         return RedirectResponse("/")
+
+    # Defensive: portal_sms_code path upserts to Mongo without a name; some
+    # legacy rows also lack one. Ensure the template always has a usable name.
+    if not student.get("name"):
+        student["name"] = email.split("@")[0]
 
     courses = get_courses(email)
     upcoming = get_upcoming_deadlines(email, days=7)

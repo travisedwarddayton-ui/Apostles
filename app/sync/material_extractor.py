@@ -576,6 +576,14 @@ async def run_daemon(*, fastapi_url: str = "http://localhost:8000",
     - Idle-sleeps when no unprocessed materials remain so we don't
       hammer Neo4j with empty queries.
     """
+    # Skip the sweep entirely when no students exist — without this,
+    # _list_unprocessed() calls get_student_graph(student_email or "")
+    # and the sanitiser raises ValueError, crash-looping the daemon.
+    from app.mongo_driver import get_students_collection
+    if await get_students_collection().count_documents({}) == 0:
+        logger.info("[material_extractor daemon] early-return: no students")
+        while True:
+            await asyncio.sleep(60)
     backoff = idle_seconds
     while True:
         try:
@@ -622,11 +630,3 @@ if __name__ == "__main__":
         fastapi_url="http://localhost:8000",
     ))
     print(json.dumps(out, indent=2))
-    # Skip the sweep entirely when no students exist — without this,
-    # _list_unprocessed() calls get_student_graph(student_email or "")
-    # and the sanitiser raises ValueError, crash-looping the daemon.
-    from app.mongo_driver import get_students_collection
-    if await get_students_collection().count_documents({}) == 0:
-        logger.info("[material_extractor daemon] early-return: no students")
-        while True:
-            await asyncio.sleep(60)

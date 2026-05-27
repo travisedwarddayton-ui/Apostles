@@ -8,9 +8,9 @@ def generate_nudges(email: str) -> list[dict]:
     nudges = []
     stats = get_graph_stats(email)
 
-    emails_count = stats.get("emails", 0)
-    contacts_count = stats.get("contacts", 0)
-    events_count = stats.get("events", 0)
+    emails_count = int(stats.get("emails") or 0)
+    contacts_count = int(stats.get("contacts") or 0)
+    events_count = int(stats.get("events") or 0)
 
     if emails_count > 0:
         nudges.append({
