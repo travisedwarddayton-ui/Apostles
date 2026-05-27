@@ -7274,6 +7274,41 @@ body.syl-fs-locked { overflow: hidden; }
 
 /* — Inline syllabus document — styled for readability, no iframe — */
 .syl-fs-doc { overflow-y: auto; }
+
+/* — Inline PDF / Google Doc preview frame inside the syllabus pane — */
+.syl-doc-pdf {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+}
+.syl-doc-pdf > .syl-doc-head {
+    padding: 0.8rem 1rem 0.7rem;
+    border-bottom: 1px solid var(--border-mid);
+    flex: 0 0 auto;
+    background: var(--bg-elevated);
+    z-index: 1;
+}
+.syl-doc-pdf-frame {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    background: #525659;  /* the grey PDF.js / Chrome PDF viewer uses */
+    display: flex;
+}
+.syl-doc-pdf-frame > object,
+.syl-doc-pdf-frame > embed,
+.syl-doc-pdf-frame > iframe {
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: #525659;
+}
+
 .syl-doc {
     max-width: 760px;
     margin: 0 auto;
@@ -7881,3 +7916,73 @@ button:focus-visible {
 .dio-portfolio-card {
     padding: 1.1rem 1.15rem;
 }
+
+/* ─── DIO DARK PURPLE OVERRIDE ────────────────────────────────────────────
+ * Restores the pre-Atrium-Light "Era B" look: dark navy panels +
+ * #6c5ce7 purple accent. Sits at the end so it wins specificity over
+ * the Atrium Light tokens above. Remove this block to return to Atrium
+ * Light. Era A (#1a1a2e + #4A90D9 clear blue) and Era B (this) are the
+ * two prior dark eras — see commit dc12280 message for the history.
+ * ───────────────────────────────────────────────────────────────────── */
+:root, html, body {
+    --bg-base:        #1e1837;
+    --bg-base-grad:   linear-gradient(160deg, #1e1837 0%, #221a3f 100%);
+    --bg-panel:       #2a2253;
+    --bg-elevated:    #332b66;
+    --bg-row:         #2a2253;
+    --bg-overlay:     rgba(0, 0, 0, 0.55);
+
+    --surface-1:      rgba(255, 255, 255, 0.03);
+    --surface-2:      rgba(255, 255, 255, 0.05);
+    --surface-3:      rgba(255, 255, 255, 0.08);
+    --surface-4:      rgba(255, 255, 255, 0.12);
+
+    --border-subtle:  rgba(255, 255, 255, 0.06);
+    --border-mid:     rgba(255, 255, 255, 0.10);
+    --border-strong:  rgba(255, 255, 255, 0.18);
+
+    --text-primary:   #f5f6f8;
+    --text-secondary: #c5c0e0;
+    --text-tertiary:  #a29bfe;
+    --text-muted:     #8e87b8;
+    --text-faint:     #5b5294;
+    --text-on-dark:   #ffffff;
+
+    --accent:         #6c5ce7;
+    --accent-hover:   #5849c4;
+    --accent-strong:  #4a3da3;
+    --accent-grad:    linear-gradient(145deg, #6c5ce7 0%, #5849c4 100%);
+    --accent-grad-hover: linear-gradient(145deg, #5849c4 0%, #3a2f7e 100%);
+
+    --purple:         #9759FA;
+    --positive:       #34d399;
+    --warning:        #fbbf24;
+    --risk:           #f87171;
+    --info:           #818cf8;
+
+    --bg-dark:        var(--bg-base);
+    --bg-card:        var(--bg-panel);
+    --bg-card-solid:  var(--bg-panel);
+    --glass:          rgba(42, 34, 83, 0.85);
+    --course-fallback: #6c5ce7;
+
+    color-scheme: dark;
+}
+
+body {
+    background: var(--bg-base-grad) !important;
+    color: var(--text-primary) !important;
+}
+
+/* Catch-all for hard-coded white surfaces from the Atrium Light passes. */
+[style*="background: #fff"],
+[style*="background:#fff"],
+[style*="background: white"],
+[style*="background:white"],
+[style*="background-color: #fff"],
+[style*="background-color:#fff"],
+[style*="background-color: white"],
+[style*="background-color:white"] {
+    background: var(--bg-panel) !important;
+}
+

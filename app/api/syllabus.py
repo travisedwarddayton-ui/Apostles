@@ -164,18 +164,24 @@ the material extractor adds between consecutive chunks."""
 @router.get("/syllabus/{resource_id}/text")
 async def syllabus_text(resource_id: str, request: Request):
     """Return the reassembled extracted text + metadata so the frontend
-can render the syllabus inline (no auth-walled iframe)."""
+can render the syllabus inline (no auth-walled iframe).
+
+    Payload also includes render_mode = 'text' | 'pdf' | 'gdoc' | 'external'
+    so the UI can decide between extracted-text and a /file iframe."""
     email = _student_email(request)
     if not email:
         raise HTTPException(401, "Not authenticated")
 
     graph = get_student_graph(email)
+    # Resource lookup is direct on resource_id; the course join is via the
+    # actual writer's path (HAS_MODULE -> LMSModule -> HAS_ITEM), not the
+    # legacy HAS_RESOURCE alternation which never matched.
     result = graph.query(
         """
         MATCH (r:LMSResource {student_email: $email})
         WHERE coalesce(r.resource_id, r.id) = $rid
         OPTIONAL MATCH (c:LMSCourse {student_email: $email})
-                      -[:HAS_RESOURCE|HAS_MODULE*1..3]->(r)
+                      -[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r)
         RETURN r.title AS title, r.summary AS summary,
                r.url AS url,
                coalesce(r.resource_type, r.type) AS file_type,
@@ -198,23 +204,123 @@ can render the syllabus inline (no auth-walled iframe)."""
         """,
         {"email": email, "rid": resource_id},
     )
-
-    chunk_texts = [row[0] or "" for row in result.result_set]
+    chunk_texts = [(row[0] or "") for row in result.result_set]
     full_text = _join_chunks_dedupe_overlap(chunk_texts)
+
+    url = meta.get("url") or ""
+    file_type = (meta.get("file_type") or "").lower()
+    url_lower = url.lower()
+    if full_text:
+        render_mode = "text"
+    elif url_lower.endswith(".pdf") or file_type == "pdf":
+        render_mode = "pdf"
+    elif "docs.google.com/document" in url_lower or "docs.google.com/presentation" in url_lower:
+        render_mode = "gdoc"
+    elif url:
+        render_mode = "external"
+    else:
+        render_mode = "empty"
 
     return {
         "ok": True,
-        "title": meta[0],
-        "summary": meta[1],
-        "course_title": meta[5],
-        "course_code": meta[6],
-        "file_type": meta[3],
-        "kind": meta[4],
-        "external_url": meta[2],   # so the UI can offer "view original" as a tertiary option
+        "title": meta.get("title"),
+        "summary": meta.get("summary"),
+        "course_title": meta.get("course_title"),
+        "course_code": meta.get("course_code"),
+        "file_type": meta.get("file_type"),
+        "kind": meta.get("kind"),
+        "external_url": url,
+        "render_mode": render_mode,
+        "file_url": f"/api/syllabus/{resource_id}/file" if render_mode == "pdf" else None,
         "text": full_text,
-        "chunk_count": len(result.result_set),
+        "chunk_count": len(chunk_texts),
         "char_count": len(full_text),
     }
+
+
+@router.get("/syllabus/{resource_id}/file")
+async def syllabus_file(resource_id: str, request: Request):
+    """Stream the raw syllabus file bytes (PDF, DOCX, etc.) authenticated
+    via the student's PortalSession cookies, so the browser can render
+    the original document inline (PDF.js / native PDF viewer) instead of
+    bouncing through university SSO.
+
+    Reuses the /lms/material/{id}/file plumbing — cookie selection,
+    Brightspace/Canvas URL rewriting, /tmp byte cache, PDF magic-byte
+    sniff — by importing the same helpers."""
+    from fastapi.responses import Response
+    import hashlib
+    import os
+    from app.sync.material_extractor import (
+        _canvas_rewrite_url, _resource_host, _cookies_for,
+    )
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+
+    graph = get_student_graph(email)
+    row = first_dict(graph.query(
+        """
+        MATCH (r:LMSResource {student_email: $e})
+        WHERE coalesce(r.resource_id, r.id) = $rid
+        RETURN r.url AS url, r.title AS title,
+               coalesce(r.resource_type, r.type) AS rtype,
+               r.mime_type AS mime
+        LIMIT 1
+        """,
+        {"e": email, "rid": resource_id},
+    ))
+    if not row or not row.get("url"):
+        raise HTTPException(404, "Syllabus not found or has no URL")
+
+    url = row["url"]
+    # Defensive: some Brightspace links are mis-stitched as
+    # https://brightspace.nyu.eduhttps://docs.google.com/... — peel the
+    # inner URL back out so we don't 502.
+    if "https://" in url[8:]:
+        url = "https://" + url.split("https://", 2)[-1]
+
+    cache_key = hashlib.sha1(url.encode()).hexdigest()[:16]
+    cache_path = f"/tmp/syllabus-files/{cache_key}"
+    cache_meta = f"{cache_path}.ct"
+    os.makedirs("/tmp/syllabus-files", exist_ok=True)
+
+    if os.path.exists(cache_path) and os.path.exists(cache_meta):
+        with open(cache_path, "rb") as f:
+            body = f.read()
+        with open(cache_meta) as f:
+            content_type = f.read().strip()
+    else:
+        cookies = _cookies_for(email, _resource_host(url))
+        download_url = _canvas_rewrite_url(url)
+        try:
+            async with httpx.AsyncClient(
+                cookies=cookies, follow_redirects=True, timeout=60,
+                headers={"User-Agent": "Mozilla/5.0 Dio/syllabus-proxy",
+                         "Accept": "*/*"},
+            ) as client:
+                r = await client.get(download_url)
+                r.raise_for_status()
+                body = r.content
+                content_type = (r.headers.get("content-type") or "application/octet-stream").split(";")[0].strip()
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"Could not fetch from LMS: {e}")
+        with open(cache_path, "wb") as f:
+            f.write(body)
+        with open(cache_meta, "w") as f:
+            f.write(content_type)
+
+    # Magic-byte sniff — LMSes regularly lie in content-type for PDFs.
+    if body[:4] == b"%PDF":
+        content_type = "application/pdf"
+
+    safe_name = (row.get("title") or "syllabus").replace('"', "")
+    headers = {
+        "Content-Disposition": f'inline; filename="{safe_name}"',
+        "Cache-Control": "private, max-age=3600",
+    }
+    return Response(content=body, media_type=content_type, headers=headers)
 
 
 # ---------------------------------------------------------------------------

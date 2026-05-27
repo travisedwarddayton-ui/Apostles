@@ -2944,42 +2944,83 @@ async function sylOpen(resourceId, docTitle, courseTitle, courseCode) {
     document.body.classList.add('syl-fs-locked');
     document.addEventListener('keydown', _sylEscClose);
 
-    // Render the extracted text inline.  We deliberately don't iframe
-    // the original Canvas URL — that bounces through SSO and dead-ends
-    // the user.  When we re-sync we'll pull all native PDFs into our
-    // own storage; until then, our chunks are the source of truth.
+    // Render the syllabus.  We try the cheapest viable render in this order:
+    //  1. Extracted text (data.render_mode === 'text')  — fast, searchable,
+    //     RAG-ready.  Requires ContentExtractor to have produced :LMSChunk.
+    //  2. Inline PDF via /api/syllabus/{id}/file (data.render_mode === 'pdf').
+    //     The /file endpoint proxies with the student's PortalSession
+    //     cookies, so the browser's native PDF viewer renders the original
+    //     without bouncing through university SSO.
+    //  3. Google Docs viewer (data.render_mode === 'gdoc').
+    //  4. External link only (data.render_mode === 'external') — last resort.
     try {
         const r = await fetch(`/api/syllabus/${encodeURIComponent(resourceId)}/text`);
         const data = await r.json();
         if (!r.ok || !data.ok) throw new Error(data.detail || 'Failed to load');
-        if (data.char_count === 0) {
-            doc.innerHTML = `
-                <div class="syl-fs-doc-empty">
-                    <i class="ph-duotone ph-file-x"></i>
-                    <p>No extracted text yet.  Re-run the material extractor on this syllabus.</p>
-                    ${data.external_url ? `<a href="${esc(data.external_url)}" target="_blank" rel="noopener" class="syl-fs-external">Open original on Canvas →</a>` : ''}
-                </div>`;
-            return;
-        }
+
+        const externalLink = data.external_url
+            ? `<a href="${esc(data.external_url)}" target="_blank" rel="noopener" class="syl-doc-external" title="Opens the original on the LMS (requires university login)"><i class="ph ph-arrow-square-out"></i> Open original</a>`
+            : '';
         const summaryBlock = data.summary
             ? `<div class="syl-doc-summary"><span class="syl-doc-summary-label">Summary</span> ${esc(data.summary)}</div>`
             : '';
-        const externalLink = data.external_url
-            ? `<a href="${esc(data.external_url)}" target="_blank" rel="noopener" class="syl-doc-external" title="Opens the original on Canvas (requires university login)"><i class="ph ph-arrow-square-out"></i> Original on Canvas</a>`
-            : '';
-        doc.innerHTML = `
-            <article class="syl-doc">
-                <header class="syl-doc-head">
-                    <div class="syl-doc-eyebrow">${esc(data.course_code || '')} · ${esc(data.kind || 'syllabus')}</div>
-                    <h1 class="syl-doc-title">${esc(data.title)}</h1>
-                    <div class="syl-doc-meta">
-                        <span><i class="ph ph-text-aa"></i> ${data.char_count.toLocaleString()} chars · ${data.chunk_count} chunks</span>
-                        ${externalLink}
+        const head = `
+            <header class="syl-doc-head">
+                <div class="syl-doc-eyebrow">${esc(data.course_code || '')} · ${esc(data.kind || 'syllabus')}</div>
+                <h1 class="syl-doc-title">${esc(data.title || 'Syllabus')}</h1>
+                <div class="syl-doc-meta">
+                    <span><i class="ph ph-file"></i> ${esc(data.render_mode || 'unknown')} render · ${data.chunk_count || 0} chunks</span>
+                    ${externalLink}
+                </div>
+            </header>`;
+
+        if (data.render_mode === 'text') {
+            doc.innerHTML = `
+                <article class="syl-doc">
+                    ${head}
+                    ${summaryBlock}
+                    <div class="syl-doc-body">${sylTextToHtml(data.text)}</div>
+                </article>`;
+        } else if (data.render_mode === 'pdf' && data.file_url) {
+            // Embed the inline PDF.  Use <object> with <embed> fallback so
+            // browsers that don't auto-pick PDF.js still render it.  The
+            // iframe wrapper keeps the title chrome above the PDF and lets
+            // chat panel beside it stay interactive.
+            doc.innerHTML = `
+                <article class="syl-doc syl-doc-pdf">
+                    ${head}
+                    <div class="syl-doc-pdf-frame">
+                        <object data="${esc(data.file_url)}#view=FitH&toolbar=1" type="application/pdf" width="100%" height="100%">
+                            <embed src="${esc(data.file_url)}#view=FitH&toolbar=1" type="application/pdf" />
+                            <div class="syl-fs-doc-empty">
+                                <i class="ph-duotone ph-file-pdf"></i>
+                                <p>Your browser can't display PDFs inline.</p>
+                                <a href="${esc(data.file_url)}" target="_blank" rel="noopener" class="syl-fs-external">Download PDF →</a>
+                            </div>
+                        </object>
                     </div>
-                </header>
-                ${summaryBlock}
-                <div class="syl-doc-body">${sylTextToHtml(data.text)}</div>
-            </article>`;
+                </article>`;
+        } else if (data.render_mode === 'gdoc' && data.external_url) {
+            // Google Docs supports an embedded preview via /preview suffix.
+            const previewUrl = data.external_url.replace(/\/edit.*$/, '/preview').replace(/\?.*$/, '');
+            doc.innerHTML = `
+                <article class="syl-doc syl-doc-pdf">
+                    ${head}
+                    <div class="syl-doc-pdf-frame">
+                        <iframe src="${esc(previewUrl)}" width="100%" height="100%" frameborder="0" allow="autoplay"></iframe>
+                    </div>
+                </article>`;
+        } else {
+            doc.innerHTML = `
+                <article class="syl-doc">
+                    ${head}
+                    <div class="syl-fs-doc-empty">
+                        <i class="ph-duotone ph-file-x"></i>
+                        <p>No extracted text yet, and no inline preview available for this file type.</p>
+                        ${data.external_url ? `<a href="${esc(data.external_url)}" target="_blank" rel="noopener" class="syl-fs-external">Open original →</a>` : ''}
+                    </div>
+                </article>`;
+        }
     } catch (err) {
         doc.innerHTML = `<div class="syl-fs-doc-empty"><i class="ph-duotone ph-warning"></i><p>Couldn't load extracted text.</p></div>`;
     }
