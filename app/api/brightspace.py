@@ -455,6 +455,104 @@ async def workbench_course_detail(lms_id: str, request: Request):
         "RETURN count(DISTINCT k)"
     )
 
+    # ── intelligence: doors + trail + footnote sources ──────────────────────
+    # Doors are the 4 highest-priority concepts to surface as "open this idea"
+    # prompts. We score each concept by:
+    #   • mention_count                (graph signal — how dense in the materials)
+    #   • distinct resources mentioning it (breadth — appears in many sources)
+    #   • recency of last_seen_at      (currency — recently touched)
+    # Top 12 form (doors[:4], trail[4:12]).
+    intelligence = {"doors": [], "trail": [], "footnote": {}}
+    try:
+        c_res = graph.query(
+            """
+            MATCH (k:LMSConcept) WHERE k.course_lms_id = $lid
+            OPTIONAL MATCH (r:LMSResource)-[:MENTIONS]->(k)
+            WITH k, count(DISTINCT r) AS resource_breadth
+            RETURN k.name AS name,
+                   k.description AS description,
+                   coalesce(k.mention_count, 0) AS mention_count,
+                   resource_breadth,
+                   k.last_seen_at AS last_seen_at
+            ORDER BY (coalesce(k.mention_count, 0) + resource_breadth) DESC,
+                     k.last_seen_at DESC
+            LIMIT 12
+            """,
+            {"lid": lms_id},
+        )
+        # Resolve "now"/"weak" cohort: a concept is "now" if mentioned in a
+        # resource updated in the trailing 14 days. "weak" if it appears in
+        # many sources without a high single-source mention_count (broad but
+        # shallow → student likely keeps brushing past it).
+        from datetime import datetime, timedelta, timezone
+        recent_cutoff = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
+
+        concepts_ranked = []
+        for row in c_res.result_set:
+            name, desc, mc, breadth, last_seen = row
+            ls = str(last_seen) if last_seen else ""
+            is_recent = bool(ls and ls > recent_cutoff)
+            concepts_ranked.append({
+                "name": name or "(unnamed concept)",
+                "description": (desc or "").strip(),
+                "mention_count": int(mc or 0),
+                "resource_breadth": int(breadth or 0),
+                "last_seen_at": ls or None,
+                "is_recent": is_recent,
+            })
+
+        # Pick state for the top 4
+        doors = []
+        for i, k in enumerate(concepts_ranked[:4]):
+            score = k["mention_count"] + k["resource_breadth"]
+            if k["resource_breadth"] >= 3 and k["mention_count"] <= 2:
+                state = "weak"
+                why = f"appears in {k['resource_breadth']} of your sources"
+            elif k["is_recent"]:
+                state = "now"
+                why = "in your most recent materials"
+            elif score >= 3:
+                state = ""  # default — solid pillar
+                why = f"mentioned {score} time{'s' if score != 1 else ''} in this course"
+            else:
+                state = ""
+                why = "from your indexed material"
+            doors.append({
+                "name": k["name"],
+                "frame": k["description"] or "Open this idea — the coach has every source that mentions it.",
+                "why": why,
+                "state": state,
+            })
+
+        intelligence["doors"] = doors
+        intelligence["trail"] = [
+            {"name": k["name"], "context": _trail_chip_context(k["mention_count"], k["resource_breadth"])}
+            for k in concepts_ranked[4:12]
+        ]
+    except Exception as e:
+        logger.debug("intelligence skipped for %s: %s", lms_id, e)
+
+    # Footnote: tell the student exactly what the coach can see for this course.
+    src_counts: dict = {}
+    try:
+        for kind, count in graph.query(
+            """
+            MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_MODULE]->(:LMSModule)-[:HAS_ITEM]->(r:LMSResource)
+            RETURN coalesce(r.material_kind, '(other)') AS kind, count(DISTINCT r) AS n
+            """,
+            {"lid": lms_id},
+        ).result_set:
+            src_counts[kind or "other"] = int(count or 0)
+    except Exception:
+        pass
+    intelligence["footnote"] = {
+        "by_kind": src_counts,
+        "graded_items": len(grades),
+        "modules": len(modules),
+        "chunks": chunk_count,
+        "concepts": concept_count,
+    }
+
     return {
         "course": course,
         "modules": modules,
@@ -467,7 +565,17 @@ async def workbench_course_detail(lms_id: str, request: Request):
         "module_count": len(modules),
         "resource_count": sum(1 for m in modules for it in m["items"] if it["kind"] == "LMSResource"),
         "assignment_count": sum(1 for m in modules for it in m["items"] if it["kind"] == "LMSAssignment") + len(standalone_assignments),
+        "intelligence": intelligence,
     }
+
+
+def _trail_chip_context(mc: int, breadth: int) -> str:
+    """Short 'where you saw it' hint for the trail chips."""
+    if breadth >= 3:
+        return f"{breadth} sources"
+    if mc >= 2:
+        return f"mentioned {mc}×"
+    return "indexed"
 
 
 class CourseChatRequest(BaseModel):

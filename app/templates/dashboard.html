@@ -2956,6 +2956,20 @@
         </div>
       </div>
 
+      <!-- ============== COURSE DETAIL (populated dynamically) ============== -->
+      <div class="view" data-view="course-detail" data-screen-label="course intelligence">
+        <div class="engage" id="cd-engage">
+          <div class="engage-glyph">&#9635;</div>
+          <div class="engage-meta">
+            <div class="engage-name" id="cd-engage-name">course intelligence<span class="engage-status">&#9656; semantic layer</span></div>
+            <div class="engage-action" id="cd-engage-action">your readings, notes, psets, and lectures &middot; all in the conversation &middot; ask anything</div>
+          </div>
+        </div>
+        <div class="view-body" id="cd-body">
+          <div class="em-loading">select a course to open its semantic layer</div>
+        </div>
+      </div>
+
       <!-- ============== DIO ============== -->
       <div class="view" data-view="dio" data-screen-label="dio">
         <div class="engage">
@@ -3681,14 +3695,15 @@
               </div>
             </div>
             ${nextBlock}
+            <div class="cc-open">open intelligence</div>
           </div>`;
       }).join('');
-      // Click → open the course detail + chat modal
+      // Click → open the course's dedicated semantic-layer view
       cardsContainer.querySelectorAll('.course-card').forEach(card => {
         const c = cs.find(x => String(x.lms_id) === card.dataset.lmsId);
         if (c){
           card.style.cursor = 'pointer';
-          card.addEventListener('click', () => openCourseModal(c));
+          card.addEventListener('click', () => openCourseDetail(c));
         }
       });
     }
@@ -3777,241 +3792,230 @@
 
     window.__courseAgent = { reload: () => { loaded = false; load(); } };
 
-    // ───────── Course detail + chat modal ─────────
-    let modalEl = null;
+    // ───────── Course intelligence — semantic-layer view per course ─────────
     let activeCourse = null;
     let chatHistory = [];
 
-    function ensureCourseModal(){
-      if (modalEl) return modalEl;
-      modalEl = document.createElement('div');
-      modalEl.className = 'cm-modal';
-      modalEl.innerHTML = `
-        <div class="cm-card">
-          <div class="cm-head">
-            <div>
-              <div class="cm-code"></div>
-              <div class="cm-title"></div>
-              <div class="cm-meta"></div>
-            </div>
-            <button class="em-close" aria-label="Close">×</button>
-          </div>
-          <div class="cm-body">
-            <div class="cm-materials">
-              <div class="cm-section-tabs">
-                <span class="cm-tab on" data-tab="modules">modules</span>
-                <span class="cm-tab" data-tab="grades">grades</span>
-                <span class="cm-tab" data-tab="announcements">announcements</span>
-                <span class="cm-tab" data-tab="discussions">discussions</span>
-              </div>
-              <div class="cm-pane" data-pane="modules">loading…</div>
-              <div class="cm-pane" data-pane="grades" hidden></div>
-              <div class="cm-pane" data-pane="announcements" hidden></div>
-              <div class="cm-pane" data-pane="discussions" hidden></div>
-            </div>
-            <div class="cm-chat">
-              <div class="cm-chat-head">
-                <div>
-                  <div class="cm-chat-name">course chat</div>
-                  <div class="cm-chat-sub">grounded in your indexed materials</div>
-                </div>
-                <div class="cm-chat-stats"></div>
-              </div>
-              <div class="cm-chat-body"></div>
-              <form class="cm-chat-form">
-                <input class="cm-chat-input" type="text" placeholder="ask anything about this course…" autocomplete="off"/>
-                <button type="submit" class="btn primary" style="padding:10px 18px;">ask</button>
-              </form>
-            </div>
-          </div>
+    function inviteVerbFor(c){
+      const code = (c.code || '').toUpperCase();
+      if (code.includes('MPATC')) return 'understand';
+      if (code.includes('MPAVP')) return 'develop';
+      if (code.includes('MPADE')) return 'embody';
+      if (code.includes('MPAMB')) return 'figure out';
+      if (code.includes('PHIL')) return 'untangle';
+      if (code.includes('MATH') || code.includes('DS-')) return 'practice';
+      if (code.includes('ACE-') || code.includes('EXPOS')) return 'write about';
+      if (code.includes('ATPT')) return 'get certified on';
+      return 'understand';
+    }
+
+    function doorHtml(d){
+      const stateCls = d.state === 'weak' ? ' weak' : d.state === 'now' ? ' now' : '';
+      return `
+        <div class="door${stateCls}">
+          <div class="door-why">${esc(d.why || 'from your indexed material')}</div>
+          <div class="door-name">${esc(d.name)}</div>
+          <div class="door-frame">${esc(d.frame || '')}</div>
+          <div class="door-open">open this concept</div>
         </div>`;
-      document.body.appendChild(modalEl);
-
-      modalEl.addEventListener('click', e => { if (e.target === modalEl) closeCourseModal(); });
-      modalEl.querySelector('.em-close').addEventListener('click', closeCourseModal);
-      modalEl.querySelectorAll('.cm-tab').forEach(t => {
-        t.addEventListener('click', () => switchTab(t.dataset.tab));
-      });
-      modalEl.querySelector('.cm-chat-form').addEventListener('submit', e => {
-        e.preventDefault(); sendCourseChat();
-      });
-      document.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && modalEl.classList.contains('open')) closeCourseModal();
-      });
-      return modalEl;
     }
 
-    function switchTab(tab){
-      modalEl.querySelectorAll('.cm-tab').forEach(t => t.classList.toggle('on', t.dataset.tab === tab));
-      modalEl.querySelectorAll('.cm-pane').forEach(p => { p.hidden = p.dataset.pane !== tab; });
+    function trailChipHtml(t){
+      return `<span class="trail-chip">${esc(t.name)}<small>${esc(t.context || '')}</small></span>`;
     }
 
-    function closeCourseModal(){
-      if (modalEl) modalEl.classList.remove('open');
-      activeCourse = null;
-      chatHistory = [];
+    function footnoteText(fn){
+      const parts = [];
+      const k = fn.by_kind || {};
+      const kinds = Object.entries(k).filter(([, n]) => n > 0)
+        .sort(([, a], [, b]) => b - a)
+        .map(([kind, n]) => `<b>${n} ${esc(kind)}${n === 1 ? '' : 's'}</b>`);
+      parts.push(...kinds);
+      if (fn.graded_items) parts.push(`<b>${fn.graded_items} graded item${fn.graded_items === 1 ? '' : 's'}</b>`);
+      if (fn.chunks) parts.push(`<b>${fn.chunks} indexed passage${fn.chunks === 1 ? '' : 's'}</b>`);
+      if (parts.length === 0) return "I haven't indexed any material for this course yet — give the extractor a minute.";
+      return `I'm reading from ${parts.slice(0, -1).join(', ')}${parts.length > 1 ? ', and ' : ''}${parts.slice(-1)[0]}. Anything I tell you is a citation away from the source.`;
     }
 
-    async function openCourseModal(courseRow){
-      const m = ensureCourseModal();
+    function chatBubbleHtml(role, fromLabel, html, citations){
+      const cites = (citations || []).slice(0, 4).map(c =>
+        `<span class="cite" title="${esc((c.preview || '').slice(0, 140))}">${esc((c.title || 'source').slice(0,38))}</span>`
+      ).join('');
+      return `
+        <div class="chat-msg ${role}">
+          <div class="ch-from">${esc(fromLabel)}</div>
+          <div class="ch-bubble">${html}</div>
+          ${cites ? `<div class="citations">${cites}</div>` : ''}
+        </div>`;
+    }
+
+    async function openCourseDetail(courseRow){
       activeCourse = courseRow;
       chatHistory = [];
-      m.querySelector('.cm-code').textContent = parseCode(courseRow.code);
-      m.querySelector('.cm-title').textContent = courseRow.title;
-      const grade = courseRow.current_letter
-        ? `${courseRow.current_letter} (${(courseRow.current_pct || 0).toFixed(1)}%)`
-        : 'no grades yet';
-      m.querySelector('.cm-meta').innerHTML =
-        `<b>${esc(grade)}</b> · ${courseRow.grade_count} graded · ${courseRow.assignment_count} assignments · ${courseRow.module_count} modules` +
-        (courseRow.lms_url ? ` · <a href="${esc(courseRow.lms_url)}" target="_blank" style="color:var(--accent);text-decoration:none;">open in brightspace ↗</a>` : '');
-      m.querySelector('.cm-chat-body').innerHTML = `
-        <div class="cm-chat-msg agent">
-          <div class="cm-chat-from">course coach</div>
-          <div class="cm-chat-bubble">Hi! Ask me anything about <b>${esc(courseRow.title)}</b>. I'm grounded in the materials we've indexed for this course — lectures, readings, slides, syllabi. Try: <i>"what's the rubric for the final?"</i> or <i>"explain modus tollens"</i>.</div>
-        </div>`;
-      m.querySelector('.cm-chat-input').value = '';
-      switchTab('modules');
-      m.querySelectorAll('.cm-pane').forEach(p => { p.innerHTML = 'loading…'; });
-      m.classList.add('open');
-      setTimeout(() => m.querySelector('.cm-chat-input').focus(), 60);
+      const view = document.querySelector('.view[data-view="course-detail"]');
+      const body = view.querySelector('#cd-body');
+      const engageName = view.querySelector('#cd-engage-name');
+      const engageAction = view.querySelector('#cd-engage-action');
 
+      const code = parseCode(courseRow.code);
+      engageName.innerHTML = `${esc(code.toLowerCase())} <span style="color:var(--muted); margin:0 6px;">·</span> <span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(courseRow.title)}</span><span class="engage-status">&#9656; semantic layer</span>`;
+      engageAction.innerHTML = 'your readings, notes, psets, and lectures &middot; all in the conversation &middot; ask anything';
+
+      body.innerHTML = `
+        <div class="ci-wrap">
+          <div class="ci-main">
+            <div>
+              <span class="ci-back" data-back>← back to courses</span>
+              <div class="ci-head-lite">
+                <div class="ci-code">${esc(code)}</div>
+                <h2 class="ci-title">${esc(courseRow.title)}</h2>
+                <div class="ci-prof" id="ci-prof">loading…</div>
+              </div>
+            </div>
+            <div>
+              <div class="ci-invite">What do you want to <em>${esc(inviteVerbFor(courseRow))}</em> in ${esc(courseRow.title)} this week?</div>
+              <div class="ci-invite-sub" id="ci-invite-sub">Pulling the concepts most worth opening from your indexed materials…</div>
+            </div>
+            <div class="doors" id="ci-doors"><div class="em-loading" style="grid-column:1 / -1;">surfacing concepts…</div></div>
+            <div class="ci-trail" id="ci-trail" hidden>
+              <h5>// you've also been exploring</h5>
+              <div class="trail-row"></div>
+            </div>
+            <div class="ci-footnote" id="ci-footnote"></div>
+          </div>
+          <div class="chat-panel" id="ci-chat">
+            <div class="chat-head">
+              <div class="ch-glyph">&#9635;</div>
+              <div class="ch-name">
+                ${esc(code.toLowerCase())}
+                <small>course intelligence &middot; grounded in your material</small>
+              </div>
+              <div class="ch-status">&#9656; live</div>
+            </div>
+            <div class="chat-body" id="ci-chat-body"></div>
+            <div class="chat-suggest" id="ci-chat-suggest">
+              <span class="cs-label">// or ask</span>
+              <span class="cs" data-cs>what should i prioritize today?</span>
+              <span class="cs" data-cs>explain like i'm starting from zero</span>
+              <span class="cs" data-cs>where am i weakest in this course?</span>
+            </div>
+            <form class="chat-input-bar" id="ci-chat-form" style="cursor:text;">
+              <span class="cib-prompt">&gt;</span>
+              <input id="ci-chat-input" type="text" placeholder="ask anything · answers cite your material" autocomplete="off"
+                     style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
+              <span class="cib-hint">return</span>
+            </form>
+          </div>
+        </div>`;
+
+      // Switch into the view immediately so the user sees the shell
+      window.__dioSelect && window.__dioSelect('course-detail');
+
+      // Wire the back button, chat form, suggested-question chips
+      view.querySelector('[data-back]').addEventListener('click', () => {
+        window.__dioSelect && window.__dioSelect('course');
+      });
+      view.querySelector('#ci-chat-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const inp = view.querySelector('#ci-chat-input');
+        const q = inp.value.trim();
+        if (!q) return;
+        inp.value = '';
+        sendCourseChat(q);
+      });
+      view.querySelectorAll('[data-cs]').forEach(el => {
+        el.addEventListener('click', () => sendCourseChat(el.textContent.trim()));
+      });
+      setTimeout(() => view.querySelector('#ci-chat-input').focus(), 60);
+
+      // Initial chat greeting
+      const greeting = `Welcome. I have <b>${courseRow.module_count}</b> modules and the indexed materials for <b>${esc(courseRow.title)}</b>. Open one of the concept doors on the left — or ask me anything.`;
+      view.querySelector('#ci-chat-body').innerHTML = chatBubbleHtml('agent', `${code.toLowerCase()} · just now`, greeting, []);
+
+      // Fetch real detail + intelligence
       try {
         const r = await fetch('/api/courses/' + encodeURIComponent(courseRow.lms_id) + '/detail',
                               {credentials:'same-origin'});
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const data = await r.json();
-        renderModules(data);
-        renderGrades(data);
-        renderAnnouncements(data);
-        renderDiscussions(data);
-        const stats = m.querySelector('.cm-chat-stats');
-        if (stats){
-          stats.innerHTML = `<span class="pill">${data.chunk_count} chunks indexed</span>` +
-                            (data.concept_count ? `<span class="pill" style="margin-left:6px;">${data.concept_count} concepts</span>` : '');
+
+        const profParts = [];
+        if (courseRow.instructor) profParts.push(courseRow.instructor);
+        if (data.modules && data.modules[0]) profParts.push(`${data.modules.length} modules captured`);
+        view.querySelector('#ci-prof').textContent = profParts.join(' · ') || `${courseRow.grade_count} grades on record`;
+
+        const intel = data.intelligence || {};
+        const doors = intel.doors || [];
+        const doorsHost = view.querySelector('#ci-doors');
+        if (doors.length === 0){
+          doorsHost.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;">No concepts indexed yet for this course. Run a re-extract from sync.</div>`;
+        } else {
+          doorsHost.innerHTML = doors.map(doorHtml).join('');
+          view.querySelector('#ci-invite-sub').textContent =
+            `These ${doors.length} ideas are sitting in your indexed material right now. Open any of them and we'll go deep — your readings, lecture notes, and graded items are all in the conversation.`;
+          doorsHost.querySelectorAll('.door').forEach((el, i) => {
+            el.addEventListener('click', () => sendCourseChat(`Help me understand ${doors[i].name}.`));
+          });
         }
+
+        const trail = intel.trail || [];
+        if (trail.length > 0){
+          const trailEl = view.querySelector('#ci-trail');
+          trailEl.hidden = false;
+          trailEl.querySelector('.trail-row').innerHTML = trail.map(trailChipHtml).join('');
+          trailEl.querySelectorAll('.trail-chip').forEach((el, i) => {
+            el.addEventListener('click', () => sendCourseChat(`What do my materials say about ${trail[i].name}?`));
+          });
+        }
+
+        view.querySelector('#ci-footnote').innerHTML = footnoteText(intel.footnote || {});
       } catch (err){
-        m.querySelectorAll('.cm-pane').forEach(p => {
-          p.innerHTML = `<div style="color:var(--red);padding:18px;font-family:var(--mono);font-size:11px;">load failed: ${esc(err.message || err)}</div>`;
-        });
+        view.querySelector('#ci-doors').innerHTML =
+          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed: ${esc(err.message || err)}</div>`;
       }
     }
 
-    function renderModules(data){
-      const pane = modalEl.querySelector('.cm-pane[data-pane="modules"]');
-      const mods = data.modules || [];
-      const stand = data.standalone_assignments || [];
-      if (mods.length === 0 && stand.length === 0){
-        pane.innerHTML = `<div class="cm-empty">no modules captured yet — try a brightspace re-sync</div>`;
-        return;
-      }
-      let html = '';
-      mods.forEach(m => {
-        html += `<details class="cm-module" open>
-          <summary><span class="cm-module-title">${esc(m.title)}</span><span class="cm-module-count">${m.item_count} item${m.item_count === 1 ? '' : 's'}</span></summary>
-          <div class="cm-items">${(m.items || []).map(itemRow).join('')}</div>
-        </details>`;
-      });
-      if (stand.length > 0){
-        html += `<details class="cm-module">
-          <summary><span class="cm-module-title">standalone assignments</span><span class="cm-module-count">${stand.length}</span></summary>
-          <div class="cm-items">${stand.map(itemRow).join('')}</div>
-        </details>`;
-      }
-      pane.innerHTML = html;
-    }
-
-    function itemRow(it){
-      const kindLbl = it.kind === 'LMSAssignment' ? 'asg' :
-                      it.kind === 'LMSResource' ? (it.material_kind || 'doc') : 'item';
-      const due = it.due_date ? ` <span class="cm-item-due">due ${esc(fmtDue(it.due_date))}</span>` : '';
-      const pts = it.points ? ` <span class="cm-item-pts">${esc(it.points)}pt</span>` : '';
-      const chunks = it.chunk_count > 0 ? ` <span class="cm-item-chunks">${it.chunk_count} chunks</span>` : '';
-      const titleHtml = esc(it.title || '(untitled)');
-      const linkOpen = it.html_url
-        ? `<a class="cm-item" href="${esc(it.html_url)}" target="_blank" rel="noopener">`
-        : `<div class="cm-item">`;
-      const linkClose = it.html_url ? `</a>` : `</div>`;
-      return `${linkOpen}
-        <span class="cm-item-kind">${esc(kindLbl)}</span>
-        <span class="cm-item-title">${titleHtml}</span>
-        ${pts}${due}${chunks}
-      ${linkClose}`;
-    }
-
-    function renderGrades(data){
-      const pane = modalEl.querySelector('.cm-pane[data-pane="grades"]');
-      const g = data.grades || [];
-      if (g.length === 0){ pane.innerHTML = `<div class="cm-empty">no grades posted yet</div>`; return; }
-      pane.innerHTML = g.map(x => {
-        const pe = x.earned, pp = x.possible;
-        const pctOne = pp ? Math.round((parseFloat(pe) / parseFloat(pp)) * 100) : null;
-        return `
-          <div class="cm-grade-row">
-            <div class="cm-grade-item">${esc(x.item || '(item)')}</div>
-            <div class="cm-grade-score">${esc(pe ?? '—')}/${esc(pp ?? '—')}${pctOne != null ? ' <small>(' + pctOne + '%)</small>' : ''}</div>
-            <div class="cm-grade-letter">${esc(x.letter || '—')}</div>
-          </div>`;
-      }).join('');
-    }
-
-    function renderAnnouncements(data){
-      const pane = modalEl.querySelector('.cm-pane[data-pane="announcements"]');
-      const a = data.announcements || [];
-      if (a.length === 0){ pane.innerHTML = `<div class="cm-empty">no announcements</div>`; return; }
-      pane.innerHTML = a.map(x => `
-        <div class="cm-ann">
-          <div class="cm-ann-head"><b>${esc(x.title)}</b><span class="cm-ann-ts">${esc(relativeTime(x.posted_at))}</span></div>
-          <div class="cm-ann-body">${esc((x.body_plain || '').slice(0, 600))}</div>
-        </div>`).join('');
-    }
-
-    function renderDiscussions(data){
-      const pane = modalEl.querySelector('.cm-pane[data-pane="discussions"]');
-      const d = data.discussions || [];
-      if (d.length === 0){ pane.innerHTML = `<div class="cm-empty">no discussions captured</div>`; return; }
-      pane.innerHTML = d.map(x => `
-        <a class="cm-disc" href="${esc(x.html_url || '#')}" target="_blank">
-          <b>${esc(x.title || '(discussion)')}</b>
-          <span class="cm-ann-ts">${esc(relativeTime(x.posted_at))}</span>
-        </a>`).join('');
-    }
-
-    async function sendCourseChat(){
+    async function sendCourseChat(question){
       if (!activeCourse) return;
-      const input = modalEl.querySelector('.cm-chat-input');
-      const q = input.value.trim();
-      if (!q) return;
-      input.value = '';
-      const body = modalEl.querySelector('.cm-chat-body');
-      const userMsg = document.createElement('div');
-      userMsg.className = 'cm-chat-msg user';
-      userMsg.innerHTML = `<div class="cm-chat-from">you</div><div class="cm-chat-bubble">${esc(q)}</div>`;
-      body.appendChild(userMsg);
-      const pending = document.createElement('div');
-      pending.className = 'cm-chat-msg agent';
-      pending.innerHTML = `<div class="cm-chat-from">course coach</div><div class="cm-chat-bubble"><span class="blink">thinking…</span></div>`;
-      body.appendChild(pending);
+      const view = document.querySelector('.view[data-view="course-detail"]');
+      const code = parseCode(activeCourse.code);
+      const body = view.querySelector('#ci-chat-body');
+
+      body.insertAdjacentHTML('beforeend', chatBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
+      const pendingId = 'ci-pending-' + Date.now();
+      body.insertAdjacentHTML('beforeend', `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">${esc(code.toLowerCase())} · thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
       body.scrollTop = body.scrollHeight;
-      chatHistory.push({role:'user', content:q});
+      chatHistory.push({role:'user', content:question});
+
       try {
         const r = await fetch('/api/courses/' + encodeURIComponent(activeCourse.lms_id) + '/chat', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           credentials: 'same-origin',
-          body: JSON.stringify({question: q, history: chatHistory, top_k: 8}),
+          body: JSON.stringify({question, history: chatHistory, top_k: 8}),
         });
         if (!r.ok){ throw new Error('HTTP ' + r.status + ': ' + (await r.text()).slice(0,200)); }
         const data = await r.json();
         chatHistory.push({role:'assistant', content:data.answer});
-        const cites = (data.citations || []).slice(0, 4).map(c =>
-          `<span class="cm-cite" title="${esc((c.preview || '').slice(0, 120))}">${esc(c.title || 'source')} · ${esc(c.score)}</span>`).join('');
-        pending.innerHTML = `
-          <div class="cm-chat-from">course coach · ${data.context_used} sources</div>
-          <div class="cm-chat-bubble">${esc(data.answer).replace(/\n/g,'<br/>')}</div>
-          ${cites ? '<div class="cm-cites">' + cites + '</div>' : ''}`;
+        const pending = view.querySelector('#' + pendingId);
+        if (pending){
+          const ansHtml = esc(data.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
+          pending.outerHTML = chatBubbleHtml('agent',
+            `${code.toLowerCase()} · ${data.context_used} source${data.context_used === 1 ? '' : 's'}`,
+            ansHtml, data.citations || []);
+        }
       } catch (err){
-        pending.innerHTML = `<div class="cm-chat-from">course coach</div><div class="cm-chat-bubble" style="color:var(--red);">${esc(err.message || err)}</div>`;
+        const pending = view.querySelector('#' + pendingId);
+        if (pending){
+          pending.outerHTML = chatBubbleHtml('agent', `${code.toLowerCase()}`,
+            `<span style="color:var(--red);">${esc(err.message || err)}</span>`, []);
+        }
       }
       body.scrollTop = body.scrollHeight;
+    }
+
+    function nowHM(){
+      const d = new Date();
+      return d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(' ', '').toLowerCase();
     }
   })();
 </script>
@@ -4203,6 +4207,255 @@
     color: var(--fg); outline: none;
   }
   .cm-modal .cm-chat-input:focus{ border-color: var(--accent); }
+
+  /* ============ Course intelligence — semantic-layer view ============ */
+  .course-card{ cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+  .course-card:hover{
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .course-card .cc-open{
+    font-family: var(--mono); font-size: 9px;
+    color: var(--muted-2); letter-spacing: 0.16em;
+    text-transform: uppercase;
+    margin-top: 4px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .course-card:hover .cc-open{ color: var(--accent); }
+  .course-card .cc-open::after{ content: "→"; }
+
+  .view[data-view="course-detail"] .view-body{
+    padding: 0; min-height: 0;
+  }
+  .ci-wrap{
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    flex: 1; min-height: 0;
+  }
+  @media (max-width: 980px){ .ci-wrap{ grid-template-columns: 1fr; } }
+  .ci-main{
+    overflow-y: auto;
+    padding: 28px 44px 40px;
+    display: flex; flex-direction: column;
+    gap: 28px;
+    min-width: 0; min-height: 0;
+  }
+  .ci-back{
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono);
+    font-size: 10px; color: var(--muted);
+    letter-spacing: 0.14em; text-transform: uppercase;
+    cursor: pointer;
+    margin-bottom: 12px;
+    width: max-content;
+  }
+  .ci-back:hover{ color: var(--accent); }
+  .ci-head-lite{
+    display: flex; flex-direction: column;
+    gap: 4px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ci-head-lite .ci-code{
+    font-family: var(--mono); font-size: 10.5px;
+    color: var(--accent); letter-spacing: 0.16em; font-weight: 700;
+  }
+  .ci-head-lite .ci-title{
+    font-family: var(--body);
+    font-weight: 700;
+    font-size: 24px;
+    letter-spacing: -0.012em;
+    line-height: 1.15;
+    color: var(--fg);
+    margin: 2px 0;
+  }
+  .ci-head-lite .ci-prof{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .ci-invite{
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: 28px;
+    line-height: 1.28;
+    letter-spacing: -0.012em;
+    color: var(--fg);
+    max-width: 28ch;
+  }
+  .ci-invite em{
+    font-style: italic;
+    font-weight: 500;
+    color: var(--accent);
+  }
+  .ci-invite-sub{
+    font-family: var(--body);
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 10px;
+    max-width: 60ch;
+    line-height: 1.6;
+  }
+
+  .doors{
+    display: grid; grid-template-columns: repeat(2, 1fr);
+    gap: 14px;
+  }
+  @media (max-width: 1280px){ .doors{ grid-template-columns: 1fr; } }
+  .door{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 20px 22px 18px;
+    display: flex; flex-direction: column;
+    gap: 9px;
+    cursor: pointer;
+    position: relative;
+    transition: border-color .15s, background .15s, transform .15s;
+    text-decoration: none;
+  }
+  .door:hover{
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 4%, var(--panel));
+    transform: translateY(-1px);
+  }
+  .door .door-why{
+    font-family: var(--mono);
+    font-size: 9.5px; color: var(--muted);
+    letter-spacing: 0.16em; text-transform: uppercase;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .door .door-why::before{
+    content: ""; width: 6px; height: 6px;
+    background: var(--accent); border-radius: 50%;
+    display: inline-block;
+  }
+  .door.weak .door-why{ color: var(--red); }
+  .door.weak .door-why::before{ background: var(--red); }
+  .door.now .door-why{ color: var(--accent); }
+  .door .door-name{
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 22px;
+    letter-spacing: -0.012em;
+    line-height: 1.18;
+    color: var(--fg);
+  }
+  .door .door-frame{
+    font-family: var(--body);
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--fg-dim);
+  }
+  .door .door-open{
+    margin-top: 4px;
+    font-family: var(--mono); font-size: 10px;
+    color: var(--accent); letter-spacing: 0.16em; text-transform: uppercase;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .door .door-open::after{ content: "→"; font-size: 14px; }
+  .door.weak .door-open{ color: var(--red); }
+  .door.weak{ border-color: color-mix(in oklab, var(--red) 35%, var(--line)); }
+
+  .ci-trail{ display: flex; flex-direction: column; gap: 10px; }
+  .ci-trail h5{
+    margin: 0; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
+    font-weight: 500;
+  }
+  .trail-row{ display: flex; gap: 8px; flex-wrap: wrap; }
+  .trail-chip{
+    display: inline-flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line); background: var(--panel);
+    padding: 6px 11px;
+    font-family: var(--body); font-size: 12.5px; color: var(--fg-dim);
+    cursor: pointer;
+  }
+  .trail-chip:hover{
+    border-color: var(--accent); color: var(--accent);
+    background: var(--violet-tint);
+  }
+  .trail-chip small{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted-2); letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .ci-footnote{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.6;
+    border-top: 1px dashed var(--line);
+    padding-top: 14px;
+    max-width: 64ch;
+  }
+  .ci-footnote b{
+    color: var(--fg-dim);
+    font-weight: 500;
+    font-style: normal;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+  }
+
+  /* Chat panel inside course-detail — reuses existing .chat-panel + .chat-msg
+     styles, adds the input-bar + suggest patterns from the v4(1) mockup. */
+  .view[data-view="course-detail"] .chat-panel{
+    border-left: 1px solid var(--line);
+    border-top: none; border-right: none; border-bottom: none;
+    background: var(--bg); min-height: 0;
+  }
+  .chat-suggest{
+    padding: 10px 14px 8px;
+    border-top: 1px dashed var(--line);
+    display: flex; flex-wrap: wrap; gap: 6px;
+  }
+  .chat-suggest .cs-label{
+    font-family: var(--mono); font-size: 9px;
+    color: var(--muted-2); letter-spacing: 0.14em; text-transform: uppercase;
+    width: 100%;
+  }
+  .chat-suggest .cs{
+    font-family: var(--body); font-size: 11.5px;
+    border: 1px solid var(--line-2);
+    padding: 5px 10px;
+    color: var(--muted); cursor: pointer;
+    background: var(--panel);
+  }
+  .chat-suggest .cs:hover{
+    background: var(--violet-tint);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .chat-input-bar{
+    border-top: 1px solid var(--line);
+    padding: 11px 14px;
+    display: flex; align-items: center; gap: 10px;
+    background: var(--bg-2);
+  }
+  .chat-input-bar .cib-prompt{
+    color: var(--accent); font-weight: 700; font-family: var(--mono); font-size: 14px;
+  }
+  .chat-input-bar .cib-hint{
+    font-family: var(--mono); font-size: 9px; color: var(--muted-2);
+    letter-spacing: 0.12em; text-transform: uppercase;
+    border: 1px solid var(--line); padding: 3px 7px;
+  }
+  .chat-msg .citations{ display: flex; flex-wrap: wrap; gap: 4px; }
+  .chat-msg .cite{
+    display: inline-flex; align-items: center; gap: 4px;
+    font-family: var(--mono);
+    font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
+    border: 1px solid var(--line-2);
+    padding: 2px 7px;
+    color: var(--accent); cursor: pointer;
+    background: var(--panel); font-weight: 600;
+  }
+  .chat-msg .cite:hover{ background: var(--violet-tint); border-color: var(--accent); }
+  .chat-msg .cite::before{ content: "§"; opacity: 0.7; }
 </style>
 </body>
 </html>
