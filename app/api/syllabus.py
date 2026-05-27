@@ -46,14 +46,21 @@ have no chunks yet."""
         raise HTTPException(401, "Not authenticated")
 
     graph = get_student_graph(email)
+    # Path: (course)-[:HAS_MODULE*]->(:LMSModule)-[:HAS_ITEM]->(:LMSResource).
+    # The CourseAgent writer hangs resources off modules via HAS_ITEM,
+    # NOT HAS_RESOURCE — the previous query matched nothing for every
+    # student.  Detection: title contains 'syllabus' OR kind /
+    # material_kind is 'syllabus' (set by SyllabusDetector — see
+    # app/sync/syllabus_detector_graph.py).
     result = graph.query(
         """
         MATCH (c:LMSCourse {student_email: $email})
-        OPTIONAL MATCH (c)-[:HAS_RESOURCE|HAS_MODULE*1..3]->(r:LMSResource)
+        OPTIONAL MATCH (c)-[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r:LMSResource)
         WITH c, r
         WHERE r IS NOT NULL
-          AND (toLower(r.title) CONTAINS 'syllabus'
-               OR toLower(coalesce(r.kind, '')) = 'syllabus')
+          AND (toLower(coalesce(r.title, '')) CONTAINS 'syllabus'
+               OR toLower(coalesce(r.kind, '')) = 'syllabus'
+               OR toLower(coalesce(r.material_kind, '')) = 'syllabus')
         OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
         RETURN c.lms_id AS course_lms_id, c.title AS course_title,
                c.code AS course_code, c.color AS course_color,
@@ -62,7 +69,9 @@ have no chunks yet."""
                r.summary AS summary,
                coalesce(r.resource_type, r.type) AS file_type,
                coalesce(r.material_kind, r.kind) AS kind, r.url AS url,
-               count(ch) AS chunk_count
+               count(ch) AS chunk_count,
+               coalesce(r.detection_method, '') AS detection_method,
+               coalesce(r.detection_confidence, 0) AS detection_confidence
         ORDER BY c.title, r.title
         """,
         {"email": email},
@@ -70,15 +79,18 @@ have no chunks yet."""
 
     cards = []
     for row in result.result_set:
+        chunks = int(row[10] or 0)
         cards.append({
             "resource_id": row[4],
-            "title": row[6] or "Syllabus",
-            "summary": row[7] or "",
-            "file_type": row[8] or "",
-            "kind": row[9] or "syllabus",
-            "url": row[10] or "",
-            "chunk_count": int(row[11] or 0),
-            "has_text": (row[11] or 0) > 0,
+            "title": row[5] or "Syllabus",
+            "summary": row[6] or "",
+            "file_type": row[7] or "",
+            "kind": row[8] or "syllabus",
+            "url": row[9] or "",
+            "chunk_count": chunks,
+            "has_text": chunks > 0,
+            "detection_method": row[11] or "",
+            "detection_confidence": float(row[12] or 0),
             "course": {
                 "lms_id": row[0],
                 "title": row[1],

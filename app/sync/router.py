@@ -92,3 +92,20 @@ async def trigger_study_coach(request: Request, background_tasks: BackgroundTask
     from app.sync.study_coach_graph import enqueue_study_coach
     background_tasks.add_task(enqueue_study_coach, email, horizon_days)
     return {"queued": True, "student_email": email, "horizon_days": horizon_days}
+
+
+@router.post("/detect-syllabi")
+async def trigger_detect_syllabi(request: Request, background_tasks: BackgroundTasks,
+                                 student_email: str | None = None,
+                                 use_llm: bool = False):
+    """Spawn SyllabusDetector LangGraph for the caller (or specified student).
+    Heuristic cascade (title → module → filename → position [→ optional LLM])
+    over every :LMSResource; persists kind='syllabus' on the winner per course.
+    Unblocks /syllabus/list which would otherwise show "no syllabus detected"
+    for courses whose syllabus lives under a non-obvious module name."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.sync.syllabus_detector_graph import enqueue_syllabus_detector
+    background_tasks.add_task(enqueue_syllabus_detector, email, use_llm=use_llm)
+    return {"queued": True, "student_email": email, "use_llm": use_llm}

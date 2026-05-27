@@ -238,6 +238,7 @@ async def fetch_courses(state: State) -> dict[str, Any]:
     from app.lms_config import lms_for_university
     from app.sync.content_extractor_graph import enqueue_content_extractor
     from app.sync.study_coach_graph import enqueue_study_coach
+    from app.sync.syllabus_detector_graph import enqueue_syllabus_detector
 
     email = state["student_email"]
     domain = state.get("university_domain") or email.split("@", 1)[-1]
@@ -287,18 +288,32 @@ async def fetch_courses(state: State) -> dict[str, Any]:
             "trace": _trace("fetch_courses", f"failed: {e}"),
         }
 
-    # Fire-and-forget follow-ups. ContentExtractor downloads + Qwen-processes
-    # every resource (slow, can take 10+ min). StudyCoach runs after a delay
-    # so concepts have time to populate; if extractor isn\'t done by then,
-    # coach still runs but with whatever concepts exist (and re-runs on demand).
-    async def _content_then_coach():
+    # Fire-and-forget follow-ups. Order matters:
+    #   1. SyllabusDetector (fast, ~5s) — heuristic kind='syllabus' tagging
+    #      so the dashboard syllabus tab populates immediately, before the
+    #      slow extractor finishes.
+    #   2. ContentExtractor (slow, can take 10+ min) — downloads + chunks +
+    #      Qwen-classifies every resource.
+    #   3. StudyCoach — needs :LMSConcept rows from the extractor.
+    async def _detect_then_extract_then_coach():
+        try:
+            await enqueue_syllabus_detector(email, use_llm=False)
+        except Exception:
+            pass  # defensive; enqueue already swallows
         try:
             await enqueue_content_extractor(student_email=email)
         finally:
-            await _asyncio.sleep(60)  # give Qwen a head-start
+            # After extractor populates :LMSChunk, re-run the detector with
+            # use_llm=True so courses that had no title/module/filename
+            # signal can be classified from chunk text.
+            try:
+                await enqueue_syllabus_detector(email, use_llm=True)
+            except Exception:
+                pass
+            await _asyncio.sleep(60)
             await enqueue_study_coach(student_email=email)
 
-    _asyncio.create_task(_content_then_coach())
+    _asyncio.create_task(_detect_then_extract_then_coach())
 
     return {
         "trace": _trace("fetch_courses",
