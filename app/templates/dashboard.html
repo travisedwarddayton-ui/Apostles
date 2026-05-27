@@ -3849,6 +3849,55 @@ async function brightspaceOpenCourse(lmsId) {
     }
 }
 
+
+
+// Jump from the course drill-down to the dedicated syllabus viewer
+// (the one with the inline PDF render + Qwen chat panel).  We reuse
+// the existing sylInit() flow by switching to the Syllabus agent and
+// then invoking sylOpen() with the right resource_id.
+async function brightspaceOpenSyllabus(resourceId, courseTitle, courseCode) {
+    try {
+        const sylBtn = document.querySelector('[data-agent="syllabus_agent"]');
+        if (sylBtn) switchAgent(sylBtn);
+        setTimeout(() => {
+            if (typeof sylOpen === 'function') {
+                sylOpen(resourceId, courseTitle, courseCode);
+            } else {
+                window.location.hash = `#syllabus/${encodeURIComponent(resourceId)}`;
+            }
+        }, 80);
+    } catch (e) { /* swallow — fall back to no-op */ }
+}
+
+// Per-course re-sync — kicks off the LangGraph chain just for THIS
+// course.  Idempotent (SyllabusDetector clears its own prior tags;
+// CourseAgent SET-style writes upsert).
+async function brightspaceResyncCourse(lmsId, btn) {
+    if (!btn) return;
+    btn.disabled = true;
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i class="ph-duotone ph-circle-notch brightspace-spin"></i> Queuing…';
+    try {
+        // Fire detector + extractor concurrently. Detector is fast (~5s)
+        // so it'll likely return before the page is re-fetched.
+        await Promise.all([
+            fetch(`/api/sync/detect-syllabi`, { method: 'POST' }),
+            fetch(`/api/sync/extract-content?course_lms_id=${encodeURIComponent(lmsId)}`, { method: 'POST' }),
+        ]);
+        btn.innerHTML = '<i class="ph-duotone ph-check"></i> Queued';
+        // Auto-refresh after a beat so detector results appear without
+        // needing a manual reload.
+        setTimeout(() => {
+            if (brightspaceActiveCourse === lmsId) brightspaceOpenCourse(lmsId);
+            btn.innerHTML = orig;
+            btn.disabled = false;
+        }, 6000);
+    } catch (e) {
+        btn.innerHTML = '<i class="ph-duotone ph-warning"></i> Failed';
+        setTimeout(() => { btn.innerHTML = orig; btn.disabled = false; }, 4000);
+    }
+}
+
 async function brightspaceExtract(lmsId) {
     const btn = event.target;
     btn.disabled = true;
@@ -3867,10 +3916,31 @@ async function brightspaceExtract(lmsId) {
 }
 
 function brightspaceRenderTree(data) {
-    const { course, modules, standalone_assignments } = data;
+    const { course, modules, standalone_assignments, counts } = data;
+    const c = counts || {};
+    const pill = (icon, label, n) => `<span class="brightspace-count-pill" title="${esc(label)}"><i class="ph-duotone ph-${icon}"></i> ${n}</span>`;
     let html = `<div class="brightspace-tree-header" style="border-left-color:${course.color || '#4A90D9'};">
-        <div class="brightspace-tree-course-title">${esc(course.title)}</div>
-        ${course.code ? `<div class="brightspace-tree-course-meta">${esc(course.code)}${course.term ? ' · ' + esc(course.term) : ''}</div>` : ''}
+        <div class="brightspace-tree-header-row">
+            <div>
+                <div class="brightspace-tree-course-title">${esc(course.title)}</div>
+                ${course.code ? `<div class="brightspace-tree-course-meta">${esc(course.code)}${course.term ? ' · ' + esc(course.term) : ''}${course.instructor ? ' · ' + esc(course.instructor) : ''}</div>` : ''}
+            </div>
+            <button class="brightspace-resync-btn" onclick="brightspaceResyncCourse(${attrJs(course.lms_id)}, this)" title="Re-run CourseAgent + SyllabusDetector + ContentExtractor for this course">
+                <i class="ph-duotone ph-arrows-clockwise"></i> Re-sync
+            </button>
+        </div>
+        <div class="brightspace-count-strip">
+            ${pill('folders',         'Modules',        c.modules         || 0)}
+            ${pill('clipboard-text',  'Assignments',    c.assignments     || 0)}
+            ${pill('files',           'Resources',      c.resources       || 0)}
+            ${pill('megaphone',       'Announcements',  c.announcements   || 0)}
+            ${pill('chats-circle',    'Discussions',    c.discussions     || 0)}
+            ${pill('chart-bar',       'Grades',         c.grades          || 0)}
+            ${pill('calendar',        'Calendar events',c.calendar_events || 0)}
+            ${pill('exam',            'Quizzes',        c.quizzes         || 0)}
+            ${pill('file-text',       'Syllabus',       c.has_syllabus ? 1 : 0)}
+            ${pill('cube',            'Extracted chunks',c.chunks         || 0)}
+        </div>
     </div>`;
 
     // Modules
@@ -3983,19 +4053,34 @@ function brightspaceRenderTree(data) {
             </div>`).join('')
     );
 
-    // Syllabus
-    if (syllabus && (syllabus.html || syllabus.text)) {
+    // Syllabus — uses the LMSResource SyllabusDetector tagged, opens the
+    // dedicated /syllabus/{id} viewer (inline PDF + Qwen chat) so the
+    // student can drill in without leaving the dashboard.
+    if (syllabus && syllabus.resource_id) {
+        const conf = (syllabus.detection_confidence || 0);
+        const confPct = Math.round(conf * 100);
+        const methodLabel = syllabus.detection_method
+            ? `detected via ${esc(syllabus.detection_method)} · ${confPct}% confidence`
+            : 'detected by title';
+        const chunksLabel = syllabus.chunk_count > 0
+            ? `${syllabus.chunk_count} chunk${syllabus.chunk_count !== 1 ? 's' : ''} extracted`
+            : 'PDF render (no extraction yet)';
         html += `
-            <div class="brightspace-module">
+            <div class="brightspace-module brightspace-module-open">
                 <div class="brightspace-module-title" onclick="this.parentElement.classList.toggle('brightspace-module-open')">
                     <i class="ph-duotone ph-caret-right brightspace-caret"></i>
                     <i class="ph-duotone ph-file-text" style="margin-right:6px;"></i>
                     Syllabus
                 </div>
                 <div class="brightspace-module-assignments" style="padding:12px;">
-                    ${syllabus.html
-                        ? `<div style="font-size:13px;color:#333;">${syllabus.html}</div>`
-                        : `<pre style="font-size:12px;color:#333;white-space:pre-wrap;">${esc(syllabus.text || '')}</pre>`}
+                    <div class="brightspace-syllabus-card" onclick="brightspaceOpenSyllabus(${attrJs(syllabus.resource_id)}, ${attrJs(course.title)}, ${attrJs(course.code || '')})">
+                        <div class="brightspace-syllabus-icon"><i class="ph-duotone ph-file-pdf"></i></div>
+                        <div class="brightspace-syllabus-body">
+                            <div class="brightspace-syllabus-title">${esc(syllabus.title || 'Syllabus')}</div>
+                            <div class="brightspace-syllabus-meta">${methodLabel} · ${chunksLabel}</div>
+                        </div>
+                        <div class="brightspace-syllabus-cta"><i class="ph-duotone ph-arrow-square-out"></i></div>
+                    </div>
                 </div>
             </div>`;
     }

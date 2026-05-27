@@ -135,6 +135,16 @@ async def get_courses(request: Request):
 
 @router.get("/brightspace/course/{lms_id}")
 async def get_course_detail(lms_id: str, request: Request):
+    """Return everything the LangGraph chain has captured for one course:
+      - course meta (incl SyllabusDetector tag if any)
+      - per-module item list (resources via the CORRECT HAS_ITEM rel)
+      - standalone assignments
+      - announcements / discussions / grades / calendar events
+      - syllabus card (the LMSResource SyllabusDetector chose)
+      - extraction state per resource (chunk_count, processed_at)
+      - rollup counts so the UI can render header pills
+    The dashboard's drill-down panel consumes this in one round-trip.
+    """
     student_email = _require_student(request)
     graph = get_student_graph(student_email)
     r = graph.query("""
@@ -142,27 +152,25 @@ async def get_course_detail(lms_id: str, request: Request):
         RETURN c.lms_id AS lms_id, c.title AS title, c.code AS code,
                c.term AS term, c.instructor AS instructor,
                c.color AS color, c.lms_url AS lms_url, c.credits AS credits
-        """, {"email": student_email, "lms_id": lms_id}).result_set[0]
+        """, {"email": student_email, "lms_id": lms_id}).result_set
     if not r:
         raise HTTPException(404, "Course not found")
-    # Pre-existing off-by-one: RETURN has 8 cols (r[0..7]); r[8] was OOR.
-    course = {"lms_id": r[0], "title": r[1], "code": r[2],
-              "term": r[3], "instructor": r[4],
-              "color": r[5] or "#4A90D9", "lms_url": r[6],
-              "credits": r[7]}
+    r0 = r[0]
+    course = {"lms_id": r0[0], "title": r0[1], "code": r0[2],
+              "term": r0[3], "instructor": r0[4],
+              "color": r0[5] or "#4A90D9", "lms_url": r0[6],
+              "credits": r0[7]}
 
-    # Pre-compute concept count per assignment via a sub-query so we can
-    # render a "RAG-ready" indicator without a per-row round-trip.
-    # Canvas crawler wires modules to assignments via HAS_ITEM (matches
-    # the module_items API surface).  Older crawls may also have
-    # HAS_ASSIGNMENT — accept both.
-    # FalkorDB-compatible: explicit dual OPTIONAL MATCH instead of rel-type
-    # alternation in one expression.
+    # Per-module roll-up. Writers (agents/src/course-graph/_persist.ts):
+    #   (c:LMSCourse)-[:HAS_MODULE]->(m:LMSModule)-[:HAS_ITEM]->(:LMSResource)
+    #   (c:LMSCourse)-[:HAS_MODULE]->(m:LMSModule)-[:HAS_ITEM]->(:LMSAssignment)
+    # Resources count their chunks so the UI can show extraction progress.
     mod_result = graph.query("""
         MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_MODULE]->(m:LMSModule)
         OPTIONAL MATCH (m)-[:HAS_ITEM]->(a:LMSAssignment)
         OPTIONAL MATCH (a)-[:MENTIONS]->(k:LMSConcept)
-        WITH m, a, count(DISTINCT k) AS concept_count ORDER BY a.due_date ASC
+        WITH m, a, count(DISTINCT k) AS a_concept_count
+        ORDER BY a.due_date ASC
         WITH m, collect(
             CASE WHEN a IS NOT NULL THEN {
                 lms_id: a.lms_id, title: a.title, due_date: a.due_date,
@@ -173,22 +181,24 @@ async def get_course_detail(lms_id: str, request: Request):
                 submission_score: a.submission_score,
                 submission_workflow: a.submission_workflow,
                 completed_at: a.completed_at,
-                concept_count: concept_count
+                concept_count: a_concept_count
             } END
         ) AS assignments
-        OPTIONAL MATCH (m)-[:HAS_RESOURCE]->(r:LMSResource)
-        OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
-        WITH m, assignments, r, count(DISTINCT ch) AS chunk_count
-        ORDER BY r.title ASC
+        OPTIONAL MATCH (m)-[:HAS_ITEM]->(res:LMSResource)
+        OPTIONAL MATCH (res)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WITH m, assignments, res, count(DISTINCT ch) AS chunk_count
+        ORDER BY res.title ASC
         WITH m, assignments, collect(
-            CASE WHEN r IS NOT NULL THEN {
-                resource_id: r.resource_id,
-                title: r.title,
-                resource_type: r.resource_type,
-                url: r.url,
-                material_kind: r.material_kind,
-                processed_at: r.processed_at,
-                process_error: r.process_error,
+            CASE WHEN res IS NOT NULL THEN {
+                resource_id: res.resource_id,
+                title: res.title,
+                resource_type: res.resource_type,
+                url: res.url,
+                material_kind: coalesce(res.material_kind, res.kind),
+                detection_method: res.detection_method,
+                detection_confidence: res.detection_confidence,
+                processed_at: res.processed_at,
+                process_error: res.process_error,
                 chunk_count: chunk_count
             } END
         ) AS resources
@@ -207,8 +217,9 @@ async def get_course_detail(lms_id: str, request: Request):
             "resources": row[6],
         })
 
-    # FalkorDB doesn't support Neo4j-5 EXISTS{} subqueries — replace with
-    # OPTIONAL MATCH + WHERE count = 0 to find assignments not in any module.
+    # Standalone assignments — those hung directly off the course, not under
+    # any module. (NYU D2L: nearly all assignments are standalone via
+    # HAS_ASSIGNMENT; some Canvas/D2L courses nest them via HAS_ITEM.)
     standalone_result = graph.query("""
         MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
         OPTIONAL MATCH (m:LMSModule)-[:HAS_ITEM]->(a)
@@ -242,8 +253,6 @@ async def get_course_detail(lms_id: str, request: Request):
             "concept_count": row[12],
         })
 
-    # Drill-down: every node type the CourseAgent ingested. Each is its own
-    # collection so the UI can render collapsible sections without re-querying.
     ann_r = graph.query(
         "MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_ANNOUNCEMENT]->(a:LMSAnnouncement) "
         "RETURN a.lms_id AS lms_id, a.title AS title, a.body AS body, "
@@ -295,8 +304,16 @@ async def get_course_detail(lms_id: str, request: Request):
         for r in cal_r.result_set
     ]
 
+    # Quizzes — modules sometimes carry LMSQuiz via HAS_ITEM; the
+    # CourseAgent doesn't currently write any HAS_QUIZ edges. Look in
+    # both places for forward-compat.
     quiz_r = graph.query(
-        "MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_QUIZ]->(q:LMSQuiz) "
+        "MATCH (c:LMSCourse {lms_id: $lms_id}) "
+        "OPTIONAL MATCH (c)-[:HAS_QUIZ]->(q1:LMSQuiz) "
+        "OPTIONAL MATCH (c)-[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(q2:LMSQuiz) "
+        "WITH collect(DISTINCT q1) + collect(DISTINCT q2) AS qs "
+        "UNWIND qs AS q "
+        "WITH DISTINCT q WHERE q IS NOT NULL "
         "RETURN q.lms_id AS lms_id, q.title AS title, q.due_date AS due_date, "
         "       q.start_date AS start_date, q.attempts_allowed AS attempts_allowed, "
         "       q.time_limit_min AS time_limit_min, q.points_possible AS points_possible "
@@ -309,16 +326,50 @@ async def get_course_detail(lms_id: str, request: Request):
         for r in quiz_r.result_set
     ]
 
+    # Syllabus card — first :LMSResource tagged kind='syllabus' (set by
+    # SyllabusDetector). Includes its chunk count so the UI knows whether
+    # /api/syllabus/{id}/text will return extracted text or fall back to
+    # inline-PDF render.
     syl_r = graph.query(
-        "MATCH (c:LMSCourse {lms_id: $lms_id}) "
-        "RETURN c.syllabus_html AS html, c.syllabus_text AS text, c.syllabus_fetched_at AS fetched_at",
+        """
+        MATCH (c:LMSCourse {lms_id: $lms_id})-[:HAS_MODULE*1..3]->(:LMSModule)
+              -[:HAS_ITEM]->(res:LMSResource)
+        WHERE toLower(coalesce(res.material_kind, res.kind, '')) = 'syllabus'
+           OR toLower(coalesce(res.title, '')) CONTAINS 'syllabus'
+        OPTIONAL MATCH (res)-[:HAS_CHUNK]->(ch:LMSChunk)
+        RETURN coalesce(res.resource_id, res.id) AS resource_id,
+               res.title AS title, res.url AS url,
+               coalesce(res.resource_type, res.type) AS file_type,
+               res.detection_method AS detection_method,
+               res.detection_confidence AS detection_confidence,
+               count(ch) AS chunk_count
+        ORDER BY coalesce(res.detection_confidence, 0) DESC
+        LIMIT 1
+        """,
         {"lms_id": lms_id},
     )
     syllabus = None
     if syl_r.result_set:
         sr = syl_r.result_set[0]
-        if sr[0] or sr[1]:
-            syllabus = {"html": sr[0], "text": sr[1], "fetched_at": sr[2]}
+        syllabus = {
+            "resource_id": sr[0], "title": sr[1], "url": sr[2],
+            "file_type": sr[3],
+            "detection_method": sr[4], "detection_confidence": sr[5],
+            "chunk_count": int(sr[6] or 0),
+        }
+
+    counts = {
+        "modules": len(modules),
+        "assignments": len(standalone) + sum(len(m.get("assignments", [])) for m in modules),
+        "resources": sum(len(m.get("resources", [])) for m in modules),
+        "announcements": len(announcements),
+        "discussions": len(discussions),
+        "grades": len(grades),
+        "calendar_events": len(calendar_events),
+        "quizzes": len(quizzes),
+        "has_syllabus": syllabus is not None,
+        "chunks": sum(r.get("chunk_count", 0) for m in modules for r in m.get("resources", [])),
+    }
 
     return {
         "course": course,
@@ -330,19 +381,8 @@ async def get_course_detail(lms_id: str, request: Request):
         "calendar_events": calendar_events,
         "quizzes": quizzes,
         "syllabus": syllabus,
-        "counts": {
-            "modules": len(modules),
-            "assignments": len(standalone) + sum(len(m.get("assignments", [])) for m in modules),
-            "resources": sum(len(m.get("resources", [])) for m in modules),
-            "announcements": len(announcements),
-            "discussions": len(discussions),
-            "grades": len(grades),
-            "calendar_events": len(calendar_events),
-            "quizzes": len(quizzes),
-            "has_syllabus": syllabus is not None,
-        },
+        "counts": counts,
     }
-
 
 @router.get("/brightspace/assignment/{lms_id}/resources")
 async def get_assignment_resources(lms_id: str, request: Request):

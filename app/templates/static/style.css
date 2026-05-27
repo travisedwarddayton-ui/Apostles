@@ -7986,3 +7986,87 @@ body {
     background: var(--bg-panel) !important;
 }
 
+
+
+/* — Course drill-down: counts strip, re-sync button, syllabus card — */
+.brightspace-tree-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+}
+.brightspace-resync-btn {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-mid);
+    border-radius: 6px;
+    color: var(--text-secondary);
+    padding: 6px 10px;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+    white-space: nowrap;
+}
+.brightspace-resync-btn:hover:not(:disabled) {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent-soft);
+}
+.brightspace-resync-btn:disabled { cursor: default; opacity: 0.7; }
+.brightspace-count-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+.brightspace-count-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-mid);
+    border-radius: 999px;
+    color: var(--text-secondary);
+    padding: 3px 9px;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+.brightspace-count-pill i { font-size: 13px; color: var(--text-tertiary); }
+
+.brightspace-syllabus-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-mid);
+    border-radius: 8px;
+    padding: 10px 12px;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+}
+.brightspace-syllabus-card:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+}
+.brightspace-syllabus-icon i {
+    font-size: 1.6rem;
+    color: var(--accent);
+}
+.brightspace-syllabus-body { flex: 1; min-width: 0; }
+.brightspace-syllabus-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.brightspace-syllabus-meta {
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    margin-top: 2px;
+}
+.brightspace-syllabus-cta i { font-size: 1.1rem; color: var(--text-tertiary); }
+.brightspace-syllabus-card:hover .brightspace-syllabus-cta i { color: var(--accent); }
