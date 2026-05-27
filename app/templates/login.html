@@ -49,10 +49,11 @@
             <button class="btn-next" id="btn-step1" onclick="goStep(2)" disabled>Continue</button>
         </div>
 
-        <!-- Step 2: Username -->
+        <!-- Step 2: Username (labelled per-university — e.g. NetID for NYU) -->
         <div id="step-2" class="step-panel">
-            <h2>Enter your username</h2>
+            <h2 id="step2-heading">Enter your username</h2>
             <p class="step-sub" id="uni-name-display"></p>
+            <p class="step-sub" id="step2-hint" style="font-size:12px;opacity:0.7;margin-top:-6px"></p>
             <div class="field">
                 <input
                     type="text"
@@ -103,10 +104,28 @@
                 Check your authenticator app or Duo to approve the sign-in request, then click the button below.
             </p>
             <div id="mfa-error" class="login-error"></div>
-            <button class="btn-next btn-login" id="btn-mfa-confirm" onclick="doConfirm()">
-                <span class="btn-label">I've signed in</span>
-                <span class="btn-spinner" style="display:none"></span>
-            </button>
+
+            <!-- Push branch: shown when mfa_type === 'push' (default). Student approves on phone, clicks button. -->
+            <div id="mfa-push-controls">
+                <button class="btn-next btn-login" id="btn-mfa-confirm" onclick="doConfirm()">
+                    <span class="btn-label">I've signed in</span>
+                    <span class="btn-spinner" style="display:none"></span>
+                </button>
+            </div>
+
+            <!-- SMS branch: shown when mfa_type === 'sms_code'. Student types the SMS passcode. -->
+            <div id="mfa-sms-controls" style="display:none">
+                <div class="field">
+                    <input type="text" inputmode="numeric" autocomplete="one-time-code"
+                           id="mfa-sms-code" class="input" placeholder="Enter the 7-digit code"
+                           maxlength="10"
+                           onkeydown="if(event.key==='Enter'){event.preventDefault();doSubmitSmsCode()}" />
+                </div>
+                <button class="btn-next btn-login" id="btn-mfa-sms-submit" onclick="doSubmitSmsCode()">
+                    <span class="btn-label">Verify code</span>
+                    <span class="btn-spinner" style="display:none"></span>
+                </button>
+            </div>
         </div>
 
         <!-- Step Done: Success / connecting -->
@@ -131,17 +150,17 @@
 <script>
 // --- University data ---
 const UNIVERSITIES = [
-    { name: 'Heritage University', domain: 'heritage.edu', portal: 'https://portal.heritage.edu' },
-    { name: 'Arizona State University', domain: 'asu.edu', portal: 'https://my.asu.edu' },
-    { name: 'University of Washington', domain: 'uw.edu', portal: 'https://my.uw.edu' },
-    { name: 'Florida International University', domain: 'fiu.edu', portal: 'https://my.fiu.edu' },
-    { name: 'University of Central Florida', domain: 'ucf.edu', portal: 'https://my.ucf.edu' },
-    { name: 'Texas A&M University', domain: 'tamu.edu', portal: 'https://howdy.tamu.edu' },
-    { name: 'Ohio State University', domain: 'osu.edu', portal: 'https://my.osu.edu' },
-    { name: 'Penn State University', domain: 'psu.edu', portal: 'https://portal.psu.edu' },
-    { name: 'New York University', domain: 'nyu.edu', portal: 'https://brightspace.nyu.edu' },
-    { name: 'Western Governors University', domain: 'wgu.edu', portal: 'https://my.wgu.edu' },
-    { name: 'University of Tampa', domain: 'ut.edu', portal: 'https://utampa.okta.com' },
+    { name: 'Heritage University', domain: 'heritage.edu', portal: 'https://portal.heritage.edu', credLabel: 'Username', credHint: 'Your Heritage portal username' },
+    { name: 'Arizona State University', domain: 'asu.edu', portal: 'https://my.asu.edu', credLabel: 'ASURITE ID', credHint: 'Your ASU sign-in ID (e.g., jsmith3)' },
+    { name: 'University of Washington', domain: 'uw.edu', portal: 'https://my.uw.edu', credLabel: 'UW NetID', credHint: 'Your UW NetID (e.g., jsmith)' },
+    { name: 'Florida International University', domain: 'fiu.edu', portal: 'https://my.fiu.edu', credLabel: 'Username', credHint: 'Your FIU username' },
+    { name: 'University of Central Florida', domain: 'ucf.edu', portal: 'https://my.ucf.edu', credLabel: 'NID', credHint: 'Your UCF NID' },
+    { name: 'Texas A&M University', domain: 'tamu.edu', portal: 'https://howdy.tamu.edu', credLabel: 'NetID', credHint: 'Your TAMU NetID' },
+    { name: 'Ohio State University', domain: 'osu.edu', portal: 'https://my.osu.edu', credLabel: 'name.#', credHint: 'Your OSU username (e.g., smith.1234)' },
+    { name: 'Penn State University', domain: 'psu.edu', portal: 'https://portal.psu.edu', credLabel: 'PSU Access ID', credHint: 'Your Penn State Access ID' },
+    { name: 'New York University', domain: 'nyu.edu', portal: 'https://brightspace.nyu.edu', credLabel: 'NYU NetID', credHint: 'The part before @nyu.edu (e.g., abc123). NOT your N-number.' },
+    { name: 'Western Governors University', domain: 'wgu.edu', portal: 'https://my.wgu.edu', credLabel: 'Student Email', credHint: 'Your WGU student email' },
+    { name: 'University of Tampa', domain: 'ut.edu', portal: 'https://utampa.okta.com', credLabel: 'Spartans Username', credHint: 'Your spartans.ut.edu username (NOT ut.edu)' },
 ];
 
 let selectedUni = null;
@@ -156,7 +175,7 @@ function renderUniList(filter) {
         : UNIVERSITIES;
 
     let html = matches.map(u => `
-        <div class="uni-option" onclick="selectUni('${u.name}','${u.domain}','${u.portal}')">
+        <div class="uni-option" onclick="selectUni('${u.name}','${u.domain}','${u.portal}','${u.credLabel || ''}','${(u.credHint || '').replace(/'/g, "\\'")}')">
             <strong>${u.name}</strong>
             <span>${u.domain}</span>
         </div>
@@ -195,8 +214,8 @@ function filterUniversities() {
     }
 }
 
-function selectUni(name, domain, portal) {
-    selectedUni = { name, domain, portal };
+function selectUni(name, domain, portal, credLabel, credHint) {
+    selectedUni = { name, domain, portal, credLabel: credLabel || 'Username', credHint: credHint || '' };
     document.getElementById('uni-search').value = name;
     document.getElementById('uni-domain').value = domain;
     document.getElementById('uni-portal-url').value = portal;
@@ -234,6 +253,11 @@ function goStep(n) {
     if (n === 2) {
         const name = selectedUni ? selectedUni.name : document.getElementById('uni-domain').value;
         document.getElementById('uni-name-display').textContent = name;
+        const label = (selectedUni && selectedUni.credLabel) || 'Username';
+        const hint  = (selectedUni && selectedUni.credHint)  || '';
+        document.getElementById('step2-heading').textContent = `Enter your ${label}`;
+        document.getElementById('step2-hint').textContent = hint;
+        document.getElementById('username').placeholder = label;
         setTimeout(() => document.getElementById('username').focus(), 200);
     }
     if (n === 3) {
@@ -279,15 +303,30 @@ async function doLogin() {
         }
 
         if (data.mfa_pending) {
-            // Store context for the confirm call, then show MFA step
+            // Store context for the confirm/sms-code call, then show MFA step
             _mfaContext = {
                 university_domain: domain,
                 student_email: data.student_email,
+                mfa_type: data.mfa_type || 'push',
             };
             document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
             document.getElementById('step-mfa').classList.add('active');
             if (data.message) {
                 document.getElementById('mfa-message').textContent = data.message;
+            }
+            // Show whichever control matches the MFA factor — SMS code input
+            // for NYU's Duo SMS-OTP, push approval for everything else.
+            // Show SMS input if server said sms_code, OR if the message text
+            // implies a code is expected. Belt-and-suspenders: better to show
+            // an unused input than to show only a button when an input is needed.
+            const msg = (data.message || '').toLowerCase();
+            const messageHintsCode = msg.includes('code') || msg.includes('passcode') || msg.includes('text message');
+            const isSms = _mfaContext.mfa_type === 'sms_code' || messageHintsCode;
+            document.getElementById('mfa-push-controls').style.display = isSms ? 'none' : 'block';
+            document.getElementById('mfa-sms-controls').style.display  = isSms ? 'block' : 'none';
+            if (isSms) {
+                document.getElementById('mfa-sms-code').value = '';
+                setTimeout(() => document.getElementById('mfa-sms-code').focus(), 100);
             }
             return;
         }
@@ -312,6 +351,65 @@ async function doLogin() {
         }
     } catch (err) {
         document.getElementById('login-error').textContent = 'Could not reach the server.';
+        btn.disabled = false;
+        btn.querySelector('.btn-label').style.display = 'inline';
+        btn.querySelector('.btn-spinner').style.display = 'none';
+    }
+}
+
+// --- SMS code submission ---
+async function doSubmitSmsCode() {
+    if (!_mfaContext) return;
+    const code = (document.getElementById('mfa-sms-code').value || '').trim();
+    if (!/^\d{4,10}$/.test(code)) {
+        document.getElementById('mfa-error').textContent = 'Enter the numeric code from your text message.';
+        return;
+    }
+    const btn = document.getElementById('btn-mfa-sms-submit');
+    btn.disabled = true;
+    btn.querySelector('.btn-label').style.display = 'none';
+    btn.querySelector('.btn-spinner').style.display = 'inline-block';
+    document.getElementById('mfa-error').textContent = '';
+
+    try {
+        const resp = await fetch('/api/portal/sms-code', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                student_email: _mfaContext.student_email,
+                university_domain: _mfaContext.university_domain,
+                code,
+            }),
+        });
+        const data = await resp.json();
+
+        if (data.mfa_still_pending) {
+            document.getElementById('mfa-error').textContent =
+                data.message || 'Code rejected. Please try again.';
+            btn.disabled = false;
+            btn.querySelector('.btn-label').style.display = 'inline';
+            btn.querySelector('.btn-spinner').style.display = 'none';
+            return;
+        }
+
+        if (resp.ok && data.success) {
+            document.querySelectorAll('.step-panel').forEach(p => p.classList.remove('active'));
+            document.getElementById('step-done').classList.add('active');
+            document.querySelectorAll('.steps .step').forEach(s => s.classList.add('done'));
+            document.getElementById('done-title').textContent = 'Connected!';
+            document.getElementById('done-sub').textContent =
+                `Signed in to ${selectedUni ? selectedUni.name : _mfaContext.university_domain}. Dio is syncing your courses...`;
+            setTimeout(() => { window.location.href = '/dashboard'; }, 1500);
+            return;
+        }
+
+        document.getElementById('mfa-error').textContent =
+            data.detail || data.error || 'Could not complete sign-in.';
+        btn.disabled = false;
+        btn.querySelector('.btn-label').style.display = 'inline';
+        btn.querySelector('.btn-spinner').style.display = 'none';
+    } catch (err) {
+        document.getElementById('mfa-error').textContent = 'Could not reach the server.';
         btn.disabled = false;
         btn.querySelector('.btn-label').style.display = 'inline';
         btn.querySelector('.btn-spinner').style.display = 'none';

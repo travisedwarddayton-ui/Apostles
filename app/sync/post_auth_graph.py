@@ -34,7 +34,7 @@ from langgraph.graph import END, START, StateGraph
 from app.config import settings
 from app.mongo_driver import get_mongo_client
 from app.neo4j_driver import get_student_graph, initialize_student_graph
-from app.store import get_oauth_tokens
+# from app.store import get_oauth_tokens  # no longer used (agentic flow)
 
 logger = logging.getLogger(__name__)
 
@@ -98,166 +98,143 @@ def _err(node: str, source: str, code: str, message: str) -> list[ErrorEntry]:
     return [{"node": node, "source": source, "code": code, "message": message}]
 
 
+async def _invoke_agent(state: State, *, agent: str, node: str, message: str) -> dict[str, Any]:
+    """POST to the agents service /invoke and shape the response into a
+    State partial. Every fetcher in this graph uses the same pattern."""
+    inv = state.get("invocation_id", "unknown")
+    try:
+        async with httpx.AsyncClient(timeout=300.0) as client:
+            r = await client.post(
+                f"{settings.agent_service_url}/invoke",
+                json={
+                    "agent": agent,
+                    "student_email": state["student_email"],
+                    "message": message,
+                    "conversation_id": f"sync-{inv}-{node}",
+                },
+            )
+            r.raise_for_status()
+            data = r.json()
+        # The agent service returns {response, success, ...}. We don\'t care
+        # about the content — the agent has already persisted to Falkor.
+        return {
+            "trace": _trace(node, f"{agent} ok ({len(str(data))} bytes)"),
+        }
+    except httpx.HTTPStatusError as e:
+        return {
+            "errors": _err(node, agent, "AGENT_HTTP", f"{e.response.status_code}: {e.response.text[:200]}"),
+            "trace": _trace(node, f"{agent} http: {e.response.status_code}"),
+        }
+    except Exception as e:
+        return {
+            "errors": _err(node, agent, "AGENT_FAILED", str(e)),
+            "trace": _trace(node, f"{agent} crash: {e}"),
+        }
+
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Nodes
 # ─────────────────────────────────────────────────────────────────────────────
 
 
 async def load_credentials(state: State) -> dict[str, Any]:
-    """Read both MS and Google token bags off the Student doc."""
-    email = state["student_email"]
-    ms = await get_oauth_tokens(email, "microsoft")
-    google = await get_oauth_tokens(email, "google")
-    creds: Credentials = {"ms": ms, "google": google, "brightspace": None}
+    """Verify the student has an active :PortalSession in Falkor.
 
-    have = [k for k, v in creds.items() if v]
-    if not have:
+    Under the agentic-not-API model, "credentials" means the portal cookies
+    captured by the headless OpenClaw login in app/api/portal.py. Every
+    fetcher node invokes an agent which uses session_load + browser_set_cookies
+    against the same OpenClaw browser that established the session, so we
+    don't need to load tokens into state — we just confirm the session exists
+    before we fan out.
+    """
+    email = state["student_email"]
+    try:
+        graph = get_student_graph(email)
+        rows = graph.query(
+            "MATCH (ps:PortalSession {student_email: $email}) "
+            "WHERE ps.status = 'active' "
+            "RETURN ps.university_domain AS dom, ps.expires_at AS exp",
+            {"email": email},
+        ).result_set
+    except Exception as e:
         return {
-            "credentials": creds,
+            "outcome": {
+                "kind": "failed",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "summary": {},
+            },
+            "errors": _err("load_credentials", "falkor", "QUERY_FAILED", str(e)),
+            "trace": _trace("load_credentials", f"query failed: {e}"),
+        }
+
+    if not rows:
+        return {
             "outcome": {
                 "kind": "failed",
                 "completed_at": datetime.now(timezone.utc).isoformat(),
                 "summary": {},
             },
             "errors": _err(
-                "load_credentials", "store", "NO_TOKENS",
-                f"No OAuth tokens found for {email}; cannot sync.",
+                "load_credentials", "session", "NO_SESSION",
+                f"No active :PortalSession for {email}; student must complete portal login first.",
             ),
-            "trace": _trace("load_credentials", "no tokens"),
+            "trace": _trace("load_credentials", "no portal session"),
         }
     return {
-        "credentials": creds,
-        "trace": _trace("load_credentials", f"have: {', '.join(have)}"),
+        "trace": _trace("load_credentials",
+                        f"active session for {rows[0][0]} (expires {rows[0][1]})"),
     }
 
 
 async def fetch_profile(state: State) -> dict[str, Any]:
-    """MS Graph /me. Persists name + avatar to (:Student)."""
-    ms = (state.get("credentials") or {}).get("ms")
-    if not ms:
-        return {"trace": _trace("fetch_profile", "skipped (no MS token)")}
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            r = await client.get(
-                "https://graph.microsoft.com/v1.0/me",
-                headers={"Authorization": f"Bearer {ms['access_token']}"},
-            )
-            r.raise_for_status()
-            profile = r.json()
-        # Persist to Falkor
-        graph = get_student_graph(state["student_email"])
-        graph.query(
-            "MERGE (st:Student {email: $email}) "
-            "SET st.name = $name, st.job_title = $title, "
-            "    st.profile_updated_at = $now",
-            {
-                "email": state["student_email"],
-                "name": profile.get("displayName"),
-                "title": profile.get("jobTitle"),
-                "now": datetime.now(timezone.utc).isoformat(),
-            },
-        )
-        return {"trace": _trace("fetch_profile", f"name={profile.get('displayName')}")}
-    except httpx.HTTPStatusError as e:
-        return {
-            "errors": _err("fetch_profile", "ms_graph", "HTTP_ERROR", str(e)),
-            "trace": _trace("fetch_profile", f"http error: {e.response.status_code}"),
-        }
-    except Exception as e:
-        return {
-            "errors": _err("fetch_profile", "ms_graph", "UNEXPECTED", str(e)),
-            "trace": _trace("fetch_profile", f"crash: {e}"),
-        }
+    """Profile is set on (:Student) by portal_login's upsert. Nothing to fetch."""
+    return {"trace": _trace("fetch_profile", "skipped — set by portal_login")}
 
 
 async def fetch_calendar(state: State) -> dict[str, Any]:
-    """Google Calendar /events for next 6 months. MERGE into (:CalendarEvent)."""
-    google = (state.get("credentials") or {}).get("google")
-    if not google:
-        return {"trace": _trace("fetch_calendar", "skipped (no Google token)")}
-    try:
-        from app.sync.calendar_sync import fetch_google_calendar
-        result = await fetch_google_calendar(google["access_token"])
-        events = result.get("events") or []
-        graph = get_student_graph(state["student_email"])
-        for ev in events:
-            graph.query(
-                "MERGE (st:Student {email: $email}) "
-                "MERGE (ev:CalendarEvent {gcal_id: $gcal_id}) "
-                "MERGE (st)-[:HAS_EVENT]->(ev) "
-                "SET ev.summary = $summary, ev.start = $start, ev.end = $end, "
-                "    ev.location = $location, ev.updated_at = $now",
-                {
-                    "email": state["student_email"],
-                    "gcal_id": ev.get("id"),
-                    "summary": ev.get("summary"),
-                    "start": (ev.get("start") or {}).get("dateTime") or (ev.get("start") or {}).get("date"),
-                    "end": (ev.get("end") or {}).get("dateTime") or (ev.get("end") or {}).get("date"),
-                    "location": ev.get("location"),
-                    "now": datetime.now(timezone.utc).isoformat(),
-                },
-            )
-        return {
-            "calendar_events": events,
-            "trace": _trace("fetch_calendar", f"persisted {len(events)} events"),
-        }
-    except Exception as e:
-        return {
-            "errors": _err("fetch_calendar", "google_calendar", "FETCH_FAILED", str(e)),
-            "trace": _trace("fetch_calendar", f"failed: {e}"),
-        }
+    """Invoke calendar_agent — it uses OpenClaw to scrape the student's
+    calendar through the portal and persist :CalendarEvent nodes."""
+    return await _invoke_agent(
+        state, agent="calendar_agent", node="fetch_calendar",
+        message=(
+            "Sync this student\'s calendar. Use session_load → browser_set_cookies "
+            "→ browser_navigate to reach the calendar surface inside their portal, "
+            "extract events for the next 6 months, and write them to Falkor as "
+            ":CalendarEvent nodes anchored to (:Student {email}) via [:HAS_EVENT]."
+        ),
+    )
 
 
 async def fetch_email(state: State) -> dict[str, Any]:
-    """Gmail messages metadata, 6mo window. MERGE into (:EmailThread)."""
-    google = (state.get("credentials") or {}).get("google")
-    if not google:
-        return {"trace": _trace("fetch_email", "skipped (no Google token)")}
-    try:
-        from app.sync.email_sync import fetch_google_emails
-        result = await fetch_google_emails(google["access_token"])
-        messages = result.get("messages") or []
-        graph = get_student_graph(state["student_email"])
-        for msg in messages:
-            headers = {h["name"].lower(): h["value"] for h in (msg.get("payload") or {}).get("headers", [])}
-            graph.query(
-                "MERGE (st:Student {email: $email}) "
-                "MERGE (em:EmailThread {gmail_id: $gmail_id}) "
-                "MERGE (st)-[:HAS_EMAIL]->(em) "
-                "SET em.subject = $subject, em.sender = $sender, em.received_at = $date, "
-                "    em.snippet = $snippet, em.updated_at = $now",
-                {
-                    "email": state["student_email"],
-                    "gmail_id": msg.get("id"),
-                    "subject": headers.get("subject"),
-                    "sender": headers.get("from"),
-                    "date": headers.get("date"),
-                    "snippet": msg.get("snippet"),
-                    "now": datetime.now(timezone.utc).isoformat(),
-                },
-            )
-        return {
-            "emails": messages,
-            "trace": _trace("fetch_email", f"persisted {len(messages)} emails"),
-        }
-    except Exception as e:
-        return {
-            "errors": _err("fetch_email", "gmail", "FETCH_FAILED", str(e)),
-            "trace": _trace("fetch_email", f"failed: {e}"),
-        }
+    """Invoke email_agent — it uses session_load + browser_set_cookies +
+    outlook_scrape_inbox / browser_get_email_body / email_store to pull
+    the student\'s inbox into Falkor as :EmailThread nodes."""
+    return await _invoke_agent(
+        state, agent="email_agent", node="fetch_email",
+        message=(
+            "Sync this student\'s inbox now. session_load → browser_set_cookies "
+            "→ navigate to the webmail portal → extract the inbox listing, then "
+            "for each row capture the full body via browser_get_email_body and "
+            "persist with email_store. See the Portal Email Scraping Workflow in "
+            "your system prompt."
+        ),
+    )
 
 
 async def fetch_courses(state: State) -> dict[str, Any]:
-    """Brightspace /enrollments/myenrollments. NOT IMPLEMENTED (fail-closed)."""
-    return {
-        "courses": [],
-        "errors": _err(
-            "fetch_courses", "brightspace", "NOT_IMPLEMENTED",
-            "Brightspace auth path is pending NYU IT confirmation "
-            "(D2L OAuth2 / API key / app-id route).",
+    """Invoke brightspace_agent — uses the shared portal session to crawl
+    the LMS via the agent\'s session_load + browser navigation workflow."""
+    return await _invoke_agent(
+        state, agent="brightspace_agent", node="fetch_courses",
+        message=(
+            "Crawl this student\'s LMS. session_load → browser_set_cookies → "
+            "navigate the LMS home → for each course, capture modules, "
+            "assignments, files, pages, syllabus, and discussions. Persist "
+            "everything to Falkor via lms_graph_write incrementally. Begin "
+            "immediately and do not stop until every course is captured."
         ),
-        "trace": _trace("fetch_courses", "skipped — Brightspace auth not provisioned"),
-    }
+    )
 
 
 async def fetch_assignments(state: State) -> dict[str, Any]:
