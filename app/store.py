@@ -80,3 +80,39 @@ async def detect_provider_for_domain(domain: str) -> str | None:
     """Check if we already know a domain's provider from MongoDB."""
     doc = await get_students_collection().find_one({'domain': domain})
     return doc.get('provider') if doc else None
+
+async def store_oauth_tokens(
+    email: str,
+    provider: str,
+    access_token: str,
+    refresh_token: str | None,
+    expires_at: str,
+) -> None:
+    """Store tokens nested under oauth_tokens.<provider>. Supports a student
+    holding tokens for multiple IdPs simultaneously (e.g. MS Entra for identity
+    + Google for Gmail/Calendar on a federated NYU-style account).
+
+    Must be called AFTER upsert_student created the base document.
+    """
+    collection = get_students_collection()
+    now = datetime.now(timezone.utc)
+    await collection.update_one(
+        {"email": email},
+        {"$set": {
+            f"oauth_tokens.{provider}.access_token": access_token,
+            f"oauth_tokens.{provider}.refresh_token": refresh_token,
+            f"oauth_tokens.{provider}.expires_at": expires_at,
+            f"oauth_tokens.{provider}.updated_at": now,
+        }},
+        upsert=False,
+    )
+
+
+async def get_oauth_tokens(email: str, provider: str) -> dict | None:
+    """Read the OAuth-token bag for one provider. Returns None if absent."""
+    doc = await get_students_collection().find_one(
+        {"email": email}, {"oauth_tokens": 1}
+    )
+    if not doc:
+        return None
+    return (doc.get("oauth_tokens") or {}).get(provider)

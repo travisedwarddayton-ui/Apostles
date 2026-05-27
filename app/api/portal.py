@@ -27,12 +27,6 @@ class PortalConfirmRequest(BaseModel):
     university_domain: str
     student_email: str
 
-class PortalSmsCodeRequest(BaseModel):
-    student_email: str
-    university_domain: str
-    code: str
-
-
 @router.post("/portal/login")
 async def portal_login(request: Request, body: PortalLoginRequest):
     """Log into a university portal via headless browser, capture cookies."""
@@ -41,10 +35,12 @@ async def portal_login(request: Request, body: PortalLoginRequest):
     # after OAuth to automatically authenticate the headless browser to Brightspace.
     provider = await detect_provider_for_domain(body.university_domain) or detect_provider(body.university_domain)
     if provider in ("google", "microsoft"):
-        request.session["portal_username"] = body.username
-        request.session["portal_password"] = body.password
-        request.session["portal_university_domain"] = body.university_domain
-        request.session["portal_url"] = body.portal_url
+        # OAuth-backed universities: redirect to provider, no headless capture.
+        # We do NOT stash username/password here — the student types their real
+        # NetID + password + Duo at the IdP page (MS Entra for NYU). The
+        # post-auth LangGraph (app/sync/post_auth_graph.py) handles all data
+        # fetching afterwards via OAuth tokens, eliminating the redundant
+        # headless brightspace login that previously triggered a second Duo.
         return {
             "success": False,
             "redirect_to_oauth": True,
@@ -210,163 +206,5 @@ async def portal_confirm(request: Request, body: PortalConfirmRequest):
     }
 
 
-@router.get("/portal/finalize-status")
-async def portal_finalize_status(student_email: str):
-    """
-    Polled by /auth/finalizing every 1.5s after OAuth callback. Combines
-    Student.capture_started_at, .capture_ready_at, .capture_failed_at, .mfa_pending,
-    and the existence of an active :PortalSession into a single state field the
-    page can branch on.
-    """
-    graph = get_student_graph(student_email)
-    result = graph.query(
-        """
-        MATCH (st:Student {email: $email})
-        OPTIONAL MATCH (ps:PortalSession {student_email: $email})
-          WHERE ps.status = 'active'
-        RETURN st.mfa_pending AS mfa_pending,
-               st.mfa_type AS mfa_type,
-               st.mfa_university_domain AS mfa_domain,
-               st.mfa_message AS mfa_message,
-               st.capture_started_at AS started_at,
-               st.capture_ready_at AS ready_at,
-               st.capture_failed_at AS failed_at,
-               st.capture_failure_reason AS failure_reason,
-               count(ps) AS active_sessions
-        """,
-        {"email": student_email}
-    )
-    rec = first_dict(result)
-
-    if not rec:
-        return {"state": "pending"}
-
-    # 1. Active MFA prompt always wins.
-    if rec[0]:  # mfa_pending
-        return {
-            "state": "mfa_required",
-            "mfa_type": rec[1],  # mfa_type
-            "university_domain": rec[2],  # mfa_domain
-            "message": rec[3],  # mfa_message
-        }
-
-    started_at = rec[4]  # started_at
-    ready_at = rec[5]  # ready_at
-    failed_at = rec[6]  # failed_at
-    active_sessions = rec[7] or 0  # active_sessions
-
-    # 2. A capture is in flight (started AND no terminal stamp yet) → wait.
-    if started_at and not ready_at and not failed_at:
-        return {"state": "pending"}
-
-    # 3. The most-recent capture finished cleanly, OR no capture is in flight
-    #    and the student has a pre-existing active PortalSession.
-    if ready_at or (not started_at and active_sessions > 0):
-        return {"state": "ready"}
-
-    # 4. Most-recent capture failed.
-    if failed_at:
-        return {
-            "state": "failed",
-            "reason": rec[8] or "Sign-in could not be completed.",  # failure_reason
-        }
-
-    return {"state": "pending"}
 
 
-@router.get("/portal/mfa-status")
-async def portal_mfa_status(student_email: str):
-    """
-    Returns the student's pending MFA state (set by _capture_portal_session
-    when /session/login returns mfa_pending).  Dashboard polls this on load
-    and decides whether to render the SMS-code modal.
-    """
-    graph = get_student_graph(student_email)
-    result = graph.query(
-        """
-        MATCH (st:Student {email: $email})
-        RETURN st.mfa_pending AS pending, st.mfa_type AS type,
-               st.mfa_university_domain AS domain, st.mfa_message AS message,
-               st.mfa_pending_at AS pending_at
-        """,
-        {"email": student_email}
-    )
-    rec = first_dict(result)
-
-    if not rec or not rec[0]:  # pending
-        return {"mfa_pending": False}
-
-    return {
-        "mfa_pending": True,
-        "mfa_type": rec[1],  # type
-        "university_domain": rec[2],  # domain
-        "message": rec[3],  # message
-        "pending_at": rec[4],  # pending_at
-    }
-
-
-@router.post("/portal/sms-code")
-async def portal_sms_code(request: Request, body: PortalSmsCodeRequest):
-    """
-    Forward an SMS MFA code from the dashboard to the agent service so it can
-    fill the code into the headless browser and complete portal capture.
-    """
-    try:
-        # 200s — submitOktaSmsCode + captureAndPersistPortals across 4 UT
-        # portals can legitimately take 90+ seconds end-to-end.
-        async with httpx.AsyncClient(timeout=200.0) as client:
-            resp = await client.post(
-                f"{settings.agent_service_url}/session/sms-code",
-                json={
-                    "student_email": body.student_email,
-                    "university_domain": body.university_domain,
-                    "code": body.code,
-                },
-            )
-    except httpx.ConnectError:
-        raise HTTPException(503, "Agent service unavailable.")
-    except httpx.ReadTimeout:
-        raise HTTPException(504, "MFA submission timed out.")
-
-    if resp.status_code >= 500:
-        raise HTTPException(resp.status_code, "Agent service error completing MFA.")
-
-    result = resp.json()
-
-    if result.get("mfa_still_pending"):
-        return {
-            "success": False,
-            "mfa_still_pending": True,
-            "message": result.get("message", "Code was not accepted. Please try again."),
-        }
-
-    if not result.get("success"):
-        raise HTTPException(
-            resp.status_code if resp.status_code != 200 else 400,
-            result.get("error", "Could not complete SMS MFA."),
-        )
-
-    # Capture succeeded — clear the pending flag and mark capture ready.
-    now = datetime.now(timezone.utc).isoformat()
-    graph = get_student_graph(body.student_email)
-    result = graph.query(
-        """
-        MATCH (st:Student {email: $email})
-        REMOVE st.mfa_pending, st.mfa_type, st.mfa_university_domain,
-               st.mfa_message, st.mfa_pending_at
-        SET st.last_login = $now, st.updated_at = $now,
-            st.capture_ready_at = $now
-        """,
-        {
-            "email": body.student_email,
-            "now": now,
-        }
-    )
-
-    return {
-        "success": True,
-        "student_email": body.student_email,
-        "university_domain": body.university_domain,
-        "portals_captured": result.get("portals_captured", 0),
-        "ttl_minutes": result.get("ttl_minutes", 480),
-    }
