@@ -20,6 +20,32 @@ function err(node: string, code: string, message: string, course_lms_id?: string
   return [{ node, code, message, course_lms_id }]
 }
 
+/**
+ * Resolve a Brightspace (or any LMS) Topic/File URL against the portal base.
+ *
+ * The D2L API returns Topic.Url in two shapes:
+ *   - Relative path  → "/content/enforced/.../foo.pdf"        → needs portal prefix
+ *   - Absolute URL   → "https://docs.google.com/forms/.../"   → must be returned as-is
+ *
+ * Blind concatenation produced URLs like
+ *   "https://brightspace.nyu.eduhttps://docs.google.com/..."
+ * which DNS-fail on `brightspace.nyu.eduhttps` and silently dropped ~40% of
+ * link-type resources from the extraction pipeline (NYU course pages on
+ * Google Sites, Google Docs / Forms assessments, off-LMS reading PDFs, etc.)
+ *
+ * Returns undefined when the input is falsy so callers can leave the field
+ * unset rather than write a bare base URL.
+ */
+export function toAbsoluteUrl(base: string, u: string | undefined | null): string | undefined {
+  if (!u) return undefined
+  // Already absolute → trust it.
+  if (/^https?:\/\//i.test(u)) return u
+  // Protocol-relative (rare on D2L but possible).
+  if (u.startsWith('//')) return `https:${u}`
+  const trimmedBase = base.replace(/\/+$/, '')
+  return `${trimmedBase}${u.startsWith('/') ? u : '/' + u}`
+}
+
 // ─── 1. load_session — sanity-check we have an active session ────────────
 // We don't need to do anything special here; apiFetch picks up cookies from
 // PortalSession on every call. This node just records the start-of-run.
@@ -163,7 +189,7 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
               course_lms_id: courseId,
               module_lms_id: String(node.ModuleId),
               title: t.Title ?? `Topic ${t.TopicId}`,
-              url: t.Url ? `${state.portalBaseUrl}${t.Url}` : undefined,
+              url: toAbsoluteUrl(state.portalBaseUrl, t.Url),
               resource_type: resType,
             })
           }
@@ -198,7 +224,7 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
             course_lms_id: courseId,
             module_lms_id: t.ModuleId != null ? String(t.ModuleId) : undefined,
             title: t.Title ?? `Topic ${t.TopicId}`,
-            url: t.Url ? `${state.portalBaseUrl}${t.Url}` : undefined,
+            url: toAbsoluteUrl(state.portalBaseUrl, t.Url),
             resource_type: (ti.includes('pdf')   ? 'pdf'
                           : ti.includes('video') ? 'video'
                           : ti.includes('link')  ? 'link'
@@ -234,7 +260,7 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
             course_lms_id: courseId,
             // no module anchor — these live at course level
             title: f.Name ?? String(fid),
-            url: f.Path ? `${state.portalBaseUrl}${f.Path}` : undefined,
+            url: toAbsoluteUrl(state.portalBaseUrl, f.Path),
             resource_type: 'file',
           })
         }
