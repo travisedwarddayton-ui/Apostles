@@ -39,7 +39,7 @@ async def portal_login(request: Request, body: PortalLoginRequest):
     # If the domain uses Google or Microsoft OAuth, redirect instead.
     # Save the portal credentials in the session so _post_login can use them
     # after OAuth to automatically authenticate the headless browser to Brightspace.
-    provider = detect_provider_for_domain(body.university_domain) or detect_provider(body.university_domain)
+    provider = await detect_provider_for_domain(body.university_domain) or detect_provider(body.university_domain)
     if provider in ("google", "microsoft"):
         request.session["portal_username"] = body.username
         request.session["portal_password"] = body.password
@@ -53,9 +53,13 @@ async def portal_login(request: Request, body: PortalLoginRequest):
             "message": f"This university uses {provider.title()} — sign in with your {body.university_domain} account.",
         }
 
-    # Tell agent service to do the browser login
+    # Tell agent service to do the browser login.
+    # Timeout must exceed the agents-side LoginGraph push_wait budget (90s)
+    # plus navigation + classify overhead — otherwise FastAPI 504s before
+    # the graph returns mfa_pending. See agents/src/login-graph/state.ts
+    # `BUDGETS.MFA_PUSH_WAIT_MS`.
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
+        async with httpx.AsyncClient(timeout=150.0) as client:
             resp = await client.post(
                 f"{settings.agent_service_url}/session/login",
                 json={

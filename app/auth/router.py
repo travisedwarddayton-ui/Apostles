@@ -361,7 +361,7 @@ async def login(domain: str, request: Request):
     """Initiate OAuth flow for a domain."""
     domain = domain.lower().strip()
 
-    provider = detect_provider_for_domain(domain) or detect_provider(domain)
+    provider = await detect_provider_for_domain(domain) or detect_provider(domain)
     if not provider:
         raise HTTPException(
             status_code=400,

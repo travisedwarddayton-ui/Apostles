@@ -27,7 +27,7 @@ KNOWN_PROVIDERS = {
     "live.com": "microsoft",
     "yahoo.com": None,  # not supported yet
     "wgu.edu": "google",  # Google Workspace behind Mimecast gateway
-    "nyu.edu": "google",  # Google Workspace behind Proofpoint gateway
+    "nyu.edu": "microsoft",  # NYU SSO is Microsoft Entra (login.microsoftonline.com tenant 665be5ef-...)
     "ut.edu": "microsoft",  # University of Tampa — Microsoft 365 (Outlook), SSO via Okta
     "spartans.ut.edu": "microsoft",  # UT student email subdomain
 }
