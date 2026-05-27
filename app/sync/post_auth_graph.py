@@ -223,18 +223,87 @@ async def fetch_email(state: State) -> dict[str, Any]:
 
 
 async def fetch_courses(state: State) -> dict[str, Any]:
-    """Invoke brightspace_agent — uses the shared portal session to crawl
-    the LMS via the agent\'s session_load + browser navigation workflow."""
-    return await _invoke_agent(
-        state, agent="brightspace_agent", node="fetch_courses",
-        message=(
-            "Crawl this student\'s LMS. session_load → browser_set_cookies → "
-            "navigate the LMS home → for each course, capture modules, "
-            "assignments, files, pages, syllabus, and discussions. Persist "
-            "everything to Falkor via lms_graph_write incrementally. Begin "
-            "immediately and do not stop until every course is captured."
-        ),
-    )
+    """Call the deterministic CourseAgent LangGraph on the agents service
+    via POST /session/sync-courses.
+
+    Looks up the student\'s LMS platform + portal URL from app.lms_config so
+    this works for any university (D2L for NYU, Canvas for ASU/UT, etc.) —
+    no per-school code in this node, just the dispatch table.
+
+    After CourseAgent completes, fire-and-forget two follow-ups:
+      - ContentExtractor (downloads + Qwen-processes resources)
+      - StudyCoach (after a delay, so concepts have time to populate)
+    """
+    import asyncio as _asyncio
+    from app.lms_config import lms_for_university
+    from app.sync.content_extractor_graph import enqueue_content_extractor
+    from app.sync.study_coach_graph import enqueue_study_coach
+
+    email = state["student_email"]
+    domain = state.get("university_domain") or email.split("@", 1)[-1]
+    lms = lms_for_university(domain) or {}
+    portal_base_url = lms.get("url")
+    platform = (lms.get("type") or "unknown").lower()
+    # Normalise platform key — lms_config uses 'brightspace', agents expect 'd2l'
+    if platform == "brightspace":
+        platform = "d2l"
+
+    if not portal_base_url or platform == "unknown":
+        return {
+            "errors": _err("fetch_courses", "no_lms_config", "NO_LMS_CONFIG",
+                           f"No LMS dispatch entry for {domain} in app/lms_config.py"),
+            "trace": _trace("fetch_courses", f"no LMS config for {domain}"),
+        }
+
+    inv = state.get("invocation_id", "unknown")
+    try:
+        async with httpx.AsyncClient(timeout=900.0) as client:
+            r = await client.post(
+                f"{settings.agent_service_url}/session/sync-courses",
+                json={
+                    "student_email": email,
+                    "university_domain": domain,
+                    "portal_base_url": portal_base_url,
+                    "platform": platform,
+                },
+            )
+            r.raise_for_status()
+            data = r.json()
+        summary = (data.get("outcome") or {}).get("summary") or data
+        cc = data.get("courses_count", 0)
+        ac = data.get("assignments_count", 0)
+        nc = data.get("announcements_count", 0)
+        gc = data.get("grades_count", 0)
+        note = f"courses={cc} assignments={ac} announcements={nc} grades={gc}"
+    except httpx.HTTPStatusError as e:
+        return {
+            "errors": _err("fetch_courses", "sync-courses", "HTTP_ERROR",
+                           f"{e.response.status_code}: {e.response.text[:200]}"),
+            "trace": _trace("fetch_courses", f"http error: {e.response.status_code}"),
+        }
+    except Exception as e:
+        return {
+            "errors": _err("fetch_courses", "sync-courses", "FAILED", str(e)),
+            "trace": _trace("fetch_courses", f"failed: {e}"),
+        }
+
+    # Fire-and-forget follow-ups. ContentExtractor downloads + Qwen-processes
+    # every resource (slow, can take 10+ min). StudyCoach runs after a delay
+    # so concepts have time to populate; if extractor isn\'t done by then,
+    # coach still runs but with whatever concepts exist (and re-runs on demand).
+    async def _content_then_coach():
+        try:
+            await enqueue_content_extractor(student_email=email)
+        finally:
+            await _asyncio.sleep(60)  # give Qwen a head-start
+            await enqueue_study_coach(student_email=email)
+
+    _asyncio.create_task(_content_then_coach())
+
+    return {
+        "trace": _trace("fetch_courses",
+                        f"CourseAgent ok ({note}); ContentExtractor + StudyCoach queued"),
+    }
 
 
 async def fetch_assignments(state: State) -> dict[str, Any]:

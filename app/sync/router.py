@@ -1,6 +1,6 @@
 """Sync routes: trigger sync, check status."""
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, HTTPException, Request
 
 from app.store import get_student_by_email
 
@@ -62,3 +62,33 @@ async def scrape_catalog(request: Request):
     catalog_result = await scrape_nyu_catalog()
     dag_stats = build_prerequisite_dag()
     return {"catalog": catalog_result, "dag": dag_stats}
+
+
+@router.post("/extract-content")
+async def trigger_extract_content(request: Request, background_tasks: BackgroundTasks,
+                                  student_email: str | None = None,
+                                  course_lms_id: str | None = None):
+    """Spawn ContentExtractor LangGraph for the caller (or specified student).
+    Downloads each :LMSResource, parses it, chunks, embeds, runs Qwen for
+    concepts, writes :LMSChunk + :LMSConcept nodes back to Falkor."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.sync.content_extractor_graph import enqueue_content_extractor
+    background_tasks.add_task(enqueue_content_extractor, email, course_lms_id)
+    return {"queued": True, "student_email": email, "course_lms_id": course_lms_id}
+
+
+@router.post("/study-coach")
+async def trigger_study_coach(request: Request, background_tasks: BackgroundTasks,
+                              student_email: str | None = None,
+                              horizon_days: int = 14):
+    """Spawn StudyCoach LangGraph for the caller (or specified student).
+    Reads grades + concepts + upcoming assignments, persists a prioritised
+    study plan to (:Student).study_plan."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.sync.study_coach_graph import enqueue_study_coach
+    background_tasks.add_task(enqueue_study_coach, email, horizon_days)
+    return {"queued": True, "student_email": email, "horizon_days": horizon_days}

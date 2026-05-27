@@ -52,15 +52,19 @@ async def lifespan(app: FastAPI):
         log.warning(f"Mongo index ensure warning: {e}")
 
     # Material-extractor daemon — keeps sweeping LMS resources/assignments
-    # so they always have Qwen-extracted summaries + concepts available.
-    # Disable with MATERIAL_DAEMON=0 if you need to debug Qwen separately.
+    # Retired: material_extractor.run_daemon (was crash-looping). Replaced
+    # by ContentExtractor LangGraph, triggered on-demand via
+    # POST /api/sync/extract-content. Set MATERIAL_DAEMON=1 to re-enable
+    # the old daemon for debugging.
     extractor_task = None
-    if os.environ.get("MATERIAL_DAEMON", "1") != "0":
+    if os.environ.get("MATERIAL_DAEMON") == "1":
         from app.sync.material_extractor import run_daemon
         extractor_task = asyncio.create_task(
             run_daemon(fastapi_url="http://localhost:8000")
         )
-        log.info("material_extractor daemon started")
+        log.info("material_extractor daemon started (legacy mode)")
+    else:
+        log.info("material_extractor daemon disabled — use POST /api/sync/extract-content")
 
     # Grade-sync daemon — pulls Canvas submission scores hourly so the
     # Coach's weakness signals stay current.
