@@ -21,6 +21,7 @@ def get_auth_url(state: str) -> str:
         "scope": SCOPES,
         "response_mode": "query",
         "state": state,
+        "prompt": "login",
     }
     return f"{AUTHORIZE_URL}?{urlencode(params)}"
 
