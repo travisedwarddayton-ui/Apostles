@@ -109,3 +109,48 @@ async def trigger_detect_syllabi(request: Request, background_tasks: BackgroundT
     from app.sync.syllabus_detector_graph import enqueue_syllabus_detector
     background_tasks.add_task(enqueue_syllabus_detector, email, use_llm=use_llm)
     return {"queued": True, "student_email": email, "use_llm": use_llm}
+
+
+@router.get("/extraction-status")
+async def extraction_status(request: Request,
+                            student_email: str | None = None):
+    """Cheap probe — how many :LMSResource still need ContentExtractor.
+    Used by the dashboard to show "X of Y materials extracted" and by
+    the PostAuthSync chain to decide whether to skip the expensive sweep
+    on repeat logins (one-time-sync gate)."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.neo4j_driver import get_student_graph
+    g = get_student_graph(email)
+    total = g.query(
+        "MATCH (c:LMSCourse {student_email: $email})-[:HAS_MODULE*1..3]->(:LMSModule)"
+        "-[:HAS_ITEM]->(r:LMSResource) WHERE r.url IS NOT NULL AND r.url <> \"\" "
+        "RETURN count(DISTINCT r)",
+        {"email": email},
+    ).result_set
+    done = g.query(
+        "MATCH (c:LMSCourse {student_email: $email})-[:HAS_MODULE*1..3]->(:LMSModule)"
+        "-[:HAS_ITEM]->(r:LMSResource) WHERE r.processed_at IS NOT NULL "
+        "RETURN count(DISTINCT r)",
+        {"email": email},
+    ).result_set
+    chunks = g.query(
+        "MATCH (ch:LMSChunk) RETURN count(ch)",
+        {},
+    ).result_set
+    concepts = g.query(
+        "MATCH (k:LMSConcept {student_email: $email}) RETURN count(k)",
+        {"email": email},
+    ).result_set
+    t = int(total[0][0]) if total and total[0] else 0
+    d = int(done[0][0]) if done and done[0] else 0
+    return {
+        "student_email": email,
+        "resources_total": t,
+        "resources_extracted": d,
+        "resources_pending": max(0, t - d),
+        "extraction_complete": (t > 0 and d >= t),
+        "chunks_total": int(chunks[0][0]) if chunks and chunks[0] else 0,
+        "concepts_total": int(concepts[0][0]) if concepts and concepts[0] else 0,
+    }
