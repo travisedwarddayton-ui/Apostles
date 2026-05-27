@@ -3165,10 +3165,444 @@
     // start on the dio overview by default for signed-in users
     select('dio');
 
+    // expose for cross-script wiring (email agent listens for selection)
+    window.__dioSelect = select;
+
     // Esc to clear selection
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') select('empty');
     });
+  })();
+</script>
+
+<style>
+  /* email row interactivity */
+  .mail-row{ cursor: pointer; user-select: none; }
+  .mail-row:hover{ background: var(--accent-tint); }
+
+  /* connect-inbox CTA */
+  .inbox-cta{
+    text-align: center; padding: 36px 22px; max-width: 540px; margin: 0 auto;
+  }
+  .inbox-cta .ic-tag{
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.16em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 14px;
+  }
+  .inbox-cta .ic-line{
+    font-size: 14px; color: var(--fg-dim); line-height: 1.6; margin-bottom: 22px;
+  }
+  .inbox-cta .ic-btns{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+  /* email detail modal */
+  .em-modal{
+    position: fixed; inset: 0; z-index: 200;
+    display: none; align-items: stretch; justify-content: center;
+    background: color-mix(in oklab, var(--bg) 60%, black);
+    backdrop-filter: blur(3px);
+  }
+  .em-modal.open{ display: flex; }
+  .em-modal .em-card{
+    width: min(1100px, 92vw); height: min(820px, 92vh);
+    margin: auto;
+    background: var(--panel); border: 1px solid var(--line);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+    display: grid; grid-template-rows: auto 1fr auto;
+    overflow: hidden;
+  }
+  .em-modal .em-head{
+    padding: 14px 18px; border-bottom: 1px solid var(--line);
+    display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center;
+  }
+  .em-modal .em-head .em-subj{
+    font-size: 18px; font-weight: 500; color: var(--fg);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .em-modal .em-head .em-meta{
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em;
+    color: var(--muted); text-transform: uppercase; margin-top: 4px;
+  }
+  .em-modal .em-head .em-meta b{ color: var(--accent); font-weight: 600; }
+  .em-modal .em-close{
+    border: 1px solid var(--line-2); background: transparent;
+    width: 30px; height: 30px; cursor: pointer; color: var(--muted);
+    font-family: var(--mono); font-size: 16px;
+  }
+  .em-modal .em-close:hover{ color: var(--accent); border-color: var(--accent); }
+
+  .em-modal .em-body{
+    overflow: auto; padding: 18px 22px; display: grid;
+    grid-template-columns: 1.2fr 1fr; gap: 22px; min-height: 0;
+  }
+  .em-modal .em-orig{
+    border: 1px solid var(--line); padding: 16px 18px; background: var(--bg-2);
+    overflow: auto; min-height: 0;
+  }
+  .em-modal .em-orig h5{
+    margin: 0 0 8px; font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase;
+    font-weight: 500;
+  }
+  .em-modal .em-orig .em-from{
+    font-size: 13px; color: var(--fg); margin-bottom: 6px;
+  }
+  .em-modal .em-orig .em-from small{
+    display: block; font-family: var(--mono); font-size: 10px; color: var(--muted);
+    margin-top: 2px;
+  }
+  .em-modal .em-orig .em-text{
+    margin-top: 12px;
+    font-size: 13px; color: var(--fg-dim); line-height: 1.6;
+    white-space: pre-wrap; word-wrap: break-word;
+  }
+  .em-modal .em-atts{ margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .em-modal .em-att{
+    border: 1px solid var(--line-2); padding: 5px 10px;
+    font-family: var(--mono); font-size: 10.5px; color: var(--fg-dim);
+    letter-spacing: 0.04em; text-decoration: none;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .em-modal .em-att:hover{ border-color: var(--accent); color: var(--accent); }
+  .em-modal .em-att .em-att-emb{
+    font-size: 9px; letter-spacing: 0.14em; color: var(--accent);
+    text-transform: uppercase;
+  }
+
+  .em-modal .em-compose{
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .em-modal .em-compose h5{
+    margin: 0 0 10px; font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase;
+    font-weight: 500;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .em-modal .em-draft-status{
+    font-family: var(--mono); font-size: 9.5px; color: var(--accent);
+    letter-spacing: 0.12em;
+  }
+  .em-modal textarea.em-reply{
+    flex: 1; resize: none; min-height: 0;
+    border: 1px solid var(--line); background: var(--bg-2);
+    padding: 14px 16px; font-family: var(--body); font-size: 13.5px;
+    line-height: 1.6; color: var(--fg); border-radius: 0;
+    outline: none;
+  }
+  .em-modal textarea.em-reply:focus{ border-color: var(--accent); }
+  .em-modal .em-foot{
+    border-top: 1px solid var(--line); padding: 12px 18px;
+    display: flex; align-items: center; gap: 12px; justify-content: flex-end;
+  }
+  .em-modal .em-foot .em-error{
+    margin-right: auto; color: var(--red); font-family: var(--mono);
+    font-size: 11px; letter-spacing: 0.05em;
+  }
+
+  .em-loading, .em-empty-msg{
+    padding: 28px; text-align: center; color: var(--muted);
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+</style>
+
+<script>
+  // ============= Email agent: list + click-to-reply =============
+  (function emailAgent(){
+    const view = document.querySelector('.view[data-view="email"]');
+    if (!view) return;
+    const panel = view.querySelector('.vpanel');
+    const toolbar = view.querySelector('.toolbar');
+    const engageAction = view.querySelector('.engage-action');
+    const viewSub = view.querySelector('.view-head .vh-sub');
+    const studentDomain = {{ ((student.domain or student.email.split('@')[-1] or 'nyu.edu') | tojson) }};
+
+    let loaded = false;
+    let cache = [];
+
+    function esc(s){
+      return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+        ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function fmtTime(d){
+      if (!d) return '';
+      try{
+        const t = new Date(d);
+        if (isNaN(t)) return '';
+        const now = new Date();
+        if (t.toDateString() === now.toDateString()){
+          return t.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
+                  .replace(/\s/g,'').toLowerCase();
+        }
+        const days = (now - t) / 86400000;
+        if (days < 2) return 'yest';
+        if (days < 7) return t.toLocaleDateString('en-US',{weekday:'short'}).toLowerCase();
+        return t.toLocaleDateString('en-US',{month:'short',day:'numeric'}).toLowerCase();
+      } catch { return ''; }
+    }
+
+    function renderRows(data){
+      cache = data.rows || [];
+      const c = data.counts || {};
+      panel.style.padding = '0';
+      if (cache.length === 0){ renderEmpty(data.has_oauth); return; }
+      panel.innerHTML = cache.map((r,i) => `
+        <div class="mail-row${r.is_read ? '' : ' unread'}" data-uid="${esc(r.uid || i)}">
+          <div class="mr-flag${r.is_read ? ' muted' : ''}">${r.is_read ? '·' : '★'}</div>
+          <div class="mr-tag ${esc(r.tag)}">${esc(r.tag || '·')}</div>
+          <div class="mr-from">${esc(r.from_name)}</div>
+          <div class="mr-subj">${esc(r.subject)}<small class="summary">${esc(r.snippet)}</small></div>
+          <div class="mr-time">${esc(fmtTime(r.date))}</div>
+        </div>`).join('');
+      panel.querySelectorAll('.mail-row').forEach(row => {
+        row.addEventListener('click', () => {
+          const uid = row.dataset.uid;
+          const r = cache.find(x => String(x.uid) === uid);
+          if (r) openEmailModal(r);
+        });
+      });
+      if (toolbar){
+        toolbar.innerHTML = `
+          <span class="tb on">all · ${c.all || 0}</span>
+          <span class="tb">unread · ${c.unread || 0}</span>
+          <span class="tb">professors · ${c.professors || 0}</span>
+          <span class="tb">deadlines · ${c.deadlines || 0}</span>
+          <span class="tb">events · ${c.events || 0}</span>
+          <span class="tb">digests · ${c.digests || 0}</span>
+          <span class="tb">embedded · ${c.has_embedding || 0}</span>`;
+      }
+      if (engageAction){
+        engageAction.innerHTML =
+          `<b>${c.unread || 0} unread</b> &middot; ${c.has_embedding || 0}/${c.all || 0} embedded &middot; ${c.deadlines || 0} deadline${c.deadlines === 1 ? '' : 's'} extracted`;
+      }
+      if (viewSub){ viewSub.textContent = `${data.student_email || ''} · ${c.all || 0} messages`; }
+    }
+
+    function renderEmpty(hasOauth){
+      panel.style.padding = '0';
+      if (hasOauth){
+        panel.innerHTML = `
+          <div class="inbox-cta">
+            <div class="ic-tag">inbox is syncing…</div>
+            <div class="ic-line">Your mailbox is connected. We're pulling messages now — they'll appear here as they're embedded into your study graph.</div>
+            <div class="ic-btns"><button class="btn" onclick="window.__emailAgent.reload()">refresh</button></div>
+          </div>`;
+        setTimeout(() => { loaded = false; load(); }, 30000);
+      } else {
+        panel.innerHTML = `
+          <div class="inbox-cta">
+            <div class="ic-tag">no inbox connected</div>
+            <div class="ic-line">Connect your university mailbox to let Dio triage your inbox, extract deadlines from professor threads, and embed every message and attachment into your study graph.</div>
+            <div class="ic-btns">
+              <a class="btn primary" href="/auth/login/${esc(studentDomain)}"><span>connect ${esc(studentDomain)}</span><span class="k">↵</span></a>
+            </div>
+            <div style="margin-top:14px;font-family:var(--mono);font-size:10px;color:var(--muted-2);letter-spacing:0.1em;text-transform:uppercase;">embeddings: all-minilm-l6-v2 &middot; 384-dim &middot; stored in falkordb</div>
+          </div>`;
+      }
+    }
+
+    async function load(){
+      if (loaded) return;
+      loaded = true;
+      panel.innerHTML = `<div class="em-loading">loading inbox…</div>`;
+      try {
+        const res = await fetch('/api/email/list?limit=80', {credentials:'same-origin'});
+        if (res.status === 401){ window.location.href = '/'; return; }
+        if (!res.ok){ throw new Error('HTTP ' + res.status); }
+        renderRows(await res.json());
+      } catch (err){
+        panel.innerHTML = `<div class="em-loading" style="color:var(--red);">load failed: ${esc(err.message || err)}</div>`;
+        loaded = false;
+      }
+    }
+
+    // ---------- email detail modal ----------
+    let modalEl = null;
+    function ensureModal(){
+      if (modalEl) return modalEl;
+      modalEl = document.createElement('div');
+      modalEl.className = 'em-modal';
+      modalEl.innerHTML = `
+        <div class="em-card">
+          <div class="em-head">
+            <div>
+              <div class="em-subj"></div>
+              <div class="em-meta"></div>
+            </div>
+            <button class="em-close" aria-label="Close">×</button>
+          </div>
+          <div class="em-body">
+            <div class="em-orig">
+              <h5>// original</h5>
+              <div class="em-from"></div>
+              <div class="em-text">loading…</div>
+              <div class="em-atts"></div>
+            </div>
+            <div class="em-compose">
+              <h5><span>// reply</span><span class="em-draft-status">drafting…</span></h5>
+              <textarea class="em-reply" placeholder="dio is drafting a response…"></textarea>
+            </div>
+          </div>
+          <div class="em-foot">
+            <span class="em-error"></span>
+            <button class="btn" data-act="regen">re-draft</button>
+            <button class="btn primary" data-act="send"><span>send reply</span><span class="k">⌘↵</span></button>
+          </div>
+        </div>`;
+      document.body.appendChild(modalEl);
+      modalEl.addEventListener('click', e => { if (e.target === modalEl) closeModal(); });
+      modalEl.querySelector('.em-close').addEventListener('click', closeModal);
+      modalEl.querySelector('[data-act="regen"]').addEventListener('click', regenerate);
+      modalEl.querySelector('[data-act="send"]').addEventListener('click', sendReply);
+      modalEl.querySelector('.em-reply').addEventListener('keydown', e => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter'){ e.preventDefault(); sendReply(); }
+        if (e.key === 'Escape'){ closeModal(); }
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && modalEl.classList.contains('open')) closeModal();
+      });
+      return modalEl;
+    }
+
+    let activeEmail = null;
+
+    function closeModal(){
+      if (modalEl){ modalEl.classList.remove('open'); }
+      activeEmail = null;
+    }
+
+    async function openEmailModal(row){
+      const m = ensureModal();
+      activeEmail = row;
+      m.querySelector('.em-subj').textContent = row.subject || '(no subject)';
+      m.querySelector('.em-meta').innerHTML =
+        `<b>${esc(row.from_name)}</b> &middot; ${esc(row.from_addr)} &middot; ${esc(fmtTime(row.date))}` +
+        (row.has_embedding ? ' &middot; <span style="color:var(--accent);">embedded</span>' : '');
+      m.querySelector('.em-from').innerHTML = `<b>${esc(row.from_name)}</b><small>${esc(row.from_addr)}</small>`;
+      m.querySelector('.em-text').textContent = row.snippet || '(no snippet yet)';
+      m.querySelector('.em-atts').innerHTML = '';
+      m.querySelector('.em-reply').value = '';
+      m.querySelector('.em-draft-status').textContent = 'drafting…';
+      m.querySelector('.em-error').textContent = '';
+      m.classList.add('open');
+      // Fetch full body + attachments if we have a gmail uid
+      if (row.uid && row.source === 'email_thread'){
+        try {
+          const r = await fetch('/api/email/' + encodeURIComponent(row.uid), {credentials:'same-origin'});
+          if (r.ok){
+            const data = await r.json();
+            m.querySelector('.em-text').textContent = data.body_text || row.snippet || '';
+            const atts = data.attachments || [];
+            const renderAtts = (statusBySha) => {
+              m.querySelector('.em-atts').innerHTML = atts.map(a => {
+                const fname = a.filename || a.name || 'attachment';
+                const aid = a.attachment_id || a.id || '';
+                const status = statusBySha && statusBySha[fname];
+                const embedded = status && status.embedded;
+                const indexing = !statusBySha;
+                return `
+                  <a class="em-att" href="/api/email/${encodeURIComponent(row.uid)}/attachment/${encodeURIComponent(aid)}?filename=${encodeURIComponent(fname)}" target="_blank" title="${esc((status && status.extracted_chars) ? status.extracted_chars + ' chars indexed' : '')}">
+                    ${esc(fname)}
+                    ${embedded ? '<span class="em-att-emb">· embedded</span>'
+                      : indexing ? '<span class="em-att-emb" style="color:var(--amber);">· indexing</span>'
+                      : '<span class="em-att-emb" style="color:var(--muted);">· stored</span>'}
+                  </a>`;
+              }).join('');
+            };
+            renderAtts(null);
+            // Background: ingest + embed attachments into FalkorDB
+            if (atts.length > 0){
+              fetch('/api/email/' + encodeURIComponent(row.uid) + '/attachments/ingest', {
+                method: 'POST', credentials: 'same-origin',
+              }).then(async resp => {
+                if (!resp.ok) return;
+                const j = await resp.json();
+                const byName = {};
+                (j.attachments || []).forEach(s => { byName[s.filename] = s; });
+                renderAtts(byName);
+              }).catch(() => { /* silent */ });
+            }
+          }
+        } catch (err){ /* keep snippet fallback */ }
+      }
+      // Kick off draft generation
+      regenerate();
+      setTimeout(() => m.querySelector('.em-reply').focus(), 50);
+    }
+
+    async function regenerate(){
+      if (!activeEmail) return;
+      const m = modalEl;
+      const status = m.querySelector('.em-draft-status');
+      const ta = m.querySelector('.em-reply');
+      status.textContent = 'drafting…';
+      ta.value = '';
+      try {
+        const r = await fetch('/api/email/draft-reply', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            subject: activeEmail.subject,
+            from: activeEmail.from_addr || activeEmail.from_name,
+            body: activeEmail.snippet,
+          }),
+        });
+        if (r.ok){
+          const data = await r.json();
+          ta.value = data.draft || data.body || data.reply || '';
+          status.textContent = data.draft ? 'draft ready · edit before sending' : 'no draft — write your reply';
+        } else {
+          status.textContent = `draft unavailable (HTTP ${r.status})`;
+        }
+      } catch (err){
+        status.textContent = 'draft failed — write your reply';
+      }
+    }
+
+    async function sendReply(){
+      if (!activeEmail) return;
+      const m = modalEl;
+      const ta = m.querySelector('.em-reply');
+      const err = m.querySelector('.em-error');
+      const sendBtn = m.querySelector('[data-act="send"]');
+      err.textContent = '';
+      const body = ta.value.trim();
+      if (!body){ err.textContent = 'reply is empty'; return; }
+      if (!activeEmail.uid || activeEmail.source !== 'email_thread'){
+        err.textContent = 'reply only supported for gmail-synced messages right now';
+        return;
+      }
+      sendBtn.disabled = true;
+      sendBtn.querySelector('span').textContent = 'sending…';
+      try {
+        const r = await fetch('/api/email/reply', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          credentials: 'same-origin',
+          body: JSON.stringify({ gmail_id: activeEmail.uid, body }),
+        });
+        if (r.ok){
+          sendBtn.querySelector('span').textContent = 'sent ✓';
+          setTimeout(closeModal, 700);
+        } else {
+          const txt = await r.text();
+          err.textContent = `send failed (HTTP ${r.status}): ${txt.slice(0,180)}`;
+          sendBtn.disabled = false;
+          sendBtn.querySelector('span').textContent = 'send reply';
+        }
+      } catch (e){
+        err.textContent = `send error: ${e.message || e}`;
+        sendBtn.disabled = false;
+        sendBtn.querySelector('span').textContent = 'send reply';
+      }
+    }
+
+    // Hook the email wb-agent click into our loader (without overriding the nav script)
+    const wbAgent = document.querySelector('.wb-agent[data-wb="email"]');
+    if (wbAgent){ wbAgent.addEventListener('click', load); }
+
+    // Expose for re-fetch
+    window.__emailAgent = { reload: () => { loaded = false; load(); } };
   })();
 </script>
 </body>

@@ -185,6 +185,161 @@ async def send_reply(request: Request, body: ReplyRequest):
     }
 
 
+@router.post("/email/{gmail_id}/attachments/ingest")
+async def ingest_attachments(gmail_id: str, request: Request):
+    """Download every attachment on a Gmail message, extract its text, embed it
+    with sentence-transformers, and MERGE it as an :EmailAttachment node in the
+    student's FalkorDB graph, linked to the existing :EmailThread.
+
+    Idempotent on (gmail_id, attachment sha256). Re-running on the same message
+    is cheap: extant attachments are detected and skipped.
+
+    Returns a per-attachment status list so the UI can mark which chips are
+    embedded.
+    """
+    import hashlib
+    import io
+
+    email = get_session_email(request)
+    student = get_student_by_email(email)
+    if not student:
+        raise HTTPException(401, "Student not found")
+    token = await _ensure_fresh_token(student)
+
+    # 1. Fetch the message + walk for attachment parts
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.get(
+            f"{GMAIL_API}/messages/{gmail_id}",
+            params={"format": "full"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(resp.status_code, f"Gmail API: {resp.text[:200]}")
+        msg = resp.json()
+
+    atts = _extract_attachments(msg.get("payload", {}))
+    if not atts:
+        return {"attachments": [], "total": 0}
+
+    # 2. Pull bytes for each attachment in parallel
+    async def fetch_one(att):
+        if not att.get("attachment_id"):
+            return att, None
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            r = await client.get(
+                f"{GMAIL_API}/messages/{gmail_id}/attachments/{att['attachment_id']}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if r.status_code != 200:
+                return att, None
+            data = r.json().get("data", "")
+        return att, base64.urlsafe_b64decode(data + "==")
+
+    import asyncio
+    fetched = await asyncio.gather(*(fetch_one(a) for a in atts))
+
+    # 3. Per-attachment: extract text, embed, MERGE node + HAS_ATTACHMENT edge
+    from app.graph.embedder import embed_text
+    from app.neo4j_driver import get_student_graph
+    graph = get_student_graph(email)
+
+    out = []
+    for att, blob in fetched:
+        filename = att.get("filename") or "attachment"
+        mime = att.get("mime_type") or ""
+        size = att.get("size") or (len(blob) if blob else 0)
+        if not blob:
+            out.append({"filename": filename, "mime": mime, "size": size,
+                        "embedded": False, "reason": "no-bytes"})
+            continue
+
+        sha = hashlib.sha256(blob).hexdigest()
+
+        # Idempotency: if this sha is already stored AND linked, skip.
+        existing = graph.query(
+            """
+            MATCH (et:EmailThread {gmail_id: $gid})-[:HAS_ATTACHMENT]->(a:EmailAttachment {sha256: $sha})
+            RETURN a.embedding IS NOT NULL AS embedded, a.extracted_chars AS chars
+            """,
+            {"gid": gmail_id, "sha": sha},
+        )
+        if existing.result_set:
+            row = existing.result_set[0]
+            out.append({"filename": filename, "mime": mime, "size": size, "sha256": sha,
+                        "embedded": bool(row[0]), "extracted_chars": int(row[1] or 0),
+                        "cached": True})
+            continue
+
+        # Text extraction by mime
+        text, extract_err = "", None
+        try:
+            if "pdf" in mime:
+                import pdfplumber
+                with pdfplumber.open(io.BytesIO(blob)) as pdf:
+                    text = "\n\n".join((page.extract_text() or "") for page in pdf.pages)
+            elif "wordprocessingml" in mime or filename.lower().endswith(".docx"):
+                import docx
+                d = docx.Document(io.BytesIO(blob))
+                text = "\n".join(p.text for p in d.paragraphs)
+            elif mime.startswith("text/") or filename.lower().endswith((".txt", ".md", ".csv")):
+                text = blob.decode("utf-8", errors="replace")
+            # Images, archives, audio, video: store metadata, no embedding
+        except Exception as e:
+            extract_err = str(e)[:200]
+
+        text = (text or "").strip()
+        embedding = None
+        if text:
+            # Cap to ~12k chars so a single huge PDF doesn't blow the embedder context
+            embedding = embed_text(text[:12000])
+
+        # MERGE the attachment node + link to the thread (creating it if missing)
+        try:
+            graph.query(
+                """
+                MERGE (et:EmailThread {gmail_id: $gid})
+                  ON CREATE SET et.student_email = $email
+                MERGE (a:EmailAttachment {sha256: $sha})
+                  ON CREATE SET a.filename = $filename,
+                                a.mime = $mime,
+                                a.size = $size,
+                                a.gmail_attachment_id = $aid,
+                                a.text = $text,
+                                a.extracted_chars = $chars,
+                                a.embedding = $embedding,
+                                a.embedded_at = timestamp()
+                  ON MATCH SET  a.text = coalesce(a.text, $text),
+                                a.extracted_chars = coalesce(a.extracted_chars, $chars),
+                                a.embedding = coalesce(a.embedding, $embedding)
+                MERGE (et)-[:HAS_ATTACHMENT]->(a)
+                """,
+                {
+                    "gid": gmail_id,
+                    "email": email,
+                    "sha": sha,
+                    "filename": filename,
+                    "mime": mime,
+                    "size": size,
+                    "aid": att.get("attachment_id"),
+                    "text": text[:200000] if text else "",
+                    "chars": len(text),
+                    "embedding": embedding,
+                },
+            )
+            out.append({
+                "filename": filename, "mime": mime, "size": size, "sha256": sha,
+                "embedded": embedding is not None,
+                "extracted_chars": len(text),
+                "extract_error": extract_err,
+            })
+        except Exception as e:
+            logger.exception("Attachment MERGE failed for %s", filename)
+            out.append({"filename": filename, "mime": mime, "size": size,
+                        "embedded": False, "reason": f"merge-failed: {str(e)[:160]}"})
+
+    return {"attachments": out, "total": len(out)}
+
+
 def _extract_body(payload: dict) -> str:
     """Walk MIME tree, return text body (preferring text/plain over text/html)."""
     if not payload:

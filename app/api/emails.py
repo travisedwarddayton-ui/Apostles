@@ -196,6 +196,149 @@ async def triage_emails(request: Request):
 
 
 # ───────────────────────────────────────────────────────────────────────────
+# Workbench email list — unifies EmailThread (OAuth sync) + PortalEmail
+# (portal scrape) into the row shape consumed by the dashboard email view.
+# ───────────────────────────────────────────────────────────────────────────
+
+
+def _workbench_tag(category: str | None, from_addr: str | None) -> str:
+    """Map an email into the workbench mail-row tag (prof / due / event / digest)."""
+    cat = (category or "").lower()
+    addr = (from_addr or "").lower()
+    if "noreply" in addr or "no-reply" in addr or "digest" in addr or "newsletter" in addr:
+        return "digest"
+    if cat in ("academic", "deadline") or any(k in addr for k in ("registrar", "advisor", "advising", "bursar")):
+        return "due"
+    if cat in ("event", "social"):
+        return "event"
+    # Professor heuristic: nyu.edu sender that isn't a service account
+    if "@nyu.edu" in addr and not any(k in addr for k in ("noreply", "no-reply", "info@", "support@", "do-not-reply")):
+        return "prof"
+    return ""
+
+
+def _has_oauth_for(email: str) -> bool:
+    """True iff the student has a linked OAuth provider with an access token."""
+    try:
+        from app.auth.tokens import get_student  # type: ignore
+    except Exception:
+        get_student = None
+    try:
+        if get_student:
+            doc = get_student(email)  # may be sync or async — best effort
+            if isinstance(doc, dict):
+                return bool(doc.get("access_token"))
+    except Exception:
+        pass
+    # Fallback: query mongo directly
+    try:
+        from app.config import settings  # type: ignore
+        from pymongo import MongoClient
+        cli = MongoClient(settings.MONGO_URI, serverSelectionTimeoutMS=500)
+        doc = cli[settings.MONGO_DB][settings.MONGO_STUDENTS_COLLECTION].find_one(
+            {"email": email}, {"access_token": 1, "provider": 1}
+        )
+        return bool(doc and doc.get("access_token"))
+    except Exception:
+        return False
+
+
+@router.get("/email/list")
+async def workbench_email_list(request: Request, limit: int = 50):
+    """Unified list for the Workbench email view.
+
+    Reads both :EmailThread (OAuth-synced) and :PortalEmail (portal-scraped)
+    nodes from the signed-in student's per-student FalkorDB graph, normalizes
+    the property names, sorts by date desc, and returns the top `limit`.
+    """
+    email = _get_student_email(request)
+    graph = get_student_graph(email)
+
+    rows: list[dict] = []
+
+    # OAuth-synced threads
+    try:
+        et_res = graph.query(
+            """
+            MATCH (e:EmailThread)
+            RETURN e.subject AS subject, e.from_addr AS from_addr,
+                   e.from_name AS from_name, e.date AS date,
+                   e.snippet AS snippet, e.category AS category,
+                   e.gmail_id AS uid, (e.embedding IS NOT NULL) AS has_embedding
+            ORDER BY e.date DESC LIMIT $limit
+            """,
+            {"limit": limit},
+        )
+        for r in et_res.result_set:
+            rows.append({
+                "uid": r[6],
+                "subject": r[0] or "",
+                "from_addr": r[1] or "",
+                "from_name": r[2] or r[1] or "(unknown)",
+                "date": r[3],
+                "snippet": (r[4] or "")[:240],
+                "category": r[5] or "general",
+                "has_embedding": bool(r[7]),
+                "source": "email_thread",
+                "is_read": False,
+                "tag": _workbench_tag(r[5], r[1]),
+            })
+    except Exception as exc:
+        logger.debug("EmailThread read skipped: %s", exc)
+
+    # Portal-scraped emails
+    try:
+        pe_res = graph.query(
+            """
+            MATCH (pe:PortalEmail)
+            RETURN pe.subject AS subject, pe.from_addr AS from_addr,
+                   pe.from_name AS from_name, pe.date AS date,
+                   pe.snippet AS snippet, pe.category AS category,
+                   pe.message_id AS uid, (pe.embedding IS NOT NULL) AS has_embedding,
+                   pe.is_read AS is_read
+            ORDER BY pe.date DESC LIMIT $limit
+            """,
+            {"limit": limit},
+        )
+        for r in pe_res.result_set:
+            rows.append({
+                "uid": r[6],
+                "subject": r[0] or "",
+                "from_addr": r[1] or "",
+                "from_name": r[2] or r[1] or "(unknown)",
+                "date": r[3],
+                "snippet": (r[4] or "")[:240],
+                "category": r[5] or "general",
+                "has_embedding": bool(r[7]),
+                "source": "portal_email",
+                "is_read": bool(r[8]),
+                "tag": _workbench_tag(r[5], r[1]),
+            })
+    except Exception as exc:
+        logger.debug("PortalEmail read skipped: %s", exc)
+
+    rows.sort(key=lambda r: (r["date"] or ""), reverse=True)
+    rows = rows[:limit]
+
+    counts = {
+        "all": len(rows),
+        "unread": sum(1 for r in rows if not r["is_read"]),
+        "professors": sum(1 for r in rows if r["tag"] == "prof"),
+        "deadlines": sum(1 for r in rows if r["tag"] == "due"),
+        "events": sum(1 for r in rows if r["tag"] == "event"),
+        "digests": sum(1 for r in rows if r["tag"] == "digest"),
+        "has_embedding": sum(1 for r in rows if r["has_embedding"]),
+    }
+
+    return {
+        "rows": rows,
+        "counts": counts,
+        "has_oauth": _has_oauth_for(email),
+        "student_email": email,
+    }
+
+
+# ───────────────────────────────────────────────────────────────────────────
 # cao-style triaged inbox — feeds the dashboard's email-agent briefing.
 # Returns urgent/high/normal tiers + per-account counts.
 # ───────────────────────────────────────────────────────────────────────────
