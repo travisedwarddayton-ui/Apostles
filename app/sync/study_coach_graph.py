@@ -211,38 +211,68 @@ async def identify_weakness_concepts(state: State) -> dict[str, Any]:
 
 
 async def find_supporting_materials(state: State) -> dict[str, Any]:
-    """For each weakness concept, find :LMSResource semantically similar
-    (vector search via LMSResource.embedding) AND/OR explicitly linked
-    via [:MENTIONED_IN]."""
+    """For each weakness concept, do a recall→precision pass over the
+    student's :LMSResource corpus:
+
+      1. embedding recall: bi-encoder vector search returns top-30
+         candidates (broad, cheap, all-MiniLM-L6-v2)
+      2. cross-encoder rerank: BGE-Reranker-v2-m3 scores each
+         (concept_name, candidate_text) pair jointly and re-orders by
+         true relevance — this is where "ABOUT X" wins over "MENTIONS X"
+      3. keep top-5 for the study plan
+
+    Falls back to embedding-only order if the reranker isn't available.
+    """
     weak = state.get("weakness_concepts") or []
     if not weak:
         return {"plan_items": [], "trace": _trace("find_supporting_materials", "no weakness concepts to work with")}
+
+    from app.rerank import rerank as cross_rerank
 
     g = get_student_graph(state["student_email"])
     upcoming = state.get("upcoming_assignments") or []
     by_course_pressure = _build_course_pressure_map(upcoming)
 
+    RECALL_K = 30   # broad embedding net
+    FINAL_K  = 5    # precision-filtered output per concept
+
     plan_items: list[StudyItem] = []
+    n_reranked = 0
     for concept in weak[:10]:  # top-10 weakest only — focus
-        # Vector search: top-5 LMSResource semantically close to the concept name
-        materials: list[dict[str, Any]] = []
+        recalled: list[dict[str, Any]] = []
         try:
             v = embed_text(concept["name"])
             rs = g.query(
-                f"CALL db.idx.vector.queryNodes('LMSResource', 'embedding', 5, vecf32({v})) "
+                f"CALL db.idx.vector.queryNodes('LMSResource', 'embedding', {RECALL_K}, vecf32({v})) "
                 "YIELD node, score "
                 "RETURN node.resource_id AS rid, node.title AS title, "
-                "       node.url AS url, node.resource_type AS rtype, score "
+                "       node.summary AS summary, node.url AS url, "
+                "       node.resource_type AS rtype, score "
                 "ORDER BY score DESC",
             )
             for row in rs.result_set:
-                materials.append({
+                recalled.append({
                     "resource_id": row[0], "title": row[1] or "(untitled)",
-                    "url": row[2], "resource_type": row[3] or "file",
-                    "similarity": round(float(row[4] or 0.0), 3),
+                    "summary": row[2] or "",
+                    "url": row[3], "resource_type": row[4] or "file",
+                    "similarity": round(float(row[5] or 0.0), 3),
                 })
         except Exception as e:
             logger.warning("[study-coach] vector search failed for %s: %s", concept["name"], e)
+
+        # Cross-encoder rerank — query is the concept name; doc text
+        # blends summary + title so the reranker has something concrete
+        # to score even on resources that haven't been chunked yet.
+        ranked = await cross_rerank(
+            concept["name"],
+            [{**r, "text": (r.get("summary") or r.get("title") or "")}
+             for r in recalled],
+            top_k=FINAL_K,
+        )
+        # Strip the helper "text" field we injected for the reranker.
+        materials = [{k: v for k, v in m.items() if k != "text"} for m in ranked]
+        if any("rerank_score" in m for m in materials):
+            n_reranked += 1
 
         due_pressure = by_course_pressure.get(concept["course_lms_id"], 0.0)
         priority = concept["weakness_score"] * (1.0 + due_pressure)
@@ -258,7 +288,13 @@ async def find_supporting_materials(state: State) -> dict[str, Any]:
             "rationale": _explain(concept, due_pressure, materials),
         })
 
-    return {"plan_items": plan_items, "trace": _trace("find_supporting_materials", f"{len(plan_items)} plan item(s) drafted")}
+    return {
+        "plan_items": plan_items,
+        "trace": _trace(
+            "find_supporting_materials",
+            f"{len(plan_items)} item(s); {n_reranked} reranked (recall={RECALL_K} → top {FINAL_K})",
+        ),
+    }
 
 
 async def prioritize_and_persist(state: State) -> dict[str, Any]:
