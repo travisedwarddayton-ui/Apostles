@@ -133,6 +133,155 @@ async def get_courses(request: Request):
     return {"courses": courses, "count": len(courses)}
 
 
+def _letter_for_pct(pct: float | None) -> str | None:
+    """Map a 0–100 percentage to a US letter grade. Returns None if pct is None."""
+    if pct is None:
+        return None
+    if pct >= 93: return "A"
+    if pct >= 90: return "A-"
+    if pct >= 87: return "B+"
+    if pct >= 83: return "B"
+    if pct >= 80: return "B-"
+    if pct >= 77: return "C+"
+    if pct >= 73: return "C"
+    if pct >= 70: return "C-"
+    if pct >= 67: return "D+"
+    if pct >= 63: return "D"
+    if pct >= 60: return "D-"
+    return "F"
+
+
+@router.get("/courses/workbench")
+async def workbench_courses(request: Request):
+    """Course-portal data shaped for the Workbench course view.
+
+    Returns each enrolled course with a current cumulative grade (sum
+    earned / sum possible across LMSGrade items), a derived letter, the
+    next upcoming assignment title + due date, and counts. Plus a flat
+    recent-activity stream from grade postings and announcements.
+    """
+    student_email = _require_student(request)
+    graph = get_student_graph(student_email)
+
+    # ── courses + grade roll-up + next assignment ────────────────────────────
+    res = graph.query("""
+        MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(c:LMSCourse)
+        OPTIONAL MATCH (c)-[:HAS_GRADE]->(g:LMSGrade)
+        WITH c,
+             sum(coalesce(toFloat(g.points_earned), 0.0))   AS earned,
+             sum(coalesce(toFloat(g.points_possible), 0.0)) AS possible,
+             count(g)                                       AS grade_count
+        OPTIONAL MATCH (c)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+            WHERE a.due_date IS NOT NULL AND a.due_date >= toString(date())
+        WITH c, earned, possible, grade_count, a
+        ORDER BY a.due_date ASC
+        WITH c, earned, possible, grade_count, collect(a)[0..1] AS next_list
+        OPTIONAL MATCH (c)-[:HAS_ASSIGNMENT]->(allA:LMSAssignment)
+        WITH c, earned, possible, grade_count, next_list, count(allA) AS asg_total
+        OPTIONAL MATCH (c)-[:HAS_MODULE]->(m:LMSModule)
+        RETURN c.lms_id      AS lms_id,
+               c.title       AS title,
+               c.code        AS code,
+               c.term        AS term,
+               c.instructor  AS instructor,
+               c.color       AS color,
+               c.lms_url     AS lms_url,
+               c.credits     AS credits,
+               earned, possible, grade_count,
+               next_list,
+               asg_total,
+               count(DISTINCT m) AS module_count
+        ORDER BY c.title ASC
+    """, {"email": student_email})
+
+    courses = []
+    for row in res.result_set:
+        earned, possible, grade_count = float(row[8] or 0), float(row[9] or 0), int(row[10] or 0)
+        pct = (100.0 * earned / possible) if possible > 0 else None
+        # next_list is a Cypher list of node objects; FalkorDB returns them as
+        # raw nested lists ([id, labels, properties, ...]). Use node_props.
+        next_a = None
+        nxt_raw = row[11] or []
+        if nxt_raw:
+            try:
+                p = node_props(nxt_raw[0])
+                next_a = {"title": p.get("title"), "due_date": p.get("due_date"), "lms_id": p.get("lms_id")}
+            except Exception:
+                next_a = None
+        courses.append({
+            "lms_id": row[0],
+            "title": row[1],
+            "code": row[2],
+            "term": row[3],
+            "instructor": row[4],
+            "color": row[5] or "#57068C",
+            "lms_url": row[6],
+            "credits": row[7],
+            "current_pct": round(pct, 1) if pct is not None else None,
+            "current_letter": _letter_for_pct(pct),
+            "grade_count": grade_count,
+            "assignment_count": int(row[12] or 0),
+            "module_count": int(row[13] or 0),
+            "next_assignment": next_a,
+        })
+
+    # ── recent activity (grade postings + announcements) ─────────────────────
+    activity: list[dict] = []
+    try:
+        grade_res = graph.query("""
+            MATCH (c:LMSCourse)-[:HAS_GRADE]->(g:LMSGrade)
+            WHERE g.last_crawled_at IS NOT NULL
+            RETURN c.code, c.title, g.item_name, g.points_earned,
+                   g.points_possible, g.letter_grade, g.last_crawled_at
+            ORDER BY g.last_crawled_at DESC LIMIT 8
+        """)
+        for r in grade_res.result_set:
+            code, title, item, pe, pp, letter, ts = r
+            try:
+                pct_one = (100.0 * float(pe) / float(pp)) if pp else None
+            except Exception:
+                pct_one = None
+            activity.append({
+                "kind": "grade",
+                "course": code or title,
+                "text": f"grade posted: {item or 'item'}" + (f" · {int(pe)}/{int(pp)}" if pp else ""),
+                "letter": letter or _letter_for_pct(pct_one),
+                "ts": str(ts) if ts else None,
+            })
+    except Exception as e:
+        logger.debug("grade activity skipped: %s", e)
+
+    try:
+        ann_res = graph.query("""
+            MATCH (c:LMSCourse)-[:HAS_ANNOUNCEMENT]->(an:LMSAnnouncement)
+            WHERE an.posted_at IS NOT NULL
+            RETURN c.code, c.title, an.title, an.posted_at
+            ORDER BY an.posted_at DESC LIMIT 6
+        """)
+        for r in ann_res.result_set:
+            code, title, atitle, ts = r
+            activity.append({
+                "kind": "announcement",
+                "course": code or title,
+                "text": atitle or "new announcement",
+                "letter": None,
+                "ts": str(ts) if ts else None,
+            })
+    except Exception as e:
+        logger.debug("announcement activity skipped: %s", e)
+
+    activity.sort(key=lambda a: a["ts"] or "", reverse=True)
+    activity = activity[:14]
+
+    return {
+        "courses": courses,
+        "activity": activity,
+        "term": (courses[0]["term"] if courses else None),
+        "total_courses": len(courses),
+        "total_credits": sum(c.get("credits") or 0 for c in courses),
+    }
+
+
 @router.get("/brightspace/course/{lms_id}")
 async def get_course_detail(lms_id: str, request: Request):
     """Return everything the LangGraph chain has captured for one course:

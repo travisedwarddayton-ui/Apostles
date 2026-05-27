@@ -3604,6 +3604,179 @@
     // Expose for re-fetch
     window.__emailAgent = { reload: () => { loaded = false; load(); } };
   })();
+
+  // ============= Course portal: enrolled courses + grades =============
+  (function courseAgent(){
+    const view = document.querySelector('.view[data-view="course"]');
+    if (!view) return;
+
+    const cardsContainer = view.querySelector('.cols4');
+    const activityPanel = view.querySelectorAll('.vpanel')[0]; // recent-activity panel
+    const engageAction = view.querySelector('.engage-action');
+    const viewSub = view.querySelector('.view-head .vh-sub');
+
+    let loaded = false;
+
+    function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+    // Parse human academic code from raw LMS code.
+    //   FA25_MPATC-UE_1300_1_006   → MPATC-UE 1300
+    //   SP26_MPAVP-UE_1168_1_001_crse → MPAVP-UE 1168
+    //   FA25_EXPOS-UA_1_1_068 → EXPOS-UA 1
+    function parseCode(raw){
+      if (!raw) return '';
+      const m = raw.match(/([A-Z]{2,6}-[A-Z]{2})_(\d+)/);
+      if (m) return `${m[1]} ${m[2]}`;
+      return raw;
+    }
+
+    function gradeClass(pct){
+      if (pct == null) return '';
+      if (pct >= 90) return '';           // A: default accent color
+      if (pct >= 80) return 'warn';        // B: amber
+      return 'bad';                        // C and below: red
+    }
+
+    function fmtDue(d){
+      if (!d) return '';
+      try {
+        const t = new Date(d);
+        if (isNaN(t)) return d;
+        return t.toLocaleDateString('en-US',{weekday:'short', month:'2-digit', day:'2-digit'}).toLowerCase();
+      } catch { return d; }
+    }
+
+    function renderCourses(data){
+      if (!cardsContainer) return;
+      const cs = data.courses || [];
+      if (cs.length === 0){
+        cardsContainer.innerHTML = `
+          <div style="grid-column:1 / -1; text-align:center; padding:40px 16px; color:var(--muted); font-family:var(--mono); font-size:11px; letter-spacing:0.1em; text-transform:uppercase;">
+            no enrolled courses found in the graph yet — run a brightspace sync
+          </div>`;
+        return;
+      }
+      cardsContainer.innerHTML = cs.map(c => {
+        const code = esc(parseCode(c.code));
+        const gradeCls = gradeClass(c.current_pct);
+        const gradeText = c.current_letter
+          ? esc(c.current_letter)
+          : (c.current_pct != null ? `${c.current_pct.toFixed(0)}%` : '—');
+        const next = c.next_assignment;
+        const nextBlock = next
+          ? `<div class="cc-next"><b>${esc(next.title || 'untitled')}</b></div>
+             <div class="cc-due">due ${esc(fmtDue(next.due_date))}</div>`
+          : `<div class="cc-next" style="color:var(--muted);">${c.assignment_count > 0 ? 'no upcoming work · ' + c.assignment_count + ' past assignments' : 'no assignments captured yet'}</div>`;
+        const pctSub = c.current_pct != null ? `${c.current_pct.toFixed(1)}%` : '—';
+        return `
+          <div class="course-card" data-lms-id="${esc(c.lms_id)}">
+            <div class="cc-code">${code}</div>
+            <div class="cc-name">${esc(c.title)}</div>
+            <div class="cc-grade">
+              <div class="gr ${gradeCls}">${gradeText}</div>
+              <div>
+                <div class="gr-sub">avg <b>${pctSub}</b></div>
+                <div class="gr-sub" style="margin-top:2px;">${c.grade_count} grades · ${c.assignment_count} asg</div>
+              </div>
+            </div>
+            ${nextBlock}
+          </div>`;
+      }).join('');
+      // Click → open course in Brightspace
+      cardsContainer.querySelectorAll('.course-card').forEach(card => {
+        const c = cs.find(x => String(x.lms_id) === card.dataset.lmsId);
+        if (c && c.lms_url){
+          card.style.cursor = 'pointer';
+          card.addEventListener('click', () => window.open(c.lms_url, '_blank'));
+        }
+      });
+    }
+
+    function renderActivity(data){
+      if (!activityPanel) return;
+      const activity = data.activity || [];
+      const h5 = activityPanel.querySelector('h5');
+      if (h5){ h5.innerHTML = `<span>// recent activity</span><b>${activity.length} event${activity.length === 1 ? '' : 's'}</b>`; }
+      const oldRows = activityPanel.querySelectorAll('.activity-row');
+      oldRows.forEach(r => r.remove());
+      const frag = document.createDocumentFragment();
+      if (activity.length === 0){
+        const empty = document.createElement('div');
+        empty.style.cssText = 'padding:14px 0;color:var(--muted);font-family:var(--mono);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;text-align:center;';
+        empty.textContent = 'no recent activity captured';
+        frag.appendChild(empty);
+      }
+      activity.forEach(a => {
+        const row = document.createElement('div');
+        row.className = 'activity-row';
+        const glyph = a.kind === 'grade' ? '+' : a.kind === 'announcement' ? '!' : '·';
+        const courseLbl = parseCode(a.course || '');
+        row.innerHTML = `
+          <div class="ar-agent">${esc(courseLbl.toLowerCase())}</div>
+          <div class="ar-glyph">${glyph}</div>
+          <div class="ar-text">${esc(a.text || '')}${a.letter ? ' (<b>' + esc(a.letter) + '</b>)' : ''}</div>
+          <div class="ar-time">${esc(relativeTime(a.ts))}</div>`;
+        frag.appendChild(row);
+      });
+      activityPanel.appendChild(frag);
+    }
+
+    function relativeTime(ts){
+      if (!ts) return '';
+      try {
+        const t = new Date(ts);
+        if (isNaN(t)) return '';
+        const delta = (Date.now() - t.getTime()) / 1000;
+        if (delta < 60) return 'now';
+        if (delta < 3600) return Math.floor(delta/60) + 'm';
+        if (delta < 86400) return Math.floor(delta/3600) + 'h';
+        if (delta < 604800) return Math.floor(delta/86400) + 'd';
+        return t.toLocaleDateString('en-US',{month:'short',day:'numeric'}).toLowerCase();
+      } catch { return ''; }
+    }
+
+    function renderHeader(data){
+      const cs = data.courses || [];
+      const withGrades = cs.filter(c => c.grade_count > 0).length;
+      const credits = data.total_credits || 0;
+      if (viewSub){
+        const termFrag = data.term ? `term: ${esc(data.term)}` : 'multi-term';
+        viewSub.innerHTML = `${termFrag} · ${cs.length} enrolled · ${credits} units`;
+      }
+      if (engageAction){
+        engageAction.innerHTML =
+          `<b>${cs.length} courses</b> &middot; ${withGrades} with grades &middot; ${(data.activity || []).length} recent events`;
+      }
+    }
+
+    async function load(){
+      if (loaded) return;
+      loaded = true;
+      if (cardsContainer){
+        cardsContainer.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;">loading courses…</div>`;
+      }
+      try {
+        const r = await fetch('/api/courses/workbench', {credentials:'same-origin'});
+        if (r.status === 401){ window.location.href = '/'; return; }
+        if (!r.ok){ throw new Error('HTTP ' + r.status); }
+        const data = await r.json();
+        renderHeader(data);
+        renderCourses(data);
+        renderActivity(data);
+      } catch (err){
+        if (cardsContainer){
+          cardsContainer.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed: ${esc(err.message || err)}</div>`;
+        }
+        loaded = false;
+      }
+    }
+
+    const wbAgent = document.querySelector('.wb-agent[data-wb="course"]');
+    if (wbAgent){ wbAgent.addEventListener('click', load); }
+
+    window.__courseAgent = { reload: () => { loaded = false; load(); } };
+  })();
 </script>
 </body>
 </html>
