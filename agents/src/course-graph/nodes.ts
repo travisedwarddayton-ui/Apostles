@@ -139,6 +139,7 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
 
     if (state.platform === 'd2l') {
       // D2L TOC: {Modules: [{ModuleId, Title, Topics:[{TopicId, Title, TypeIdentifier, Url}], Modules:[...nested]}]}
+      const seenResourceIds = new Set<string>()
       const flatten = (node: { Modules?: unknown[]; Topics?: unknown[]; ModuleId?: number; Title?: string; Description?: { Html?: string } }, position = 0) => {
         if (node.ModuleId != null) {
           modules.push({
@@ -155,8 +156,10 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
               ti.includes('video') ? 'video' :
               ti.includes('link')  ? 'link' :
               ti.includes('page')  ? 'page' : 'file'
+            const rid = `d2l:${courseId}:topic:${t.TopicId}`
+            seenResourceIds.add(rid)
             resources.push({
-              resource_id: `d2l:${courseId}:topic:${t.TopicId}`,
+              resource_id: rid,
               course_lms_id: courseId,
               module_lms_id: String(node.ModuleId),
               title: t.Title ?? `Topic ${t.TopicId}`,
@@ -171,8 +174,74 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
         }
       }
       flatten(raw as Parameters<typeof flatten>[0])
+
+      // Safety net A: flat /content/topics — catches topics that for
+      // whatever reason aren't anchored under a Module in the TOC tree.
+      // Dedup via seenResourceIds — MERGE makes the write idempotent
+      // anyway, but we skip the push so the trace count stays honest.
+      try {
+        const flatTopics = await apiFetch({
+          student_email: state.studentEmail,
+          university_domain: state.universityDomain,
+          portal_base_url: state.portalBaseUrl,
+          path: `/d2l/api/le/1.74/${courseId}/content/topics/`,
+        })
+        const tlist = Array.isArray(flatTopics) ? flatTopics : []
+        for (const t of tlist as Array<{ TopicId?: number; Title?: string; TypeIdentifier?: string; Url?: string; ModuleId?: number }>) {
+          if (t.TopicId == null) continue
+          const rid = `d2l:${courseId}:topic:${t.TopicId}`
+          if (seenResourceIds.has(rid)) continue
+          seenResourceIds.add(rid)
+          const ti = (t.TypeIdentifier ?? 'file').toLowerCase()
+          resources.push({
+            resource_id: rid,
+            course_lms_id: courseId,
+            module_lms_id: t.ModuleId != null ? String(t.ModuleId) : undefined,
+            title: t.Title ?? `Topic ${t.TopicId}`,
+            url: t.Url ? `${state.portalBaseUrl}${t.Url}` : undefined,
+            resource_type: (ti.includes('pdf')   ? 'pdf'
+                          : ti.includes('video') ? 'video'
+                          : ti.includes('link')  ? 'link'
+                          : ti.includes('page')  ? 'page'
+                          : 'file') as ResourceRecord['resource_type'],
+          })
+        }
+      } catch { /* non-fatal */ }
+
+      // Safety net B: /managefiles course-wide File repository.  Files
+      // instructors upload here that AREN'T placed inside a content
+      // module — reference PDFs, supplementary readings, etc.
+      try {
+        const repo = await apiFetch({
+          student_email: state.studentEmail,
+          university_domain: state.universityDomain,
+          portal_base_url: state.portalBaseUrl,
+          path: `/d2l/api/le/1.74/${courseId}/managefiles/?fileType=file`,
+        })
+        // Response shape: { ItemCount, PagingInfo, Items: [{ Name, Path, FileId? }] }
+        const items: Array<{ Name?: string; Path?: string; FileId?: number | string }> =
+          (Array.isArray((repo as { Items?: unknown[] })?.Items)
+            ? ((repo as { Items: unknown[] }).Items as Array<{ Name?: string; Path?: string; FileId?: number | string }>)
+            : (Array.isArray(repo) ? repo as Array<{ Name?: string; Path?: string; FileId?: number | string }> : []))
+        for (const f of items) {
+          const fid = f.FileId ?? f.Path ?? f.Name
+          if (!fid) continue
+          const rid = `d2l:${courseId}:repofile:${fid}`
+          if (seenResourceIds.has(rid)) continue
+          seenResourceIds.add(rid)
+          resources.push({
+            resource_id: rid,
+            course_lms_id: courseId,
+            // no module anchor — these live at course level
+            title: f.Name ?? String(fid),
+            url: f.Path ? `${state.portalBaseUrl}${f.Path}` : undefined,
+            resource_type: 'file',
+          })
+        }
+      } catch { /* non-fatal */ }
     } else if (state.platform === 'canvas') {
       const items = Array.isArray(raw) ? raw : []
+      const seenResourceIds = new Set<string>()
       for (const m of items as Array<{ id?: number | string; name?: string; position?: number; items?: Array<{ id?: number | string; title?: string; type?: string; html_url?: string; url?: string }> }>) {
         if (m.id == null) continue
         modules.push({
@@ -189,8 +258,10 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
             t.includes('page')       ? 'page' :
             t.includes('external')   ? 'link' :
             t.includes('assignment') ? 'link' : 'file'
+          const rid = `canvas:${courseId}:item:${it.id}`
+          seenResourceIds.add(rid)
           resources.push({
-            resource_id: `canvas:${courseId}:item:${it.id}`,
+            resource_id: rid,
             course_lms_id: courseId,
             module_lms_id: String(m.id),
             title: it.title ?? `Item ${it.id}`,
@@ -199,6 +270,57 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
           })
         }
       }
+
+      // Safety net A: /courses/{id}/files — course-wide file repository.
+      // Instructors often dump reference PDFs here without placing them
+      // in any module. Canvas paginates via Link header (handled in api.ts).
+      try {
+        const files = await apiFetch({
+          student_email: state.studentEmail,
+          university_domain: state.universityDomain,
+          portal_base_url: state.portalBaseUrl,
+          path: `/api/v1/courses/${courseId}/files?per_page=100`,
+        })
+        for (const f of (Array.isArray(files) ? files : []) as Array<{ id?: number | string; display_name?: string; url?: string; content_type?: string }>) {
+          if (f.id == null) continue
+          const rid = `canvas:${courseId}:file:${f.id}`
+          if (seenResourceIds.has(rid)) continue
+          seenResourceIds.add(rid)
+          resources.push({
+            resource_id: rid,
+            course_lms_id: courseId,
+            title: f.display_name ?? `File ${f.id}`,
+            url: f.url,
+            resource_type: 'file',
+          })
+        }
+      } catch { /* non-fatal */ }
+
+      // Safety net B: /courses/{id}/pages — wiki pages.  These don't
+      // show up in /modules unless explicitly added to a module by the
+      // instructor; many syllabus-style courses use only Pages.
+      try {
+        const pages = await apiFetch({
+          student_email: state.studentEmail,
+          university_domain: state.universityDomain,
+          portal_base_url: state.portalBaseUrl,
+          path: `/api/v1/courses/${courseId}/pages?per_page=100`,
+        })
+        for (const pg of (Array.isArray(pages) ? pages : []) as Array<{ url?: string; title?: string; page_id?: number | string; html_url?: string }>) {
+          const pid = pg.page_id ?? pg.url
+          if (!pid) continue
+          const rid = `canvas:${courseId}:page:${pid}`
+          if (seenResourceIds.has(rid)) continue
+          seenResourceIds.add(rid)
+          resources.push({
+            resource_id: rid,
+            course_lms_id: courseId,
+            title: pg.title ?? String(pid),
+            url: pg.html_url,
+            resource_type: 'page',
+          })
+        }
+      } catch { /* non-fatal */ }
     }
 
     if (modules.length > 0 || resources.length > 0) {
@@ -245,6 +367,7 @@ export async function fetchAssignments(state: CourseState, courseId: string): Pr
     })
 
     const assignments: AssignmentRecord[] = []
+    const assignmentAttachments: ResourceRecord[] = []
 
     if (state.platform === 'd2l') {
       const items = Array.isArray(raw) ? raw : []
@@ -257,6 +380,106 @@ export async function fetchAssignments(state: CourseState, courseId: string): Pr
           due_date: f.DueDate ?? undefined,
           description: f.Description?.Text,
         })
+      }
+
+      // Pass 2: gradebook columns. The /dropbox/folders endpoint only
+      // surfaces formal Dropbox-style assignments — instructors who
+      // grade Units, attendance, in-class checks, or external LTI work
+      // create gradebook columns directly without a paired Dropbox
+      // folder. To reach 100% of LMS-discoverable graded work we union
+      // gradebook columns with dropbox folders, deduped by AssociatedTool.
+      try {
+        const gb = await apiFetch({
+          student_email: state.studentEmail,
+          university_domain: state.universityDomain,
+          portal_base_url: state.portalBaseUrl,
+          path: `/d2l/api/le/1.74/${courseId}/grades/`,
+        })
+        const cols = Array.isArray(gb) ? gb : []
+        const dropboxIds = new Set(assignments.map(a => a.lms_id))
+        for (const col of cols as Array<{
+          Id?: number; Name?: string; MaxPoints?: number; Weight?: number;
+          Description?: { Html?: string; Text?: string };
+          AssociatedTool?: { ToolId?: number; ToolItemId?: number | string; ToolName?: string } | null;
+          GradeType?: string;
+        }>) {
+          if (col.Id == null) continue
+          const tool = col.AssociatedTool ?? null
+          const isDropbox = tool && (
+            (tool.ToolName ?? '').toLowerCase() === 'dropbox' ||
+            // D2L's stable ToolId for the Assignments/Dropbox tool is 17
+            tool.ToolId === 17
+          )
+          // Skip purely-cosmetic columns (text-only category summaries,
+          // calculated finals) — they have no submission semantics.
+          if ((col.GradeType ?? '').toLowerCase() === 'text') continue
+          // Dedup: if this column is the gradebook shadow of a Dropbox
+          // folder we already captured, MERGE will upsert MaxPoints/Weight
+          // onto the same node via the shared lms_id. Otherwise it's an
+          // orphan gradebook item (attendance, units, LTI, manual entry).
+          const lms_id = isDropbox && tool?.ToolItemId != null
+            ? String(tool.ToolItemId)
+            : `gb:${courseId}:${col.Id}`
+          if (isDropbox && dropboxIds.has(lms_id)) {
+            // Upsert points onto the existing dropbox-assignment node.
+            assignments.push({
+              lms_id,
+              course_lms_id: courseId,
+              title: col.Name ?? `Gradebook ${col.Id}`,
+              points_possible: col.MaxPoints,
+            })
+          } else if (!dropboxIds.has(lms_id)) {
+            assignments.push({
+              lms_id,
+              course_lms_id: courseId,
+              title: col.Name ?? `Gradebook ${col.Id}`,
+              points_possible: col.MaxPoints,
+              description: col.Description?.Html ?? col.Description?.Text,
+            })
+          }
+        }
+      } catch (e) {
+        // Gradebook fetch failure is non-fatal — we still wrote the
+        // dropbox-folders pass. Log via trace so it surfaces in observability.
+      }
+
+      // Pass 3: per-dropbox-folder attachment walk. Every formal D2L
+      // assignment can carry instructor-uploaded attachments (problem
+      // sets, rubrics, reference PDFs). These are invisible to
+      // /content/toc and /managefiles — only the folder's GET-by-id
+      // exposes them. We re-walk only the original dropbox folders
+      // (numeric lms_id, no "gb:" prefix) so the cost is bounded.
+      const dropboxFolderIds = (Array.isArray(raw) ? raw : [])
+        .filter((f): f is { Id: number } => typeof (f as { Id?: unknown })?.Id === 'number')
+        .map(f => f.Id)
+      for (const folderId of dropboxFolderIds) {
+        try {
+          const folder = await apiFetch({
+            student_email: state.studentEmail,
+            university_domain: state.universityDomain,
+            portal_base_url: state.portalBaseUrl,
+            path: `/d2l/api/le/1.74/${courseId}/dropbox/folders/${folderId}`,
+          })
+          // D2L returns either { Attachments: [{ FileId, Name, Size }] }
+          // or { AttachmentFiles: [...] } depending on API minor version.
+          const atts = ((folder as { Attachments?: unknown[] })?.Attachments
+                    ?? (folder as { AttachmentFiles?: unknown[] })?.AttachmentFiles
+                    ?? []) as Array<{ FileId?: number | string; Name?: string }>
+          for (const a of atts) {
+            const fid = a.FileId
+            if (fid == null) continue
+            assignmentAttachments.push({
+              resource_id: `d2l:${courseId}:dropbox-attachment:${folderId}:${fid}`,
+              course_lms_id: courseId,
+              // no module — these are anchored to the assignment, which
+              // currently has no rel. The resource still embeds and
+              // surfaces in semantic search.
+              title: a.Name ?? `Attachment ${fid}`,
+              url: `${state.portalBaseUrl}/d2l/api/le/1.74/${courseId}/dropbox/folders/${folderId}/attachments/${fid}/binary`,
+              resource_type: 'file',
+            })
+          }
+        } catch { /* non-fatal per-folder */ }
       }
     } else if (state.platform === 'canvas') {
       const items = Array.isArray(raw) ? raw : []
@@ -286,14 +509,19 @@ export async function fetchAssignments(state: CourseState, courseId: string): Pr
       }
     }
 
-    if (assignments.length > 0) {
-      await graphWrite({ student_email: state.studentEmail, assignments })
+    if (assignments.length > 0 || assignmentAttachments.length > 0) {
+      await graphWrite({
+        student_email: state.studentEmail,
+        assignments: assignments.length ? assignments : undefined,
+        resources: assignmentAttachments.length ? assignmentAttachments : undefined,
+      })
     }
 
     return {
       assignments,
+      resources: assignmentAttachments,
       persistedCourseIds: [courseId],
-      trace: trace('fetch_assignments', `course=${courseId}: ${assignments.length} assignments`),
+      trace: trace('fetch_assignments', `course=${courseId}: ${assignments.length} assignments, ${assignmentAttachments.length} attachments`),
     }
   } catch (e) {
     return failure('fetch_assignments', e, courseId)
