@@ -15,6 +15,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { invoke } from './orchestrator.js'
 import { getLoginBrowser } from './browser.js'
+import { runCourseGraph } from './course-graph/graph.js'
 import { getUniversityPortals, getStudentEmailDomain, type PortalDef } from './university-portals.js'
 import { runLoginGraph } from './login-graph/graph.js'
 import { adoptPage, getPage as getLoginGraphPage, closeSession as closeLoginGraphSession } from './login-graph/registry.js'
@@ -1413,6 +1414,50 @@ router.post('/session/login', async (req: Request, res: Response) => {
     const msg = err instanceof Error ? err.message : String(err)
     console.error('[session/login] error:', msg)
     await page?.close().catch(() => {})
+    res.status(500).json({ success: false, error: msg })
+  }
+})
+
+
+/**
+ * POST /session/sync-courses
+ *
+ * Runs the CourseAgent LangGraph for this student — fetches 100% of their
+ * courses, modules, assignments, and resources via the LMS REST API using
+ * the cookie session captured by login-graph. No vision, no scraping, no
+ * LLM in the loop. Persists incrementally to Falkor via lms_graph_write.
+ */
+router.post('/session/sync-courses', async (req: Request, res: Response) => {
+  const { student_email, university_domain, portal_base_url, platform } = req.body ?? {}
+  if (!student_email || !university_domain || !portal_base_url) {
+    res.status(400).json({ error: 'student_email, university_domain, and portal_base_url are required' })
+    return
+  }
+  try {
+    const result = await runCourseGraph({
+      studentEmail:     student_email,
+      universityDomain: university_domain,
+      portalBaseUrl:    portal_base_url,
+      platform:         platform ?? 'd2l',
+    })
+    res.json({
+      success: true,
+      outcome: result.outcome,
+      courses_count: (result.courses ?? []).length,
+      modules_count: (result.modules ?? []).length,
+      assignments_count: (result.assignments ?? []).length,
+      resources_count: (result.resources ?? []).length,
+      announcements_count: (result.announcements ?? []).length,
+      discussions_count: (result.discussions ?? []).length,
+      grades_count: (result.grades ?? []).length,
+      syllabi_count: (result.syllabi ?? []).length,
+      quizzes_count: (result.quizzes ?? []).length,
+      calendar_events_count: (result.calendarEvents ?? []).length,
+      errors: result.errors ?? [],
+    })
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.error('[session/sync-courses] crashed:', msg)
     res.status(500).json({ success: false, error: msg })
   }
 })
