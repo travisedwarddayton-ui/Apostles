@@ -54,3 +54,4 @@ htmlcov/
 # Agents build artifacts
 agents/*.tgz
 agents/dist/
+/.audit-snapshots/
