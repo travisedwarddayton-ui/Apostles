@@ -105,19 +105,21 @@ export async function getPage(): Promise<Page> {
 }
 
 // ---------------------------------------------------------------------------
-// Login browser — always headless (server-side SSO orchestration).
+// Login browser — DELEGATES to the OpenClaw agent browser.
 // ---------------------------------------------------------------------------
-
-let _loginBrowser: Browser | null = null
-
+//
+// Historical note: an earlier version launched a separate puppeteer-managed
+// Chromium for login automation, then copied the resulting cookies into
+// OpenClaw via session_capture/session_load/browser_set_cookies. That worked
+// but forced every agent into a multi-step "load + set" dance and created the
+// "second Duo" problem when this fork ran alongside an OAuth foreground flow.
+//
+// Now both login and agent operations share the same OpenClaw browser via
+// CDP. The session established by the login flow lives in OpenClaw's cookie
+// jar and is automatically present for every subsequent agent action. The
+// session_capture/session_load tools remain — they're now *durability*
+// (snapshot cookies to Falkor so a Chromium restart can be recovered) rather
+// than transport between forked browsers.
 export async function getLoginBrowser(): Promise<Browser> {
-  if (_loginBrowser?.connected) return _loginBrowser
-
-  _loginBrowser = await puppeteer.launch({
-    executablePath: CHROMIUM_PATH,
-    args: HEADLESS_ARGS,
-    headless: true,
-  })
-  _loginBrowser.on('disconnected', () => { _loginBrowser = null })
-  return _loginBrowser
+  return getBrowser()
 }

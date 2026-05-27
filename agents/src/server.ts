@@ -14,9 +14,23 @@ import { type Page } from 'puppeteer-core'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { invoke } from './orchestrator.js'
-import { getNeo4jDriver } from './tools/neo4j.js'
 import { getLoginBrowser } from './browser.js'
 import { getUniversityPortals, getStudentEmailDomain, type PortalDef } from './university-portals.js'
+import { runLoginGraph } from './login-graph/graph.js'
+import { adoptPage, getPage as getLoginGraphPage, closeSession as closeLoginGraphSession } from './login-graph/registry.js'
+import {
+  upsertStudentIdentity,
+  upsertPortalSession,
+  findPortalSession,
+  markPortalSessionsExpired,
+  appendUserMessage,
+  appendAssistantMessage,
+  listConversationHistory,
+} from './student-persistence.js'
+
+// Feature flag: route /session/login through the LoginGraph (Phase B).
+// Default ON. Set USE_LOGIN_GRAPH=0 to fall back to the procedural code (Phase A).
+const USE_LOGIN_GRAPH = process.env.USE_LOGIN_GRAPH !== '0'
 
 const SKILLS_DIR = path.resolve(import.meta.dirname, '../skills')
 
@@ -28,12 +42,10 @@ const mfaPendingPages = new Map<string, Page>()
 
 export const router = Router()
 
-async function runNeo4j(cypher: string, params: Record<string, unknown> = {}) {
-  const driver = getNeo4jDriver()
-  const s = driver.session()
-  try { return await s.run(cypher, params) }
-  finally { await s.close() }
-}
+// runNeo4j removed 2026-05-20: all callers migrated to student-persistence
+// (Mongo for identity, per-student FalkorDB graph for PortalSession +
+// ConversationMessage). See docs/engineering/login_graph_design.md and
+// commit 674bc19 for the migration shape.
 
 // ---------------------------------------------------------------------------
 // Login helper types + functions
@@ -269,6 +281,39 @@ async function getPageState(page: Page): Promise<PageState> {
  * Leaves the page in whatever state results (MFA, KMSI, or authenticated).
  */
 async function performMicrosoftLogin(page: Page, username: string, password: string): Promise<void> {
+  // Entry-tolerance: if Microsoft remembered our session from a prior login
+  // attempt (cookie still alive in this Chromium container), the page we land
+  // on may NOT be the loginfmt username form — it could already be the MFA
+  // prompt, the KMSI screen, or the password step. Inspect first and skip
+  // the username step if the page isn't asking for a username. This is the
+  // NYU + Duo Push fix: post-MFA pages don't have #i0116 and the old code
+  // blindly waited for it and timed out.
+  const earlyState = await getPageState(page)
+  if (
+    earlyState.type === 'mfa_authenticator' ||
+    earlyState.type === 'mfa_duo' ||
+    earlyState.type === 'kmsi' ||
+    earlyState.type === 'authenticated'
+  ) {
+    console.log(`[ms-login] entered at ${earlyState.type} (${page.url()}) — skipping username step`)
+    return
+  }
+
+  // If we're on the password step (mid-flow re-entry), skip straight to typing password.
+  const passwordFieldEarly = await page.$('input[name="passwd"], #i0118').catch(() => null)
+  if (passwordFieldEarly) {
+    console.log(`[ms-login] entered at password step (${page.url()}) — skipping username step`)
+    await page.evaluate(() => {
+      const el = document.querySelector<HTMLInputElement>('input[name="passwd"], #i0118')
+      if (el) el.value = ''
+    })
+    await page.focus('input[name="passwd"], #i0118')
+    await page.type('input[name="passwd"], #i0118', password, { delay: 40 })
+    await page.click('#idSIButton9').catch(() => {})
+    await new Promise(r => setTimeout(r, 2000))
+    return
+  }
+
   // Wait for the email/username field
   await page.waitForSelector('input[name="loginfmt"], #i0116', { timeout: 12000 })
 
@@ -473,12 +518,43 @@ async function performOktaLogin(page: Page, username: string, password: string):
  *  - 'push'              : Okta Verify push (or other auto-completing factor) — keep polling.
  *  - 'unknown'           : Some MFA-ish state we can't categorise.
  */
-type OktaMfaKind = 'sms_factor_select' | 'sms_code_entry' | 'push' | 'unknown'
+// Renamed from OktaMfaKind / classifyOktaMfa — now covers Microsoft Entra +
+// Duo Push as well (NYU). The Okta-only legacy names are kept as aliases so
+// downstream call sites don't break during Phase A; Phase B (LangGraph) will
+// migrate them to LoginGraph state.
+type MfaKind = 'sms_factor_select' | 'sms_code_entry' | 'push' | 'unknown'
+type OktaMfaKind = MfaKind  // legacy alias
 
-async function classifyOktaMfa(page: Page): Promise<OktaMfaKind> {
+async function classifyMfa(page: Page): Promise<MfaKind> {
+  const url = page.url().toLowerCase()
   const body = (await page.evaluate(() =>
     (document.body?.innerText ?? '').toLowerCase()
   )).slice(0, 3000)
+
+  // ── Microsoft Entra + Duo Push ─────────────────────────────────────────
+  // NYU (and many universities federating to Microsoft) chain Entra → Duo.
+  // The page stays on login.microsoftonline.com but the body talks about
+  // Duo. There is no SMS variant in this UI — Duo Push only.
+  if (
+    url.includes('login.microsoftonline.com') ||
+    url.includes('login.windows.net') ||
+    url.includes('duosecurity.com') ||
+    url.includes('duofed')
+  ) {
+    if (
+      body.includes('approve with mfa (duo)') ||
+      body.includes('duo push') ||
+      body.includes('approve sign-in request') ||
+      body.includes('check your phone') ||
+      body.includes('verify your identity') ||
+      body.includes('approve a request') ||
+      body.includes('number matching')
+    ) {
+      return 'push'
+    }
+  }
+
+  // ── Okta MFA detection (legacy, unchanged behaviour) ───────────────────
 
   // Has a numeric/text code input AND a verify button → already at the code-entry step.
   const hasCodeInput = await page.evaluate(() => {
@@ -507,6 +583,10 @@ async function classifyOktaMfa(page: Page): Promise<OktaMfaKind> {
 
   return 'unknown'
 }
+
+// Legacy alias — kept so existing call sites compile during Phase A. Phase B
+// removes these along with the procedural code.
+const classifyOktaMfa = classifyMfa
 
 /**
  * If Okta is showing the SMS factor screen, click the "Send a code via SMS" button
@@ -889,21 +969,15 @@ async function captureAndPersistPortals(
         }
       }
 
-      await runNeo4j(
-        `MERGE (ps:PortalSession {student_email: $email, university_domain: $domain})
-         SET ps.portal_url = $portal_url, ps.cookies_json = $cj, ps.token_type = 'cookie',
-             ps.portal_name = $name, ps.captured_at = $now, ps.expires_at = $exp,
-             ps.last_validated_at = $now, ps.status = 'active'`,
-        {
-          email: studentEmail,
-          domain: portal.domain,
-          portal_url: page.url(),
-          cj: JSON.stringify(cookies),
-          name: portal.name,
-          now: now.toISOString(),
-          exp: earliest.toISOString(),
-        },
-      )
+      await upsertPortalSession({
+        student_email: studentEmail,
+        university_domain: portal.domain,
+        portal_url: page.url(),
+        portal_name: portal.name,
+        cookies_json: JSON.stringify(cookies),
+        captured_at: now.toISOString(),
+        expires_at: earliest.toISOString(),
+      })
 
       captured++
       console.log(`[session] captured ${portal.name} for ${studentEmail} (${cookies.length} cookies, expires ${earliest.toISOString()})`)
@@ -921,6 +995,61 @@ async function captureAndPersistPortals(
 
 router.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'dio-agents', phase: 1 })
+})
+
+/**
+ * GET /session/debug?student_email=...
+ *
+ * Introspects the page currently parked in mfaPendingPages for this student.
+ * Returns its URL, title, a body-text snippet, and saves a fullPage PNG so
+ * we can see exactly what NYU's portal (or any other IdP) is presenting at
+ * the point the LoginGraph paused. The screenshot path is returned in the
+ * response and also logged to stdout.
+ *
+ * Not part of the LangGraph — this is a read-side window into graph state.
+ * The behavioural fix (handling whatever page we discover) lands as a real
+ * node in the LangGraph, not here.
+ */
+router.get('/session/debug', async (req: Request, res: Response) => {
+  const studentEmail = String(req.query.student_email ?? '')
+  if (!studentEmail) {
+    res.status(400).json({ error: 'student_email query param is required' })
+    return
+  }
+  const page = mfaPendingPages.get(studentEmail)
+  if (!page) {
+    res.status(404).json({ error: `no parked page for ${studentEmail}`, known_emails: Array.from(mfaPendingPages.keys()) })
+    return
+  }
+  if (page.isClosed()) {
+    res.status(410).json({ error: `parked page for ${studentEmail} is closed` })
+    return
+  }
+  try {
+    const url = page.url()
+    const title = await page.title().catch(() => '')
+    const bodyText = await page.evaluate(() =>
+      (document.body?.innerText ?? '').replace(/\s+/g, ' ').slice(0, 4000)
+    ).catch(() => '')
+    const sanitized = studentEmail.replace(/[^a-z0-9]/gi, '_')
+    const shotPath = `/tmp/debug-${sanitized}-${Date.now()}.png` as `${string}.png`
+    try {
+      await page.screenshot({ path: shotPath, fullPage: true })
+    } catch (e) {
+      console.warn('[session/debug] screenshot failed:', e instanceof Error ? e.message : e)
+    }
+    console.log(`[session/debug] ${studentEmail} url=${url} screenshot=${shotPath}`)
+    res.json({
+      student_email: studentEmail,
+      url,
+      title,
+      body_snippet: bodyText,
+      screenshot_path: shotPath,
+    })
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
+    res.status(500).json({ error: msg })
+  }
 })
 
 /**
@@ -956,6 +1085,134 @@ router.post('/session/login', async (req: Request, res: Response) => {
   const localPart = username.split('@')[0]
   const fullUsername = `${localPart}@${getStudentEmailDomain(university_domain)}`
   const studentEmail = fullUsername
+
+  // Dedup: if we already have a live MFA-pending page for this user, return
+  // its mfa_pending state instead of starting a new login. The bug this kills
+  // is: UI returns mfa_pending → user (or polling JS) re-POSTs /session/login
+  // → second attempt navigates to the portal again with Microsoft's session
+  // cookie alive → Microsoft skips the loginfmt step → performMicrosoftLogin
+  // times out waiting for loginfmt. Returning the cached pending state is
+  // both correct AND avoids the duplicate browser session.
+  const existingPending = mfaPendingPages.get(studentEmail)
+  if (existingPending && !existingPending.isClosed()) {
+    console.log(`[session/login] dedup: ${studentEmail} already has an mfa_pending page at ${existingPending.url()}`)
+    try {
+      const cachedKind = await classifyMfa(existingPending)
+      const isSms = cachedKind === 'sms_factor_select' || cachedKind === 'sms_code_entry'
+      res.json({
+        success: false,
+        mfa_pending: true,
+        status: 'mfa_pending',
+        mfa_type: isSms ? 'sms_code' : 'push',
+        university_domain,
+        student_email: studentEmail,
+        message: isSms
+          ? 'A code has already been sent via SMS. Enter it to complete sign-in.'
+          : 'Approve the MFA push notification on your phone — we are still waiting for confirmation.',
+        deduped: true,
+      })
+      return
+    } catch (e) {
+      // The cached page died between checks — fall through to a fresh login.
+      console.warn(`[session/login] dedup probe failed, starting fresh: ${e instanceof Error ? e.message : e}`)
+      mfaPendingPages.delete(studentEmail)
+    }
+  }
+
+  // ─── Phase B: route through the LoginGraph ─────────────────────────────
+  // When USE_LOGIN_GRAPH is on (default), the entire login state machine
+  // runs as a LangGraph-JS graph (agents/src/login-graph/). Page handles
+  // live in the graph's registry, keyed by sessionId.
+  if (USE_LOGIN_GRAPH) {
+    let browser
+    let graphPage: Page
+    try {
+      browser = await getLoginBrowser()
+      graphPage = await browser.newPage()
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.error('[session/login] browser launch failed:', msg)
+      res.status(503).json({ success: false, error: 'Headless browser unavailable — check container setup.' })
+      return
+    }
+    const sessionId = `${studentEmail}::${Date.now()}`
+    adoptPage(sessionId, graphPage, browser)
+
+    try {
+      const finalState = await runLoginGraph({
+        studentEmail: fullUsername,
+        password,
+        portalUrl: portal_url,
+        universityDomain: university_domain,
+        sessionId,
+      })
+
+      const outcome = finalState.outcome
+      if (!outcome) {
+        await closeLoginGraphSession(sessionId)
+        res.json({ success: false, error: 'LoginGraph ended with no outcome (unexpected).' })
+        return
+      }
+
+      if (outcome.kind === 'authenticated') {
+        // Keep the page alive briefly for portal cookie capture, then drop.
+        try {
+          const portals = getUniversityPortals(university_domain)
+          const portalsCaptured = await captureAndPersistPortals(graphPage, portals, studentEmail)
+          res.json({ success: true, portals_captured: portalsCaptured })
+        } catch (e) {
+          console.warn('[session/login] post-auth capture failed:', e instanceof Error ? e.message : e)
+          res.json({ success: true, portals_captured: 0 })
+        } finally {
+          await closeLoginGraphSession(sessionId)
+        }
+        return
+      }
+
+      if (outcome.kind === 'mfa_pending') {
+        // Hold the page for /session/confirm or /session/sms-code. We adopt
+        // the SAME page into the legacy mfaPendingPages map so existing
+        // confirm/sms-code routes continue to work without modification.
+        const prev = mfaPendingPages.get(studentEmail)
+        if (prev && !prev.isClosed() && prev !== graphPage) await prev.close().catch(() => {})
+        mfaPendingPages.set(studentEmail, graphPage)
+        // Default to sms_code (an input the student types) unless mfaKind is one
+        // of the explicit push factors. authenticator_app is ambiguous — many
+        // tenants now use code-matching instead of pure push — so we treat it
+        // as code-input by default. Push is the exception, not the rule.
+        const isPush = outcome.mfaKind === 'duo_push' || outcome.mfaKind === 'okta_push'
+        const isSms = !isPush
+        res.json({
+          success: false,
+          mfa_pending: true,
+          status: 'mfa_pending',
+          mfa_type: isSms ? 'sms_code' : 'push',
+          mfa_kind: outcome.mfaKind,
+          university_domain,
+          student_email: studentEmail,
+          message: outcome.message,
+          session_id: sessionId,
+        })
+        return
+      }
+
+      // outcome.kind === 'error'
+      await closeLoginGraphSession(sessionId)
+      res.json({
+        success: false,
+        error: outcome.message,
+        error_code: outcome.code,
+        recoverable_hint: outcome.recoverableHint,
+      })
+      return
+    } catch (err) {
+      console.error('[session/login] LoginGraph crashed:', err instanceof Error ? err.stack : err)
+      await closeLoginGraphSession(sessionId)
+      res.status(500).json({ success: false, error: err instanceof Error ? err.message : String(err) })
+      return
+    }
+  }
+  // ─── End LoginGraph dispatch — legacy procedural path below ────────────
 
   let page: Page | null = null
   try {
@@ -1040,11 +1297,13 @@ router.post('/session/login', async (req: Request, res: Response) => {
         console.warn('[session/login] screenshot failed:', e instanceof Error ? e.message : e)
       }
 
-      // Classify the Okta MFA kind. SMS cannot complete headless without the
-      // student typing the code, so it ALWAYS persists the page for /session/sms-code.
-      // Push factors auto-complete from the phone tap; for those we keep the polling path.
-      const mfaKind = loginProvider === 'okta' ? await classifyOktaMfa(page) : 'unknown'
-      console.log(`[session/login] MFA kind: ${mfaKind}`)
+      // Classify the MFA kind. Now covers Microsoft Entra + Duo Push (NYU)
+      // in addition to Okta. SMS cannot complete headless without the
+      // student typing the code, so it ALWAYS persists the page for
+      // /session/sms-code. Push factors auto-complete from the phone tap;
+      // for those we keep the polling path.
+      const mfaKind: MfaKind = await classifyMfa(page)
+      console.log(`[session/login] MFA kind: ${mfaKind} (provider=${loginProvider})`)
 
       if (mfaKind === 'sms_factor_select') {
         // Auto-click "Send a code via SMS" so a code is on its way to the student's phone
@@ -1134,10 +1393,11 @@ router.post('/session/login', async (req: Request, res: Response) => {
     const portals = getUniversityPortals(university_domain)
     const captured = await captureAndPersistPortals(page, portals, studentEmail)
 
-    await runNeo4j(
-      `MERGE (st:Student {email: $email}) SET st.university_domain = $domain, st.portal_url = $portal_url, st.updated_at = $now`,
-      { email: studentEmail, domain: university_domain, portal_url, now: new Date().toISOString() },
-    )
+    await upsertStudentIdentity({
+      email: studentEmail,
+      university_domain,
+      portal_url,
+    })
 
     // Record Okta skill outcome — success only if we actually captured portal cookies.
     // Zero captures means SSO didn't take, even if the form submission "succeeded".
@@ -1219,10 +1479,7 @@ router.post('/session/confirm', async (req: Request, res: Response) => {
         return
       }
 
-      await runNeo4j(
-        `MERGE (st:Student {email: $email}) SET st.university_domain = $domain, st.updated_at = $now`,
-        { email: student_email, domain: university_domain, now: new Date().toISOString() },
-      )
+      await upsertStudentIdentity({ email: student_email, university_domain })
 
       console.log(`[session/confirm] success (headless) — ${student_email}, ${captured} portals captured`)
       res.json({ success: true, student_email, portals_captured: captured, ttl_minutes: 480 })
@@ -1248,10 +1505,7 @@ router.post('/session/confirm', async (req: Request, res: Response) => {
         return
       }
 
-      await runNeo4j(
-        `MERGE (st:Student {email: $email}) SET st.university_domain = $domain, st.updated_at = $now`,
-        { email: student_email, domain: university_domain, now: new Date().toISOString() },
-      )
+      await upsertStudentIdentity({ email: student_email, university_domain })
 
       console.log(`[session/confirm] success (SSO fallback) — ${student_email}, ${captured} portals captured`)
       res.json({ success: true, student_email, portals_captured: captured, ttl_minutes: 480 })
@@ -1339,10 +1593,7 @@ router.post('/session/sms-code', async (req: Request, res: Response) => {
     const portals = getUniversityPortals(university_domain)
     const captured = await captureAndPersistPortals(pendingPage, portals, student_email)
 
-    await runNeo4j(
-      `MERGE (st:Student {email: $email}) SET st.university_domain = $domain, st.updated_at = $now`,
-      { email: student_email, domain: university_domain, now: new Date().toISOString() },
-    )
+    await upsertStudentIdentity({ email: student_email, university_domain })
 
     if (initialHost) {
       await recordOktaSkillOutcome(initialHost, captured > 0 ? 'success' : 'failure')
@@ -1390,17 +1641,20 @@ router.post('/session', async (req: Request, res: Response) => {
       }
     }
 
-    await runNeo4j(
-      `MERGE (ps:PortalSession {student_email: $email, university_domain: $domain})
-       SET ps.portal_url = $portal_url, ps.cookies_json = $cj, ps.token_type = 'cookie',
-           ps.captured_at = $now, ps.expires_at = $exp, ps.last_validated_at = $now, ps.status = 'active'`,
-      { email: student_email, domain: university_domain, portal_url: portal_url || null, cj: JSON.stringify(cookies), now: now.toISOString(), exp: earliest.toISOString() },
-    )
+    await upsertPortalSession({
+      student_email,
+      university_domain,
+      portal_url: portal_url || null,
+      cookies_json: JSON.stringify(cookies),
+      captured_at: now.toISOString(),
+      expires_at: earliest.toISOString(),
+    })
 
-    await runNeo4j(
-      `MERGE (st:Student {email: $email}) SET st.university_domain = $domain, st.portal_url = $portal_url, st.updated_at = $now`,
-      { email: student_email, domain: university_domain, portal_url: portal_url || null, now: now.toISOString() },
-    )
+    await upsertStudentIdentity({
+      email: student_email,
+      university_domain,
+      portal_url: portal_url || null,
+    })
 
     res.json({ captured: true, cookie_count: cookies.length, expires_at: earliest.toISOString(), ttl_minutes: Math.round((earliest.getTime() - now.getTime()) / 60000) })
   } catch (err: unknown) {
@@ -1419,26 +1673,23 @@ router.get('/session', async (req: Request, res: Response) => {
   if (!email) { res.status(400).json({ error: 'student_email is required' }); return }
 
   try {
-    const where = domain
-      ? 'ps.student_email = $email AND ps.university_domain = $domain'
-      : 'ps.student_email = $email'
-    const result = await runNeo4j(
-      `MATCH (ps:PortalSession) WHERE ${where} RETURN ps LIMIT 1`,
-      domain ? { email, domain } : { email },
-    )
-    const rec = result.records[0]?.get('ps')?.properties ?? null
+    const rec = await findPortalSession(email, domain)
 
     if (!rec) { res.json({ status: 'none', message: 'No portal session. Student needs to log in.' }); return }
 
     if (rec.status === 'invalid') {
-      res.json({ status: 'invalid', reason: rec.invalidation_reason || 'Session was invalidated', invalidated_at: rec.invalidated_at })
+      res.json({
+        status: 'invalid',
+        reason: (rec as { invalidation_reason?: string }).invalidation_reason || 'Session was invalidated',
+        invalidated_at: (rec as { invalidated_at?: string }).invalidated_at,
+      })
       return
     }
 
     const now = new Date()
     const expiresAt = rec.expires_at ? new Date(rec.expires_at) : null
     if (expiresAt && expiresAt <= now) {
-      await runNeo4j(`MATCH (ps:PortalSession {student_email: $e}) SET ps.status = 'expired'`, { e: email })
+      await markPortalSessionsExpired(email)
       res.json({ status: 'expired', expired_at: rec.expires_at, message: 'Session expired. Student needs to re-login.' })
       return
     }
@@ -1471,28 +1722,23 @@ router.post('/invoke', async (req: Request, res: Response) => {
     const convId = conversation_id || null
     const now = new Date().toISOString()
 
-    await runNeo4j(
-      `MERGE (st:Student {email: $email})
-       CREATE (cm:ConversationMessage {
-         student_email: $email, conversation_id: $conv_id,
-         role: 'user', content: $content, timestamp: $now
-       })
-       CREATE (st)-[:HAS_CONVERSATION]->(cm)`,
-      { email: student_email, conv_id: convId, content: message, now },
-    )
+    await appendUserMessage({
+      student_email,
+      conversation_id: convId ?? '',
+      content: message,
+      timestamp: now,
+    })
 
     const result = await invoke({ message, student_email, conversation_id, agent })
 
-    await runNeo4j(
-      `MERGE (st:Student {email: $email})
-       CREATE (cm:ConversationMessage {
-         student_email: $email, conversation_id: $conv_id,
-         role: 'assistant', content: $content, agent: $agent,
-         tokens: $tokens, timestamp: $now
-       })
-       CREATE (st)-[:HAS_CONVERSATION]->(cm)`,
-      { email: student_email, conv_id: convId, content: result.response, agent: result.agent || null, tokens: result.tokens || null, now: new Date().toISOString() },
-    )
+    await appendAssistantMessage({
+      student_email,
+      conversation_id: convId ?? '',
+      content: result.response,
+      agent: result.agent || '',
+      tokens: result.tokens || 0,
+      timestamp: new Date().toISOString(),
+    })
 
     res.json(result)
   } catch (err: unknown) {
@@ -1511,12 +1757,7 @@ router.get('/history', async (req: Request, res: Response) => {
   const limit = parseInt(req.query.limit as string) || 50
 
   try {
-    const result = await runNeo4j(
-      `MATCH (cm:ConversationMessage {student_email: $email})
-       RETURN cm ORDER BY cm.timestamp DESC LIMIT $limit`,
-      { email, limit },
-    )
-    const history = result.records.map((r: any) => r.get('cm').properties).reverse()
+    const history = await listConversationHistory(email, limit)
     res.json(history)
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
