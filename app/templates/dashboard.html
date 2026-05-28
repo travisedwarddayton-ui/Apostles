@@ -4985,6 +4985,12 @@
   }
   .view[data-view="syllabus"] .pdf-chat{
     flex: 1; min-height: 0;
+    /* Inside the syllabus tab the workbench dock already eats some
+       viewport width, so we use a 5:4 ratio of the *available* area
+       rather than absolute viewport units (which would overflow).
+       Roughly matches the 50/40 viewport split the user asked for
+       once you subtract the workbench column. */
+    grid-template-columns: 5fr 4fr;
   }
   .view[data-view="syllabus"] .pdf-viewer{
     min-height: 0;
@@ -5085,7 +5091,9 @@
   }
   .mat-modal.open{ display: flex; }
   .mat-modal-card{
-    width: min(1320px, 96vw); height: min(920px, 94vh); margin: auto;
+    /* 50vw PDF + 40vw chat = 90vw of viewport; +2vw breathing room
+       inside the card (the head/footer borders eat the rest). */
+    width: 92vw; height: 94vh; margin: auto;
     background: var(--panel); border: 1px solid var(--line);
     display: grid; grid-template-rows: auto 1fr; overflow: hidden;
     box-shadow: 0 24px 80px rgba(0,0,0,0.45);
@@ -5112,8 +5120,17 @@
   }
   .mat-modal-meta b{ color: var(--fg-dim); font-weight: 600; }
   .mat-modal-body{
-    display: grid; grid-template-columns: 1.45fr 1fr;
+    /* PDF gets exactly 50vw of the viewport; chat panel 40vw — the
+       remaining 2vw is split across the modal's own padding/borders.
+       On narrow screens (<1100px) the columns collapse so the PDF
+       isn't squeezed into a postage stamp next to the chat. */
+    display: grid;
+    grid-template-columns: 50vw 40vw;
     overflow: hidden; min-height: 0;
+  }
+  @media (max-width: 1100px){
+    .mat-modal-body{ grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    .mat-modal-viewer{ border-right: none; border-bottom: 1px solid var(--line); }
   }
   .mat-modal-viewer{
     display: flex; flex-direction: column;
