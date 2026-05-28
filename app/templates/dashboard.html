@@ -3771,9 +3771,12 @@
               <div class="ci-invite-sub" id="ci-invite-sub">Pulling the concepts most worth opening from your indexed materials…</div>
             </div>
             <div class="doors" id="ci-doors"><div class="em-loading" style="grid-column:1 / -1;">surfacing concepts…</div></div>
-            <div class="ci-trail" id="ci-trail" hidden>
-              <h5>// you've also been exploring</h5>
-              <div class="trail-row"></div>
+            <div class="ci-materials" id="ci-materials" hidden>
+              <div class="mat-head">
+                <h5 id="mat-head-title">// course materials</h5>
+                <div class="mat-filter" id="mat-filter"></div>
+              </div>
+              <div class="mat-grid" id="mat-grid"></div>
             </div>
             <div class="ci-footnote" id="ci-footnote"></div>
           </div>
@@ -3860,15 +3863,7 @@
           });
         }
 
-        const trail = intel.trail || [];
-        if (trail.length > 0){
-          const trailEl = view.querySelector('#ci-trail');
-          trailEl.hidden = false;
-          trailEl.querySelector('.trail-row').innerHTML = trail.map(trailChipHtml).join('');
-          trailEl.querySelectorAll('.trail-chip').forEach((el, i) => {
-            el.addEventListener('click', () => sendCourseChat(`What do my materials say about ${trail[i].name}?`));
-          });
-        }
+        renderMaterialTiles(view, data, courseRow);
 
         view.querySelector('#ci-footnote').innerHTML = footnoteText(intel.footnote || {});
       } catch (err){
@@ -3918,6 +3913,314 @@
     function nowHM(){
       const d = new Date();
       return d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(' ', '').toLowerCase();
+    }
+
+    // ───────── Material tiles + drill-down modal ─────────
+    function flattenMaterials(data){
+      const out = [];
+      for (const mod of (data.modules || [])){
+        for (const it of (mod.items || [])){
+          if (it && (it.kind === 'LMSResource' || it.kind === 'LMSAssignment')){
+            out.push({...it, module: mod.title || ''});
+          }
+        }
+      }
+      for (const a of (data.standalone_assignments || [])){
+        out.push({...a, module: '(standalone)'});
+      }
+      // Sort: indexed (chunk_count>0) first, then by kind priority, then title
+      const kindRank = {syllabus: 0, lecture: 1, reading: 2, assignment: 3, reference: 4, exam: 5, other: 6, survey: 7};
+      out.sort((a, b) => {
+        const ai = (a.chunk_count || 0) > 0 ? 0 : 1;
+        const bi = (b.chunk_count || 0) > 0 ? 0 : 1;
+        if (ai !== bi) return ai - bi;
+        const ak = kindRank[(a.material_kind || '').toLowerCase()] ?? 9;
+        const bk = kindRank[(b.material_kind || '').toLowerCase()] ?? 9;
+        if (ak !== bk) return ak - bk;
+        return (a.title || '').localeCompare(b.title || '');
+      });
+      return out;
+    }
+
+    function matKindGlyph(it){
+      const k = (it.material_kind || '').toLowerCase();
+      if (it.kind === 'LMSAssignment') return '✎';
+      if (k === 'lecture')  return '▣';
+      if (k === 'reading')  return '◇';
+      if (k === 'syllabus') return '☰';
+      if (k === 'exam')     return '!';
+      if (k === 'reference')return '§';
+      if (k === 'survey')   return '?';
+      return '·';
+    }
+
+    function matTileHtml(it, idx){
+      const k = it.kind === 'LMSAssignment' ? 'asg' : ((it.material_kind || 'doc').toLowerCase());
+      const cn = it.chunk_count || 0;
+      const indexed = cn > 0;
+      const cls = `mat-tile${indexed ? ' ready' : ' unindexed'}`;
+      const due = it.due_date ? `<span class="mat-tile-due">due ${esc(fmtDue(it.due_date))}</span>` : '';
+      const stats = indexed
+        ? `<span class="mat-tile-stat ready">${cn} chunk${cn === 1 ? '' : 's'}</span>`
+        : `<span class="mat-tile-stat">not indexed</span>`;
+      return `
+        <div class="${cls}" data-idx="${idx}" tabindex="0">
+          <div class="mat-tile-head">
+            <span class="mat-tile-glyph">${matKindGlyph(it)}</span>
+            <span class="mat-tile-kind">${esc(k)}</span>
+          </div>
+          <div class="mat-tile-title">${esc(it.title || '(untitled)')}</div>
+          <div class="mat-tile-foot">${stats}${due}</div>
+        </div>`;
+    }
+
+    let _activeMaterials = [];
+
+    function renderMaterialTiles(view, data, courseRow){
+      const host = view.querySelector('#ci-materials');
+      const grid = view.querySelector('#mat-grid');
+      const titleEl = view.querySelector('#mat-head-title');
+      const filterEl = view.querySelector('#mat-filter');
+      const all = flattenMaterials(data);
+      _activeMaterials = all;
+      if (all.length === 0){
+        host.hidden = false;
+        titleEl.textContent = '// course materials';
+        filterEl.innerHTML = '';
+        grid.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;">No materials captured yet — try a brightspace sync.</div>`;
+        return;
+      }
+      const counts = {};
+      for (const it of all){
+        const k = it.kind === 'LMSAssignment' ? 'assignment' : ((it.material_kind || 'doc').toLowerCase());
+        counts[k] = (counts[k] || 0) + 1;
+      }
+      const indexedN = all.filter(x => (x.chunk_count || 0) > 0).length;
+      titleEl.textContent = `// course materials · ${indexedN}/${all.length} ready to chat`;
+      filterEl.innerHTML = ['all', ...Object.keys(counts).sort()].map(k =>
+        `<span class="mat-filter-chip${k === 'all' ? ' on' : ''}" data-filter="${esc(k)}">${esc(k)} <small>${k === 'all' ? all.length : counts[k]}</small></span>`
+      ).join('');
+      host.hidden = false;
+      paintTiles(view, 'all', courseRow);
+      filterEl.querySelectorAll('[data-filter]').forEach(el => {
+        el.addEventListener('click', () => {
+          filterEl.querySelectorAll('.mat-filter-chip').forEach(x => x.classList.toggle('on', x === el));
+          paintTiles(view, el.dataset.filter, courseRow);
+        });
+      });
+    }
+
+    function paintTiles(view, filter, courseRow){
+      const grid = view.querySelector('#mat-grid');
+      const filtered = filter === 'all' ? _activeMaterials :
+        _activeMaterials.filter(it => {
+          const k = it.kind === 'LMSAssignment' ? 'assignment' : ((it.material_kind || 'doc').toLowerCase());
+          return k === filter;
+        });
+      grid.innerHTML = filtered.map((it, i) => matTileHtml(it, _activeMaterials.indexOf(it))).join('');
+      grid.querySelectorAll('.mat-tile').forEach(el => {
+        const idx = parseInt(el.dataset.idx, 10);
+        const it = _activeMaterials[idx];
+        el.addEventListener('click', () => openMaterialModal(it, courseRow));
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); openMaterialModal(it, courseRow); }
+        });
+      });
+    }
+
+    // ────── Material modal: viewer + chat for a single resource ──────
+    let matModalEl = null;
+    let matModalHistory = [];
+    let matModalActive = null;
+
+    function ensureMatModal(){
+      if (matModalEl) return matModalEl;
+      const el = document.createElement('div');
+      el.className = 'mat-modal';
+      el.innerHTML = `
+        <div class="mat-modal-card">
+          <div class="mat-modal-head">
+            <div>
+              <div class="mat-modal-kind"></div>
+              <div class="mat-modal-title"></div>
+              <div class="mat-modal-meta"></div>
+            </div>
+            <button class="em-close" aria-label="Close">×</button>
+          </div>
+          <div class="mat-modal-body">
+            <div class="mat-modal-viewer">
+              <div class="mat-modal-stage"><div class="em-loading">loading…</div></div>
+            </div>
+            <div class="chat-panel">
+              <div class="chat-head">
+                <div class="ch-glyph">◇</div>
+                <div class="ch-name">
+                  <span class="mat-modal-chat-course">material</span>
+                  <small class="mat-modal-chat-sub">grounded in this document</small>
+                </div>
+                <div class="ch-status">▸ live</div>
+              </div>
+              <div class="chat-body mat-modal-chat-body"></div>
+              <div class="chat-suggest mat-modal-suggest">
+                <span class="cs-label">// suggested follow-ups</span>
+                <span class="cs" data-mat-cs>summarize this in 5 bullets</span>
+                <span class="cs" data-mat-cs>what's the most important takeaway?</span>
+                <span class="cs" data-mat-cs>quiz me on this</span>
+              </div>
+              <form class="chat-input-bar mat-modal-form" style="cursor:text;">
+                <span class="cib-prompt">&gt;</span>
+                <input type="text" class="mat-modal-input" placeholder="ask anything about this document"
+                       autocomplete="off"
+                       style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
+                <span class="cib-hint">return</span>
+              </form>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(el);
+      el.addEventListener('click', e => { if (e.target === el) closeMatModal(); });
+      el.querySelector('.em-close').addEventListener('click', closeMatModal);
+      el.querySelector('.mat-modal-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const inp = el.querySelector('.mat-modal-input');
+        const q = inp.value.trim();
+        if (!q) return;
+        inp.value = '';
+        sendMatChat(q);
+      });
+      el.querySelectorAll('[data-mat-cs]').forEach(cs => {
+        cs.addEventListener('click', () => sendMatChat(cs.textContent.trim()));
+      });
+      el.querySelector('.mat-modal-chat-body').addEventListener('click', (e) => {
+        const cite = e.target.closest('.cite');
+        if (!cite) return;
+        const preview = cite.dataset.citePreview || '';
+        if (preview) sendMatChat(`Quote and expand on this passage: "${preview.slice(0, 160)}…"`);
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && matModalEl && matModalEl.classList.contains('open')) closeMatModal();
+      });
+      matModalEl = el;
+      return el;
+    }
+
+    function closeMatModal(){
+      if (matModalEl) matModalEl.classList.remove('open');
+      matModalActive = null;
+      matModalHistory = [];
+    }
+
+    async function openMaterialModal(item, courseRow){
+      const el = ensureMatModal();
+      matModalActive = item;
+      matModalHistory = [];
+      const code = parseCode(courseRow.code) || '';
+      const kindLabel = item.kind === 'LMSAssignment' ? 'assignment' : ((item.material_kind || 'document').toLowerCase());
+      el.querySelector('.mat-modal-kind').textContent = `${code.toLowerCase()} · ${kindLabel}`;
+      el.querySelector('.mat-modal-title').textContent = item.title || '(untitled)';
+      const metaParts = [];
+      if (item.chunk_count > 0) metaParts.push(`<b>${item.chunk_count} indexed chunks</b>`);
+      if (item.due_date) metaParts.push(`due ${esc(fmtDue(item.due_date))}`);
+      if (item.points) metaParts.push(`${item.points} pt`);
+      if (item.module) metaParts.push(`from <b>${esc(item.module)}</b>`);
+      el.querySelector('.mat-modal-meta').innerHTML = metaParts.join(' · ');
+      el.querySelector('.mat-modal-chat-course').textContent = (code.toLowerCase() || 'material');
+      el.querySelector('.mat-modal-chat-sub').textContent = `${kindLabel} · grounded in this document`;
+      const cb = el.querySelector('.mat-modal-chat-body');
+      cb.innerHTML = matBubbleHtml('agent', `${code.toLowerCase()} · ${kindLabel}`,
+        item.chunk_count > 0
+          ? `Ask me anything about <b>${esc(item.title || 'this document')}</b>. I have ${item.chunk_count} indexed chunk${item.chunk_count === 1 ? '' : 's'} of it.`
+          : `<b>${esc(item.title || 'this document')}</b> isn't indexed yet — I'll try an on-the-fly parse when you ask. Indexing usually catches up within a sync cycle.`,
+        []);
+      const stage = el.querySelector('.mat-modal-stage');
+      stage.innerHTML = `<div class="em-loading">loading document…</div>`;
+      el.classList.add('open');
+      setTimeout(() => el.querySelector('.mat-modal-input').focus(), 80);
+
+      // Pick the right viewer: real PDF iframe when possible, otherwise text
+      if (isPdfResource(item)){
+        stage.innerHTML = `<iframe src="/api/syllabus/${encodeURIComponent(item.lms_id)}/file"
+          style="width:100%;height:100%;border:0;background:#fff;display:block;"
+          title="${esc(item.title || 'document')}"></iframe>`;
+      } else {
+        try {
+          const r = await fetch('/api/syllabus/' + encodeURIComponent(item.lms_id) + '/text',
+                                {credentials:'same-origin'});
+          if (r.ok){
+            const d = await r.json();
+            if (d.render_mode === 'pdf' || d.file_url){
+              stage.innerHTML = `<iframe src="/api/syllabus/${encodeURIComponent(item.lms_id)}/file"
+                style="width:100%;height:100%;border:0;background:#fff;display:block;"
+                title="${esc(item.title || 'document')}"></iframe>`;
+            } else if (d.render_mode === 'gdoc' || d.render_mode === 'external'){
+              const ext = d.external_url || item.html_url || item.url || '';
+              stage.innerHTML = ext
+                ? `<iframe src="${esc(ext)}" style="width:100%;height:100%;border:0;background:#fff;" title="material"></iframe>`
+                : `<div class="em-loading">no viewable copy — chat works against indexed chunks.</div>`;
+            } else if (d.text){
+              stage.innerHTML = renderTextAsPages(d.text);
+            } else {
+              stage.innerHTML = `<div class="em-loading">no extracted text yet — try asking via chat anyway, the backend will parse on the fly.</div>`;
+            }
+          } else {
+            stage.innerHTML = `<div class="em-loading" style="color:var(--red);">load failed (HTTP ${r.status})</div>`;
+          }
+        } catch (err){
+          stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+        }
+      }
+    }
+
+    function matBubbleHtml(role, fromLabel, html, citations){
+      const cites = (citations || []).slice(0, 4).map(c => {
+        const preview = (c.preview || '').slice(0, 240);
+        const score = c.score != null ? ` · ${c.score}` : '';
+        const label = `chunk ${(c.chunk_id || '').slice(-6) || '?'}` + score;
+        return `<span class="cite" data-cite-preview="${esc(preview)}" title="${esc(preview)}">${esc(label)}</span>`;
+      }).join('');
+      return `
+        <div class="chat-msg ${role}">
+          <div class="ch-from">${esc(fromLabel)}</div>
+          <div class="ch-bubble">${html}</div>
+          ${cites ? `<div class="citations">${cites}</div>` : ''}
+        </div>`;
+    }
+
+    async function sendMatChat(question){
+      if (!matModalActive) return;
+      const el = matModalEl;
+      const cb = el.querySelector('.mat-modal-chat-body');
+      cb.insertAdjacentHTML('beforeend',
+        matBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
+      const pendingId = 'mat-pending-' + Date.now();
+      cb.insertAdjacentHTML('beforeend',
+        `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
+      requestAnimationFrame(() => { cb.scrollTop = cb.scrollHeight; });
+      matModalHistory.push({role:'user', content:question});
+      try {
+        const r = await fetch('/api/syllabus/' + encodeURIComponent(matModalActive.lms_id) + '/chat', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          credentials: 'same-origin',
+          body: JSON.stringify({question, history: matModalHistory, top_k: 6}),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + (await r.text()).slice(0, 200));
+        const data = await r.json();
+        matModalHistory.push({role:'assistant', content:data.answer});
+        const pending = el.querySelector('#' + pendingId);
+        if (pending){
+          const ansHtml = esc(data.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
+          pending.outerHTML = matBubbleHtml('agent',
+            `${(parseCode(matModalActive.course_lms_id || '') || 'coach').toLowerCase()} · ${data.retrieval_mode || 'reply'}`,
+            ansHtml, data.citations || []);
+        }
+      } catch (err){
+        const pending = el.querySelector('#' + pendingId);
+        if (pending){
+          pending.outerHTML = matBubbleHtml('agent', 'coach',
+            `<span style="color:var(--red);">${esc(err.message || err)}</span>`, []);
+        }
+      }
+      requestAnimationFrame(() => { cb.scrollTop = cb.scrollHeight; });
     }
   })();
 
@@ -4009,18 +4312,42 @@
       });
     }
 
+    function isPdfResource(c){
+      const ft = (c.file_type || '').toLowerCase();
+      const url = (c.url || '').toLowerCase();
+      const title = (c.title || '').toLowerCase();
+      return ft === 'pdf' || url.endsWith('.pdf') || title.endsWith('.pdf') || url.includes('.pdf?');
+    }
+
+    function renderPdfIframe(resourceId){
+      // The /api/syllabus/{rid}/file endpoint streams the raw PDF bytes,
+      // authenticated via the student's PortalSession cookies. The browser
+      // renders the actual PDF — page nav, text selection, zoom, search —
+      // instead of the broken per-token text reassembly.
+      return `<iframe src="/api/syllabus/${encodeURIComponent(resourceId)}/file"
+                style="width:100%;height:100%;border:0;background:#fff;display:block;"
+                title="syllabus pdf"></iframe>`;
+    }
+
     function renderTextAsPages(text){
       if (!text) return `<div class="em-loading" style="padding:48px 12px;">no extracted text yet — the chat falls back to on-the-fly PDF parse</div>`;
-      // Split into paragraph blocks on double-newline; trim each.
-      const blocks = text.split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
-      // Heuristic: short ALL-CAPS-or-titley single-line blocks become h2,
-      // everything else becomes <p>. Tables/lists not detected — that's OK
-      // for a v1, the chat is where the rich Q&A happens.
+      // pypdf / pdfplumber sometimes emits per-token whitespace (each word
+      // on its own line). Collapse: strip stray single-char lines, merge
+      // intra-word newlines, preserve paragraph breaks.
+      const cleaned = text
+        // Newlines surrounded by single non-space chars → space
+        .replace(/(\S)\n+(\S)/g, (m, a, b) => /[.!?:;,]/.test(a) ? a + '\n\n' + b : a + ' ' + b)
+        // Collapse 3+ blank lines → 2
+        .replace(/\n{3,}/g, '\n\n')
+        // Trim each line
+        .split('\n').map(l => l.trim()).join('\n');
+
+      const blocks = cleaned.split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
       const parts = blocks.map(b => {
         const oneLine = !b.includes('\n');
-        const looksHead = oneLine && b.length < 80 && /^[A-Z0-9][A-Z0-9 \-:&'(),./]+$/.test(b);
+        const looksHead = oneLine && b.length < 90 && /^[A-Z0-9][A-Z0-9 \-:&'(),./]+$/.test(b);
         if (looksHead) return `<h2>${esc(b)}</h2>`;
-        const inner = esc(b).replace(/\n/g, '<br/>');
+        const inner = esc(b).replace(/\n/g, ' ');  // soft-wrap inside a paragraph
         return `<p>${inner}</p>`;
       }).join('');
       return `<div class="pdf-page">${parts}<div class="pdf-pagenum">&mdash; extracted text &mdash;</div></div>`;
@@ -4040,20 +4367,35 @@
       engageAction.innerHTML = `<b>${esc(c.title)}</b> &middot; ${esc(c.chunk_count)} indexed chunk${c.chunk_count === 1 ? '' : 's'} &middot; ask anything`;
       chatCourse.textContent = code.toLowerCase();
       chatSub.textContent = `${c.course.title} · grounded in this syllabus`;
-      stage.innerHTML = `<div class="em-loading">loading syllabus text…</div>`;
       chatBody.innerHTML = chatBubbleHtml('agent',
         `${code.toLowerCase()} syllabus · just now`,
         `Hi — I'm grounded in the <b>${esc(c.title)}</b> syllabus (${c.chunk_count} indexed chunk${c.chunk_count === 1 ? '' : 's'}). Ask me about grading, deadlines, books, attendance, or anything on the page.`,
         []);
       chatInput.value = '';
 
-      // Fetch extracted text and render
+      // If the source is a real PDF, render the original via iframe so the
+      // student sees a proper PDF (zoom, page nav, text-select). Otherwise
+      // fall back to the cleaned-up extracted text.
+      if (isPdfResource(c)){
+        stage.innerHTML = renderPdfIframe(c.resource_id);
+        return;
+      }
+
+      stage.innerHTML = `<div class="em-loading">loading text…</div>`;
       try {
         const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/text',
                               {credentials:'same-origin'});
         if (r.ok){
           const data = await r.json();
-          stage.innerHTML = renderTextAsPages(data.text || '');
+          // Backend might also detect PDF (render_mode==='pdf'); honour that
+          if (data.render_mode === 'pdf' || data.file_url){
+            stage.innerHTML = renderPdfIframe(c.resource_id);
+          } else if (data.render_mode === 'gdoc' || data.render_mode === 'external'){
+            const ext = data.external_url || c.url;
+            stage.innerHTML = `<iframe src="${esc(ext)}" style="width:100%;height:100%;border:0;background:#fff;" title="syllabus"></iframe>`;
+          } else {
+            stage.innerHTML = renderTextAsPages(data.text || '');
+          }
         } else {
           stage.innerHTML = `<div class="em-loading" style="color:var(--red);">text load failed (HTTP ${r.status}) — chat still works via on-the-fly PDF parse</div>`;
         }
@@ -4646,6 +4988,156 @@
   }
   .view[data-view="syllabus"] .pdf-viewer{
     min-height: 0;
+  }
+
+  /* ============ Course materials: tile grid + drill-down modal ============ */
+  .ci-materials{
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .ci-materials .mat-head{
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 14px; flex-wrap: wrap;
+  }
+  .ci-materials h5{
+    margin: 0; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
+    font-weight: 500;
+  }
+  .mat-filter{ display: flex; flex-wrap: wrap; gap: 5px; }
+  .mat-filter-chip{
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--muted);
+    border: 1px solid var(--line-2); background: var(--panel);
+    padding: 3px 8px; cursor: pointer;
+  }
+  .mat-filter-chip small{ color: var(--muted-2); margin-left: 4px; font-size: 9px; }
+  .mat-filter-chip:hover{ color: var(--accent); border-color: var(--accent); }
+  .mat-filter-chip.on{
+    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+    font-weight: 600;
+  }
+  .mat-filter-chip.on small{ color: rgba(255,255,255,0.7); }
+
+  .mat-grid{
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  .mat-tile{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 12px 14px 11px;
+    display: flex; flex-direction: column;
+    gap: 8px;
+    cursor: pointer;
+    transition: border-color .15s, background .15s, transform .15s;
+    min-height: 110px;
+    outline: none;
+  }
+  .mat-tile:hover, .mat-tile:focus-visible{
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 4%, var(--panel));
+    transform: translateY(-1px);
+  }
+  .mat-tile-head{
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 6px;
+  }
+  .mat-tile-glyph{
+    width: 22px; height: 22px;
+    border: 1px solid var(--line-2);
+    background: var(--bg-2);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; color: var(--accent);
+  }
+  .mat-tile-kind{
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .mat-tile-title{
+    font-family: var(--body); font-size: 13.5px; font-weight: 500;
+    line-height: 1.35; color: var(--fg);
+    flex: 1;
+    /* Two-line clamp so long titles don't blow up tile heights */
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .mat-tile-foot{
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px;
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted-2);
+  }
+  .mat-tile-stat{ color: var(--muted-2); }
+  .mat-tile-stat.ready{ color: var(--accent); font-weight: 600; }
+  .mat-tile-due{ color: var(--amber); }
+  .mat-tile.ready{ border-left: 2px solid var(--accent); }
+  .mat-tile.unindexed{ opacity: 0.72; }
+
+  /* Material drill-down modal: viewer (PDF iframe or text) + chat */
+  .mat-modal{
+    position: fixed; inset: 0; z-index: 260;
+    display: none; align-items: stretch; justify-content: center;
+    background: color-mix(in oklab, var(--bg) 70%, black);
+    backdrop-filter: blur(3px);
+  }
+  .mat-modal.open{ display: flex; }
+  .mat-modal-card{
+    width: min(1320px, 96vw); height: min(920px, 94vh); margin: auto;
+    background: var(--panel); border: 1px solid var(--line);
+    display: grid; grid-template-rows: auto 1fr; overflow: hidden;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.45);
+  }
+  .mat-modal-head{
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--line);
+    display: grid; grid-template-columns: 1fr auto;
+    gap: 14px; align-items: center;
+  }
+  .mat-modal-kind{
+    font-family: var(--mono); font-size: 10.5px;
+    color: var(--accent); letter-spacing: 0.14em; font-weight: 700;
+    text-transform: uppercase;
+  }
+  .mat-modal-title{
+    font-family: var(--body); font-size: 20px; font-weight: 600;
+    letter-spacing: -0.01em; color: var(--fg); margin-top: 2px;
+    line-height: 1.2;
+  }
+  .mat-modal-meta{
+    margin-top: 4px; font-family: var(--mono); font-size: 10.5px;
+    color: var(--muted); letter-spacing: 0.06em; text-transform: lowercase;
+  }
+  .mat-modal-meta b{ color: var(--fg-dim); font-weight: 600; }
+  .mat-modal-body{
+    display: grid; grid-template-columns: 1.45fr 1fr;
+    overflow: hidden; min-height: 0;
+  }
+  .mat-modal-viewer{
+    display: flex; flex-direction: column;
+    background: var(--bg-2); border-right: 1px solid var(--line);
+    min-height: 0;
+  }
+  .mat-modal-stage{
+    flex: 1; min-height: 0; overflow: auto;
+    background:
+      repeating-linear-gradient(45deg, var(--bg-2) 0 14px, color-mix(in oklab, var(--bg-2) 88%, black) 14px 16px),
+      var(--bg-2);
+    display: flex;
+    align-items: stretch; justify-content: stretch;
+  }
+  .mat-modal-stage > iframe{ flex: 1; }
+  .mat-modal-stage > .pdf-page{
+    margin: 24px auto; max-width: 720px;
+  }
+  .mat-modal-stage > .em-loading{
+    margin: auto;
+  }
+  .mat-modal .chat-panel{
+    border: none; background: var(--bg);
+    display: flex; flex-direction: column; min-height: 0;
   }
 </style>
 </body>
