@@ -349,24 +349,30 @@ async def workbench_course_detail(lms_id: str, request: Request):
         "lms_url": r[6], "credits": r[7], "description": r[8],
     }
 
-    # Modules with items (resources + assignments via HAS_ITEM)
+    # Modules with items (resources + assignments via HAS_ITEM).
+    # The two label-shapes use different ID properties — LMSResource has
+    # resource_id ("d2l:503010:topic:12247309") and LMSAssignment has
+    # lms_id ("gb:536899:1686925" or just a numeric id). We emit a unified
+    # `id` so the UI never has to branch on label to construct a URL.
     mod_res = graph.query(
         """
         MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_MODULE]->(m:LMSModule)
         OPTIONAL MATCH (m)-[:HAS_ITEM]->(item)
             WHERE item:LMSResource OR item:LMSAssignment
-        WITH m, item
-        ORDER BY coalesce(item.position, 9999), item.lms_id
+        OPTIONAL MATCH (item)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WITH m, item, count(ch) AS chunks_via_rel
+        ORDER BY coalesce(item.position, 9999), coalesce(item.resource_id, item.lms_id)
         WITH m, collect({
             kind: labels(item)[0],
-            lms_id: item.lms_id,
+            id: coalesce(item.resource_id, item.lms_id),
             title: coalesce(item.title, item.name),
             due_date: item.due_date,
             html_url: item.html_url,
+            url: item.url,
             material_kind: item.material_kind,
+            resource_type: item.resource_type,
             points: item.points,
-            chunk_count: coalesce(item.chunk_count, 0),
-            file_url: item.file_url
+            chunk_count: chunks_via_rel
         }) AS items
         RETURN m.lms_id, m.title, m.position, items
         ORDER BY coalesce(m.position, 9999) ASC, m.title ASC
@@ -375,7 +381,10 @@ async def workbench_course_detail(lms_id: str, request: Request):
     )
     modules = []
     for row in mod_res.result_set:
-        items = [it for it in (row[3] or []) if it and it.get("kind")]
+        items = [it for it in (row[3] or []) if it and it.get("kind") and it.get("id")]
+        # Keep lms_id alias for legacy callers (course-detail JS reads both).
+        for it in items:
+            it["lms_id"] = it["id"]
         modules.append({
             "lms_id": row[0], "title": row[1] or "(untitled module)",
             "position": row[2] or 0, "items": items, "item_count": len(items),
@@ -392,7 +401,7 @@ async def workbench_course_detail(lms_id: str, request: Request):
         {"lid": lms_id},
     )
     standalone_assignments = [
-        {"kind": "LMSAssignment", "lms_id": x[0], "title": x[1],
+        {"kind": "LMSAssignment", "id": x[0], "lms_id": x[0], "title": x[1],
          "due_date": x[2], "html_url": x[3], "points": x[4]}
         for x in sa_res.result_set
     ]

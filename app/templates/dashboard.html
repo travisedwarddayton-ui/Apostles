@@ -4152,9 +4152,23 @@
       matModalHistory = [];
     }
 
+    // Returns the canonical ID to call the syllabus endpoints with — works
+    // for both LMSResource (resource_id) and LMSAssignment (lms_id). The
+    // backend /detail emits `id`; we fall back to lms_id for older paths.
+    function materialId(it){
+      return (it && (it.id || it.lms_id || it.resource_id)) || '';
+    }
+
     async function openMaterialModal(item, courseRow){
       const el = ensureMatModal();
       matModalActive = item;
+      const mid = materialId(item);
+      if (!mid){
+        const stage = el.querySelector('.mat-modal-stage');
+        stage.innerHTML = `<div class="em-loading" style="color:var(--red);">This material has no usable identifier — open Brightspace directly: ${item.html_url ? `<a href="${esc(item.html_url)}" target="_blank">${esc(item.title || 'link')}</a>` : '(no url)'}.</div>`;
+        el.classList.add('open');
+        return;
+      }
       matModalHistory = [];
       const code = parseCode(courseRow.code) || '';
       const kindLabel = item.kind === 'LMSAssignment' ? 'assignment' : ((item.material_kind || 'document').toLowerCase());
@@ -4182,7 +4196,7 @@
       // PDF Open Parameters: #view=FitH tells the browser PDF viewer to
       // fit the page to the iframe's width (otherwise its default leaves
       // grey margins around the page → the small-PDF complaint).
-      const pdfSrc = `/api/syllabus/${encodeURIComponent(item.lms_id)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
+      const pdfSrc = `/api/syllabus/${encodeURIComponent(mid)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
 
       // Pick the right viewer: real PDF iframe when possible, otherwise text
       if (isPdfResource(item)){
@@ -4191,7 +4205,7 @@
           title="${esc(item.title || 'document')}"></iframe>`;
       } else {
         try {
-          const r = await fetch('/api/syllabus/' + encodeURIComponent(item.lms_id) + '/text',
+          const r = await fetch('/api/syllabus/' + encodeURIComponent(mid) + '/text',
                                 {credentials:'same-origin'});
           if (r.ok){
             const d = await r.json();
@@ -4249,7 +4263,7 @@
       requestAnimationFrame(() => { cb.scrollTop = cb.scrollHeight; });
       matModalHistory.push({role:'user', content:question});
       try {
-        const r = await fetch('/api/syllabus/' + encodeURIComponent(matModalActive.lms_id) + '/chat', {
+        const r = await fetch('/api/syllabus/' + encodeURIComponent(materialId(matModalActive)) + '/chat', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           credentials: 'same-origin',
           body: JSON.stringify({question, history: matModalHistory, top_k: 6}),

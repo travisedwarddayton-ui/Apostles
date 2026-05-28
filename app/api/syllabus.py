@@ -175,9 +175,8 @@ can render the syllabus inline (no auth-walled iframe).
         raise HTTPException(401, "Not authenticated")
 
     graph = get_student_graph(email)
-    # Resource lookup is direct on resource_id; the course join is via the
-    # actual writer's path (HAS_MODULE -> LMSModule -> HAS_ITEM), not the
-    # legacy HAS_RESOURCE alternation which never matched.
+    # Lookup is by ID — try LMSResource (resource_id) first, then
+    # LMSAssignment (lms_id). The two labels use different ID keys.
     result = graph.query(
         """
         MATCH (r:LMSResource {student_email: $email})
@@ -195,8 +194,29 @@ can render the syllabus inline (no auth-walled iframe).
     )
     meta = first_dict(result)
     if not meta:
-        raise HTTPException(404, "Syllabus not found")
+        # Fall back to LMSAssignment (gb:* and numeric lms_ids).
+        result = graph.query(
+            """
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $rid})
+            OPTIONAL MATCH (c:LMSCourse {student_email: $email})
+                          -[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(a)
+            OPTIONAL MATCH (c2:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a)
+            RETURN a.title AS title, a.summary AS summary,
+                   a.html_url AS url,
+                   'assignment' AS file_type,
+                   'assignment' AS kind,
+                   coalesce(c.title, c2.title) AS course_title,
+                   coalesce(c.code, c2.code) AS course_code
+            LIMIT 1
+            """,
+            {"email": email, "rid": resource_id},
+        )
+        meta = first_dict(result)
+    if not meta:
+        raise HTTPException(404, "Material not found")
 
+    # Chunks live on LMSResource via HAS_CHUNK; assignments mostly don't
+    # have chunks but we look anyway (some legacy data does).
     result = graph.query(
         """
         MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
@@ -206,6 +226,16 @@ can render the syllabus inline (no auth-walled iframe).
         """,
         {"email": email, "rid": resource_id},
     )
+    if not result.result_set:
+        result = graph.query(
+            """
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $rid})
+                  -[:HAS_CHUNK]->(ch:LMSChunk)
+            RETURN ch.text AS text, ch.position AS pos
+            ORDER BY ch.position ASC
+            """,
+            {"email": email, "rid": resource_id},
+        )
     chunk_texts = [(row[0] or "") for row in result.result_set]
     full_text = _join_chunks_dedupe_overlap(chunk_texts)
 
@@ -273,8 +303,18 @@ async def syllabus_file(resource_id: str, request: Request):
         """,
         {"e": email, "rid": resource_id},
     ))
+    if not row:
+        row = first_dict(graph.query(
+            """
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $rid})
+            RETURN a.html_url AS url, a.title AS title,
+                   'assignment' AS rtype, NULL AS mime
+            LIMIT 1
+            """,
+            {"e": email, "rid": resource_id},
+        ))
     if not row or not row.get("url"):
-        raise HTTPException(404, "Syllabus not found or has no URL")
+        raise HTTPException(404, "Material not found or has no URL")
 
     url = row["url"]
     # Defensive: some Brightspace links are mis-stitched as
@@ -438,7 +478,7 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         raise HTTPException(400, "Empty question")
 
     graph = get_student_graph(email)
-    # Use the same correct rel path as /text — HAS_MODULE -> LMSModule -> HAS_ITEM.
+    # Lookup same as /text — try LMSResource first, fall back to LMSAssignment.
     result = graph.query(
         """
         MATCH (r:LMSResource {student_email: $email})
@@ -456,7 +496,22 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
     )
     meta = first_dict(result)
     if not meta:
-        raise HTTPException(404, "Syllabus not found")
+        result = graph.query(
+            """
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $rid})
+            OPTIONAL MATCH (c:LMSCourse {student_email: $email})-[:HAS_ASSIGNMENT]->(a)
+            RETURN a.title AS title, a.summary AS summary,
+                   a.html_url AS url,
+                   'assignment' AS file_type,
+                   'assignment' AS kind,
+                   c.title AS course_title, c.code AS course_code
+            LIMIT 1
+            """,
+            {"email": email, "rid": resource_id},
+        )
+        meta = first_dict(result)
+    if not meta:
+        raise HTTPException(404, "Material not found")
 
     chunk_rows = graph.query(
         """
@@ -466,6 +521,15 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         """,
         {"email": email, "rid": resource_id},
     )
+    if not chunk_rows.result_set:
+        chunk_rows = graph.query(
+            """
+            MATCH (a:LMSAssignment {student_email: $email, lms_id: $rid})
+                  -[:HAS_CHUNK]->(ch:LMSChunk)
+            RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding
+            """,
+            {"email": email, "rid": resource_id},
+        )
 
     citations: list[dict] = []
     retrieval_mode: str
