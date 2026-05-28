@@ -46,6 +46,88 @@ export function toAbsoluteUrl(base: string, u: string | undefined | null): strin
   return `${trimmedBase}${u.startsWith('/') ? u : '/' + u}`
 }
 
+/** Classify a D2L Topic by its TypeIdentifier into the canonical
+ * ResourceRecord.resource_type union. Mirrors the per-Topic classifier
+ * used in the TOC walker and Safety net A so all three call sites
+ * agree on what makes a "pdf" vs "link" etc. */
+export function classifyTopic(typeIdentifier: string | undefined): ResourceRecord['resource_type'] {
+  const ti = (typeIdentifier ?? 'file').toLowerCase()
+  if (ti.includes('pdf'))   return 'pdf'
+  if (ti.includes('video')) return 'video'
+  if (ti.includes('link'))  return 'link'
+  if (ti.includes('page'))  return 'page'
+  return 'file'
+}
+
+export interface WalkD2lStructureCtx {
+  courseId: string
+  portalBaseUrl: string
+  seenResourceIds: Set<string>
+  modules: ModuleRecord[]
+  resources: ResourceRecord[]
+  maxDepth?: number
+}
+
+/**
+ * Walk a D2L `/content/modules/{id}/structure/` response.  Each item is
+ * a ContentObject — either a Topic (has `TopicId`) or a sub-Module (has
+ * `ModuleId`, optionally with a nested `Structure` array of its own
+ * children).
+ *
+ * Topics push to `ctx.resources` with module_lms_id = parentModuleId.
+ * Sub-Modules push to `ctx.modules` (deduped by lms_id) and recurse one
+ * level via their inline Structure (most D2L versions embed it).
+ * Anything deeper than ctx.maxDepth (default 2) is dropped — further
+ * descent would require another fan-out hop and the empirical leaf
+ * yield isn't worth the API budget at 10k students.
+ *
+ * Idempotent: resource_id is the canonical `d2l:${courseId}:topic:${id}`
+ * which _persist MERGEs on; running this twice produces identical
+ * writes.
+ */
+export function walkD2lStructure(
+  items: unknown[],
+  parentModuleId: string,
+  depth: number,
+  ctx: WalkD2lStructureCtx,
+): void {
+  const maxDepth = ctx.maxDepth ?? 2
+  if (depth > maxDepth) return
+  for (const raw of items) {
+    const it = raw as {
+      TopicId?: number; ModuleId?: number; Title?: string;
+      TypeIdentifier?: string; Url?: string;
+      Structure?: unknown[];
+    }
+    if (it.TopicId != null) {
+      const rid = `d2l:${ctx.courseId}:topic:${it.TopicId}`
+      if (ctx.seenResourceIds.has(rid)) continue
+      ctx.seenResourceIds.add(rid)
+      ctx.resources.push({
+        resource_id: rid,
+        course_lms_id: ctx.courseId,
+        module_lms_id: parentModuleId,
+        title: it.Title ?? `Topic ${it.TopicId}`,
+        url: toAbsoluteUrl(ctx.portalBaseUrl, it.Url),
+        resource_type: classifyTopic(it.TypeIdentifier),
+      })
+    } else if (it.ModuleId != null) {
+      const subId = String(it.ModuleId)
+      if (!ctx.modules.find(m => m.lms_id === subId)) {
+        ctx.modules.push({
+          lms_id: subId,
+          course_lms_id: ctx.courseId,
+          title: it.Title ?? `Module ${it.ModuleId}`,
+          position: 9999,
+        })
+      }
+      if (Array.isArray(it.Structure)) {
+        walkD2lStructure(it.Structure, subId, depth + 1, ctx)
+      }
+    }
+  }
+}
+
 // ─── 1. load_session — sanity-check we have an active session ────────────
 // We don't need to do anything special here; apiFetch picks up cookies from
 // PortalSession on every call. This node just records the start-of-run.
@@ -265,6 +347,45 @@ export async function fetchModules(state: CourseState, courseId: string): Promis
           })
         }
       } catch { /* non-fatal */ }
+
+      // Safety net C: per-module STRUCTURE fan-out.
+      // The two earlier nets cover (a) topics inline in the TOC tree and
+      // (b) flat /content/topics + the /managefiles repo. Some Brightspace
+      // instances still surface NEITHER for certain courses — the TOC
+      // hands us an LMSModule with an empty `Topics` array AND the flat
+      // /content/topics endpoint omits its leaves (observed for any
+      // course whose instructor organises content in many small
+      // sub-folders; ~27% of the test student's modules end up here).
+      // D2L's documented per-module endpoint always returns the module's
+      // own structure (its direct Topics + any nested sub-Modules), so
+      // we fan out one call per module that ended up empty after the
+      // first two nets. Bounded: only modules with zero captured
+      // resources trigger a call (in steady-state, almost none).
+      //
+      // Idempotency: resource_ids follow `d2l:${courseId}:topic:${TopicId}`;
+      // _persist.ts MERGEs on resource_id so re-running is a no-op.
+      const emptyModuleIds = modules
+        .map(m => m.lms_id)
+        .filter(id => !resources.some(r => r.module_lms_id === id))
+      const walkCtx: WalkD2lStructureCtx = {
+        courseId,
+        portalBaseUrl: state.portalBaseUrl,
+        seenResourceIds,
+        modules,
+        resources,
+      }
+      for (const moduleId of emptyModuleIds) {
+        try {
+          const struct = await apiFetch({
+            student_email: state.studentEmail,
+            university_domain: state.universityDomain,
+            portal_base_url: state.portalBaseUrl,
+            path: `/d2l/api/le/1.74/${courseId}/content/modules/${moduleId}/structure/`,
+          })
+          const items = Array.isArray(struct) ? struct : []
+          walkD2lStructure(items, moduleId, 0, walkCtx)
+        } catch { /* non-fatal — one bad module shouldn't abort the course */ }
+      }
     } else if (state.platform === 'canvas') {
       const items = Array.isArray(raw) ? raw : []
       const seenResourceIds = new Set<string>()
