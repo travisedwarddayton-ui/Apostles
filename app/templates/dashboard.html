@@ -4524,7 +4524,7 @@
           <div class="enrich-block">
             <h5>// concepts that cluster with it</h5>
             <div class="cluster-row">${relH}</div>
-            <div class="enrich-frame">Mastering <em>${esc(hcName)}</em> usually shifts these too — they share the same indexed material.</div>
+            <div class="enrich-frame">Mastering <em>${esc(hcName)}</em> usually shifts these too — they show up in the same course materials.</div>
           </div>`);
       }
       enrich.innerHTML = partsHtml.join('');
@@ -4602,7 +4602,7 @@
         const hc = d.headline_concept;
         const greeting = hc
           ? `Good morning. Today's one thing is <b>${esc(hc.name)}</b> — ask me <i>why this</i>, or pull me into any specific course thread.`
-          : `Good morning. Ask me anything across your enrolled courses — I'll read across every indexed material to answer.`;
+          : `Good morning. Ask me anything across your enrolled courses — I'll read across every reading, lecture, and grade to answer.`;
         cb.innerHTML = chatBubbleHtml('agent', `dio · ${nowHM()}`, greeting, []);
       }
     } catch (err){
@@ -4929,7 +4929,7 @@
       // Seed welcome bubble once
       if (wBody && wBody.children.length === 0){
         wBody.innerHTML = chatBubbleHtml('agent', 'calendar',
-          `I read across your week. Ask me <i>protect a block</i>, <i>why is wednesday light</i>, or <i>what should I move</i> — I answer from your indexed material, your gradebook, and the schedule.`, []);
+          `I read across your week. Ask me <i>protect a block</i>, <i>why is wednesday light</i>, or <i>what should I move</i> — I answer from your readings, gradebook, and the schedule.`, []);
       }
       wForm.addEventListener('submit', e => {
         e.preventDefault();
@@ -5451,7 +5451,7 @@
       const renderDoor = d => {
         const cls = d.state === 'weak' ? ' weak' : d.state === 'now' ? ' now' : '';
         return `<div class="door${cls}">
-          <div class="door-why">${esc(d.why || 'from your indexed material')}</div>
+          <div class="door-why">${esc(d.why || 'from your course materials')}</div>
           <div class="door-name">${esc(d.name)}</div>
           <div class="door-frame">${esc(d.frame || '')}</div>
           <div class="door-open">open this concept</div>
@@ -5471,7 +5471,7 @@
             </div>
             <div>
               <div class="ci-invite">What do you want to <em>understand</em> in ${esc(c.title)} this week?</div>
-              <div class="ci-invite-sub">These ${doors.length} ideas are sitting in your indexed material right now.</div>
+              <div class="ci-invite-sub">These ${doors.length} ideas are surfacing across your course materials right now.</div>
             </div>
             <div class="doors">${doors.map(renderDoor).join('') || `<div class="em-loading" style="grid-column:1 / -1;">no concepts indexed yet.</div>`}</div>
             ${(data.weak_grades || []).length ? `

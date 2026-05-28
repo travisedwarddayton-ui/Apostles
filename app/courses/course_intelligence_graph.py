@@ -268,7 +268,7 @@ async def score_doors(state: CourseState) -> dict:
         elif score >= 3:
             state_tag, why = "", f"mentioned {score} time{'s' if score != 1 else ''} in this course"
         else:
-            state_tag, why = "", "from your indexed material"
+            state_tag, why = "", "from your course materials"
         doors.append({
             "name": k["name"],
             "frame": k["description"] or "Open this idea — the coach has every source that mentions it.",

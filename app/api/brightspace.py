@@ -546,7 +546,7 @@ async def workbench_course_detail_legacy(lms_id: str, request: Request):
                 why = f"mentioned {score} time{'s' if score != 1 else ''} in this course"
             else:
                 state = ""
-                why = "from your indexed material"
+                why = "from your course materials"
             doors.append({
                 "name": k["name"],
                 "frame": k["description"] or "Open this idea — the coach has every source that mentions it.",
@@ -658,10 +658,13 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
     if not candidates:
         return {
             "answer": (
-                "I don't have any indexed material for this course yet. "
-                "Once Brightspace resources are crawled and chunked, you "
-                "can ask me about lecture notes, readings, slides, or any "
-                "uploaded document."
+                f"I don't have any course materials to draw from for "
+                f"{title or 'this course'} yet — no lecture notes, "
+                f"readings, or slides have made it into the graph. "
+                f"I can still help: ask me what's been announced, "
+                f"what's coming up on the schedule, or how your grade "
+                f"trajectory looks. If your professor has just posted "
+                f"new content, hit re-sync from the dock and try again."
             ),
             "citations": [],
             "context_used": 0,

@@ -369,9 +369,12 @@ async def chat_concept(name_key: str, body: ConceptChatRequest, request: Request
     if not candidates:
         return {
             "answer": (
-                f"I don't have any indexed material that explicitly mentions "
-                f"{concept_name!r} yet. Once Brightspace materials referencing "
-                f"it are crawled, I can pull from them directly."
+                f"None of your course materials directly mention "
+                f"{concept_name!r} yet. I can still help — tell me what "
+                f"you're stuck on and I'll work through it from first "
+                f"principles. Hit re-sync from the dock if you've just "
+                f"authenticated to pull anything new your professor "
+                f"posted."
             ),
             "citations": [],
             "context_used": 0,

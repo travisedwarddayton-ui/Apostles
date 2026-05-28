@@ -255,7 +255,7 @@ async def get_today_legacy(request: Request):
         elif headline["score"] >= 5:
             why = (
                 f" {headline['name']} shows up across {headline['score']} signals "
-                f"in your indexed material — it's a load-bearing idea for the "
+                f"in your course materials — it's a load-bearing idea for the "
                 f"work in front of you."
             )
         else:
@@ -272,10 +272,10 @@ async def get_today_legacy(request: Request):
         "schedule": schedule,
         "asks_waiting": asks,
         "footnote": (
-            "I composed this brief by reading across your courses: your "
-            "gradebook, indexed materials, and the calendar. The "
-            "headline-concept pick is based on yield — weakness × "
-            "frequency in upcoming work × cross-course relevance."
+            "I composed this brief by reading across your courses — "
+            "gradebook, readings, and the calendar. The headline-"
+            "concept pick is based on yield: weakness × frequency in "
+            "upcoming work × cross-course relevance."
         ),
     }
 
@@ -342,11 +342,12 @@ async def chat_today(body: TodayChatRequest, request: Request):
     if not candidates:
         return {
             "answer": (
-                "I don't have any indexed material for you yet. Once "
-                "Brightspace materials are crawled into the semantic "
-                "graph, I can answer across every course at once. "
-                "Try opening a specific course or syllabus thread in "
-                "the meantime."
+                "I don't have any of your course materials to draw from "
+                "yet — no readings, lectures, or slides are in the "
+                "graph. I can still talk about what's been announced, "
+                "what's due, or how your grades are tracking. Hit "
+                "re-sync from the dock if you just authenticated, then "
+                "ask again."
             ),
             "citations": [],
             "context_used": 0,
