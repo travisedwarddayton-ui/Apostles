@@ -128,13 +128,25 @@ async def process_syllabus(send_state: dict) -> dict:
     text = syl["text"]
     chash = _content_hash(text)
 
-    # Idempotency: skip if we've extracted this exact content before.
+    # Idempotency: skip extraction if we've already processed this exact
+    # content before. BUT — we still need to make sure every existing
+    # structured node has a projection chunk, because projections were
+    # added to the pipeline after some runs had already landed nodes.
+    # Self-healing: on tombstone-skip, sweep the syllabus's existing
+    # nodes and project any that are missing.
     tomb = await get_tombstone(email, rid)
     if tomb and tomb.get("content_hash") == chash:
-        logger.info("[scp:%s] skip (unchanged) %s", email, rid[:30])
+        topped_up = await asyncio.to_thread(
+            _project_existing_for_syllabus, email, rid)
+        if topped_up:
+            logger.info("[scp:%s] skip+top-up %s (projected %d existing)",
+                        email, rid[:30], topped_up)
+        else:
+            logger.info("[scp:%s] skip (unchanged) %s", email, rid[:30])
         return {"syllabus_results": [{
             "syllabus_resource_id": rid,
             "skipped_unchanged": True,
+            "topped_up_projections": topped_up,
             "meetings_written": 0, "events_written": 0,
         }]}
 
@@ -261,6 +273,89 @@ def _event_id(syllabus_rid: str, ev: SyllabusEvent) -> str:
         ev.section or "",
     ])
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+
+
+def _project_existing_for_syllabus(student_email: str,
+                                   syllabus_rid: str) -> int:
+    """Find structured nodes already attached to this syllabus that
+    don't yet have a projection chunk, and project them.  Used on
+    tombstone-skip so historical nodes (written before the projection
+    step landed) self-heal on the next run."""
+    graph = get_student_graph(student_email)
+
+    # Already-projected ids for this syllabus, by source_kind.
+    done_meetings = {r[0] for r in graph.query(
+        "MATCH (src:LMSResource)-[:HAS_CLASS_MEETING]->(m:SyllabusClassMeeting) "
+        "  -[:HAS_CHUNK]->(k:LMSChunk {is_projection: true, "
+        "    source_kind: 'syllabus_class_meeting'}) "
+        "WHERE coalesce(src.resource_id, src.id) = $rid "
+        "RETURN m.meeting_id",
+        {"rid": syllabus_rid},
+    ).result_set if r and r[0]}
+    done_events = {r[0] for r in graph.query(
+        "MATCH (src:LMSResource)-[:HAS_SYLLABUS_EVENT]->(e:SyllabusEvent) "
+        "  -[:HAS_CHUNK]->(k:LMSChunk {is_projection: true, "
+        "    source_kind: 'syllabus_event'}) "
+        "WHERE coalesce(src.resource_id, src.id) = $rid "
+        "RETURN e.event_id",
+        {"rid": syllabus_rid},
+    ).result_set if r and r[0]}
+
+    # All structured nodes attached to this syllabus + their fields.
+    meeting_rows = graph.query(
+        "MATCH (src:LMSResource)-[:HAS_CLASS_MEETING]->(m:SyllabusClassMeeting) "
+        "WHERE coalesce(src.resource_id, src.id) = $rid "
+        "RETURN m.meeting_id, m.course_code, m.section, m.weekdays, "
+        "       m.start_time, m.end_time, m.room, m.instructor",
+        {"rid": syllabus_rid},
+    ).result_set
+    event_rows = graph.query(
+        "MATCH (src:LMSResource)-[:HAS_SYLLABUS_EVENT]->(e:SyllabusEvent) "
+        "WHERE coalesce(src.resource_id, src.id) = $rid "
+        "RETURN e.event_id, e.course_code, e.date, e.kind, e.title, e.section",
+        {"rid": syllabus_rid},
+    ).result_set
+
+    records = []
+    for r in meeting_rows:
+        mid, course_code, section, weekdays, start, end, room, instr = r
+        if not mid or mid in done_meetings:
+            continue
+        records.append(ProjectionRecord(
+            source_kind="syllabus_class_meeting",
+            source_node_label="SyllabusClassMeeting",
+            source_node_key_prop="meeting_id",
+            source_node_id=mid,
+            text=text_for_class_meeting(
+                course_code=course_code or "", section=section or None,
+                weekdays=list(weekdays) if weekdays else [],
+                start_time=start or None, end_time=end or None,
+                room=room or None, instructor=instr or None,
+            ),
+        ))
+    for r in event_rows:
+        eid, course_code, date_iso, kind, title, section = r
+        if not eid or eid in done_events:
+            continue
+        records.append(ProjectionRecord(
+            source_kind="syllabus_event",
+            source_node_label="SyllabusEvent",
+            source_node_key_prop="event_id",
+            source_node_id=eid,
+            text=text_for_syllabus_event(
+                course_code=course_code or "",
+                date_iso=date_iso or "",
+                kind=kind or "event", title=title or "",
+                section=section or None,
+            ),
+        ))
+
+    if not records:
+        return 0
+    import asyncio as _asyncio
+    return _asyncio.run(project_batch(
+        graph, student_email=student_email, records=records,
+    ))
 
 
 def _write_calendar(
