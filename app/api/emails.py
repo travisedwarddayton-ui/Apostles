@@ -1,4 +1,22 @@
-"""Email API — embedding, search, stats, triage over Neo4j PortalEmail nodes."""
+"""Email API — embedding, search, stats, triage over Neo4j PortalEmail nodes.
+
+╔════════════════════════════════════════════════════════════════════════╗
+║  DASHBOARD CALLER STATUS — v5 SEMANTIC LAYER                           ║
+║                                                                        ║
+║  The v5 dashboard no longer surfaces an "email" thread; email content  ║
+║  is referenced through the today brief and through concept citations.  ║
+║  These endpoints remain LIVE for:                                      ║
+║    • the agents service (background email mining + draft replies)      ║
+║    • the worker (post-auth sync + alert engine)                        ║
+║    • the gmail_actions endpoints in the same router prefix             ║
+║                                                                        ║
+║  Do NOT delete. If a specific endpoint here ever becomes truly         ║
+║  orphan (no agent, no worker, no fast-api caller), prepend a           ║
+║  "/* DEPRECATED — no callers as of YYYY-MM-DD */" docstring to that    ║
+║  individual function instead of removing it. Per user instruction:     ║
+║  endpoints stay; only UI is changing.                                  ║
+╚════════════════════════════════════════════════════════════════════════╝
+"""
 
 import logging
 

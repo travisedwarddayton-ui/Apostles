@@ -3,11 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Dio — Workbench</title>
+<title>Dio — Semantic Layer</title>
 <meta name="theme-color" content="#57068C">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
-<!-- Tiny inline favicon — suppresses the dev-tools 404 noise without a static-asset round-trip. -->
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20fill%3D%22%2357068C%22/%3E%3Ctext%20x%3D%2216%22%20y%3D%2222%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20font-weight%3D%22900%22%20fill%3D%22%23fff%22%3ED%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -155,7 +154,7 @@
     overflow: hidden;
     background: var(--bg);
     display: grid;
-    grid-template-columns: 232px 1fr;
+    grid-template-columns: 264px 1fr;
   }
   .stage::before{
     content:""; position:absolute; inset:0;
@@ -1020,7 +1019,8 @@
   }
   .view.active, .view-empty.active{
     display: flex;
-    animation: fade 280ms ease-out both;
+    opacity: 1;
+    animation: fade 280ms ease-out;
   }
   .view-empty{ align-items: center; justify-content: center; padding: 32px; }
   .empty-center{
@@ -1880,14 +1880,22 @@
   /* ============ PDF VIEWER + CHAT (syllabus view) ============ */
   .pdf-chat{
     display: grid;
-    grid-template-columns: 1.45fr 1fr;
-    gap: 14px;
+    grid-template-columns: 1fr 360px;
+    gap: 0;
     flex: 1;
     min-height: 0;
   }
-  @media (max-width: 1180px){
+  @media (max-width: 980px){
     .pdf-chat{ grid-template-columns: 1fr; }
   }
+
+  /* full-bleed body for syllabus: PDF uses the whole viewport, chat is a right rail */
+  .view[data-view="syllabus"] > .view-body{
+    padding: 0;
+    gap: 0;
+  }
+  .view[data-view="syllabus"] .pdf-viewer{ border-top: none; border-bottom: none; border-left: none; }
+  .view[data-view="syllabus"] .chat-panel{ border-top: none; border-right: none; border-bottom: none; border-left: 1px solid var(--line); }
 
   .pdf-viewer{
     border: 1px solid var(--line);
@@ -1936,10 +1944,10 @@
     align-items: center; gap: 18px;
   }
   .pdf-page{
-    width: 100%; max-width: 540px;
+    width: 100%; max-width: 720px;
     background: #faf7ed;
     color: #1a1410;
-    padding: 56px 60px 68px;
+    padding: 64px 72px 80px;
     box-shadow: 0 1px 0 rgba(0,0,0,0.06), 0 8px 28px rgba(0,0,0,0.18);
     position: relative;
     font-family: var(--display);
@@ -2409,6 +2417,994 @@
   .wb-name{ font-family: var(--body); font-weight: 600; font-size: 13px; }
   .wb-sub{ font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; }
 
+
+  /* ============ COURSE INTELLIGENCE (exploration view) ============ */
+  .view[data-view^="course-"] > .view-body{ padding: 0; gap: 0; }
+
+  .ci-wrap{
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    flex: 1;
+    min-height: 0;
+  }
+  @media (max-width: 980px){ .ci-wrap{ grid-template-columns: 1fr; } }
+
+  .ci-main{
+    overflow-y: auto;
+    padding: 28px 44px 48px;
+    display: flex; flex-direction: column;
+    gap: 32px;
+    min-width: 0; min-height: 0;
+  }
+  .ci-head{
+    display: grid; grid-template-columns: 1fr auto;
+    gap: 20px;
+    align-items: end;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--accent);
+    position: relative;
+  }
+  .ci-head::after{
+    content: ""; position: absolute; left: 0; bottom: -4px;
+    width: 40px; height: 2px; background: var(--accent);
+  }
+  .ci-back{
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono);
+    font-size: 10px; color: var(--muted); letter-spacing: 0.14em;
+    text-transform: uppercase;
+    cursor: pointer;
+    margin-bottom: 6px;
+  }
+  .ci-back:hover{ color: var(--accent); }
+  .ci-code{
+    font-family: var(--mono);
+    font-size: 11px; color: var(--accent); font-weight: 700;
+    letter-spacing: 0.16em;
+    margin-bottom: 6px;
+  }
+  .ci-title{
+    font-family: var(--body);
+    font-weight: 700;
+    font-size: 32px;
+    letter-spacing: -0.014em;
+    line-height: 1.08;
+    color: var(--fg);
+    margin: 0 0 6px;
+  }
+  .ci-prof{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .ci-grade-pod{
+    display: flex; align-items: baseline; gap: 14px;
+    text-align: right;
+  }
+  .ci-grade-pod .gr{
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 56px;
+    letter-spacing: -0.025em;
+    line-height: 1;
+    color: var(--accent);
+  }
+  .ci-grade-pod .gr-meta{
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    text-align: right;
+  }
+  .ci-grade-pod .gr-meta b{ color: var(--fg-dim); font-weight: 600; }
+
+  .ci-stats{
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  .ci-stat{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 12px 14px;
+  }
+  .ci-stat .s-lab{
+    font-family: var(--mono); font-size: 9.5px; color: var(--muted);
+    letter-spacing: 0.16em; text-transform: uppercase;
+  }
+  .ci-stat .s-val{
+    font-family: var(--serif); font-weight: 500;
+    font-size: 26px; letter-spacing: -0.015em;
+    color: var(--fg); margin-top: 4px; line-height: 1;
+  }
+  .ci-stat .s-val.acc{ color: var(--accent); }
+  .ci-stat .s-val.warn{ color: var(--amber); }
+  .ci-stat .s-sub{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted-2); letter-spacing: 0.08em;
+    margin-top: 4px; text-transform: uppercase;
+  }
+
+  /* Concept ring — high-level semantic map */
+  .ci-concepts{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 16px 18px;
+  }
+  .ci-concepts h5{
+    margin: 0 0 12px; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.16em; text-transform: uppercase;
+    font-weight: 500;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .ci-concepts h5 b{ color: var(--fg); font-weight: 600; }
+  .concept-grid{
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px;
+  }
+  .concept{
+    border: 1px solid var(--line-2);
+    background: var(--bg-2);
+    padding: 10px 12px;
+    font-family: var(--body); font-size: 12px;
+    color: var(--fg-dim);
+    cursor: pointer;
+    position: relative;
+    transition: border-color .15s, background .15s;
+  }
+  .concept:hover{ border-color: var(--accent); background: var(--violet-tint); color: var(--accent); }
+  .concept small{
+    display: block; font-family: var(--mono); font-size: 9px;
+    color: var(--muted-2); margin-top: 4px;
+    letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .concept.mastered{ border-color: var(--accent); }
+  .concept.mastered small{ color: var(--accent); }
+  .concept.weak{
+    border-color: var(--red);
+    background: color-mix(in oklab, var(--red) 6%, var(--bg-2));
+    color: var(--red);
+  }
+  .concept.weak small{ color: var(--red); }
+  .concept.now{
+    border-color: var(--accent);
+    background: var(--violet-tint);
+    color: var(--accent);
+  }
+  .concept.now small{ color: var(--accent); }
+  .concept-strength{
+    position: absolute; left: 0; right: 0; bottom: 0;
+    height: 2px;
+    background: var(--accent);
+  }
+  .concept.weak .concept-strength{ background: var(--red); }
+  .concept.upcoming{ opacity: 0.55; }
+  .concept.upcoming small{ color: var(--muted-2); }
+
+  /* Course material */
+  .ci-material{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 14px 16px;
+  }
+  .ci-material h5{
+    margin: 0 0 10px; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.16em; text-transform: uppercase;
+    font-weight: 500;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .ci-material h5 b{ color: var(--fg); font-weight: 600; }
+  .mat-row{
+    display: grid; grid-template-columns: 22px 60px 1fr 70px 70px;
+    gap: 10px; align-items: center;
+    padding: 8px 0; border-bottom: 1px dashed var(--line);
+    font-size: 12px;
+  }
+  .mat-row:last-child{ border-bottom: none; }
+  .mat-row:hover{ background: var(--bg-2); }
+  .mat-row .m-ic{
+    width: 22px; height: 22px;
+    border: 1px solid var(--line-2);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+  }
+  .mat-row .m-type{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted); letter-spacing: 0.12em; text-transform: uppercase;
+  }
+  .mat-row .m-name{
+    color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mat-row .m-name b{ color: var(--fg); font-weight: 500; }
+  .mat-row .m-pages{
+    font-family: var(--mono); font-size: 9.5px; color: var(--muted-2);
+    text-align: right; letter-spacing: 0.06em;
+  }
+  .mat-row .m-status{
+    font-family: var(--mono); font-size: 9px;
+    text-align: right; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .mat-row .m-status.read{ color: var(--accent); }
+  .mat-row .m-status.due{ color: var(--amber); }
+
+  /* ============ EXPLORATION (concept doors, invitations) ============ */
+
+  /* compact header — no big grade-as-hero */
+  .ci-head-lite{
+    display: flex; flex-direction: column;
+    gap: 4px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ci-head-lite .ci-code{
+    font-family: var(--mono); font-size: 10.5px;
+    color: var(--accent); letter-spacing: 0.16em; font-weight: 700;
+  }
+  .ci-head-lite .ci-title{
+    font-family: var(--body);
+    font-weight: 700;
+    font-size: 24px;
+    letter-spacing: -0.012em;
+    line-height: 1.15;
+    color: var(--fg);
+    margin: 2px 0;
+  }
+  .ci-head-lite .ci-prof{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .ci-back{
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono);
+    font-size: 10px; color: var(--muted);
+    letter-spacing: 0.14em; text-transform: uppercase;
+    cursor: pointer;
+    margin-bottom: 14px;
+    width: max-content;
+  }
+  .ci-back:hover{ color: var(--accent); }
+
+  /* the big serif invitation */
+  .ci-invite{
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: 30px;
+    line-height: 1.28;
+    letter-spacing: -0.012em;
+    color: var(--fg);
+    max-width: 24ch;
+  }
+  .ci-invite em{
+    font-style: italic;
+    font-weight: 500;
+    color: var(--accent);
+  }
+  .ci-invite-sub{
+    font-family: var(--body);
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 10px;
+    max-width: 56ch;
+    line-height: 1.6;
+  }
+
+  /* concept doors — big, inviting, plain language */
+  .doors{
+    display: grid; grid-template-columns: repeat(2, 1fr);
+    gap: 14px;
+  }
+  @media (max-width: 1280px){ .doors{ grid-template-columns: 1fr; } }
+  .door{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 22px 24px 20px;
+    display: flex; flex-direction: column;
+    gap: 10px;
+    cursor: pointer;
+    position: relative;
+    transition: border-color .15s, background .15s, transform .15s;
+    text-decoration: none;
+  }
+  .door:hover{
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 4%, var(--panel));
+    transform: translateY(-1px);
+  }
+  .door .door-why{
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .door .door-why::before{
+    content: ""; width: 6px; height: 6px;
+    background: var(--accent); border-radius: 50%;
+    display: inline-block;
+  }
+  .door.weak .door-why{ color: var(--red); }
+  .door.weak .door-why::before{ background: var(--red); }
+  .door.now .door-why{ color: var(--accent); }
+  .door .door-name{
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 24px;
+    letter-spacing: -0.012em;
+    line-height: 1.18;
+    color: var(--fg);
+  }
+  .door .door-frame{
+    font-family: var(--body);
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--fg-dim);
+    text-wrap: pretty;
+  }
+  .door .door-open{
+    margin-top: 4px;
+    font-family: var(--mono); font-size: 10px;
+    color: var(--accent); letter-spacing: 0.16em; text-transform: uppercase;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .door .door-open::after{ content: "→"; font-size: 14px; }
+  .door.weak .door-open{ color: var(--red); }
+  .door.weak{ border-color: color-mix(in oklab, var(--red) 35%, var(--line)); }
+
+  /* secondary: smaller "you've also been exploring" row */
+  .ci-trail{
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .ci-trail h5{
+    margin: 0; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
+    font-weight: 500;
+  }
+  .trail-row{
+    display: flex; gap: 8px; flex-wrap: wrap;
+  }
+  .trail-chip{
+    display: inline-flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 7px 12px;
+    font-family: var(--body); font-size: 12.5px;
+    color: var(--fg-dim);
+    cursor: pointer;
+  }
+  .trail-chip:hover{
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--violet-tint);
+  }
+  .trail-chip small{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted-2); letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  /* footer note — what the database knows */
+  .ci-footnote{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.6;
+    border-top: 1px dashed var(--line);
+    padding-top: 16px;
+    max-width: 60ch;
+  }
+  .ci-footnote b{
+    color: var(--fg-dim);
+    font-weight: 500;
+    font-style: normal;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+  }
+
+  /* ============ THREADS RAIL (replaces workbench) ============ */
+  .threads{
+    border-right: 1px solid var(--line);
+    background: linear-gradient(to bottom, var(--panel) 0, var(--bg-2) 100%);
+    display: flex; flex-direction: column;
+    min-height: 0;
+    z-index: 3;
+    position: relative;
+  }
+  .threads::after{
+    content: ""; position: absolute; right: -1px; top: 0; bottom: 0; width: 1px;
+    background: linear-gradient(to bottom, transparent, var(--accent-dim) 35%, var(--accent-dim) 65%, transparent);
+    pointer-events: none;
+  }
+
+  .th-head{
+    padding: 14px 14px 12px;
+    border-bottom: 1px solid var(--accent);
+    display: flex; flex-direction: column;
+    gap: 10px;
+  }
+  .th-head h6{
+    margin: 0; font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted); font-weight: 500;
+  }
+  .th-search{
+    display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    padding: 7px 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+    cursor: text;
+  }
+  .th-search-prompt{ color: var(--accent); font-weight: 700; }
+  .th-search:hover{ border-color: var(--accent); color: var(--fg-dim); }
+
+  .th-list{
+    flex: 1; overflow-y: auto;
+    padding: 6px 6px 12px;
+    display: flex; flex-direction: column;
+    gap: 14px;
+  }
+  .th-section{
+    display: flex; flex-direction: column;
+    gap: 1px;
+  }
+  .th-section-h{
+    font-family: var(--mono);
+    font-size: 9px;
+    color: var(--muted-2);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    padding: 10px 12px 6px;
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .th-count{
+    color: var(--muted-2);
+    letter-spacing: 0.08em;
+    font-weight: 400;
+  }
+
+  .th-item{
+    display: grid; grid-template-columns: 22px 1fr;
+    gap: 10px; align-items: center;
+    padding: 7px 12px;
+    border-left: 2px solid transparent;
+    cursor: pointer;
+    transition: background .12s, border-color .12s, color .12s;
+    position: relative;
+  }
+  .th-item:hover{
+    background: var(--bg-2);
+  }
+  .th-item .th-ic{
+    width: 22px; text-align: center;
+    font-family: var(--mono); font-size: 13px;
+    color: var(--muted);
+  }
+  .th-item .th-name{
+    font-family: var(--body);
+    font-size: 13px;
+    color: var(--fg-dim);
+    font-weight: 500;
+    letter-spacing: -0.005em;
+    line-height: 1.2;
+    text-transform: lowercase;
+  }
+  .th-item .th-sub{
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--muted-2);
+    letter-spacing: 0.06em;
+    margin-top: 2px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .th-item.active{
+    background: var(--violet-tint);
+    border-left-color: var(--accent);
+  }
+  .th-item.active .th-name{ color: var(--accent); font-weight: 600; }
+  .th-item.active .th-ic{ color: var(--accent); }
+  .th-item.active .th-sub{ color: color-mix(in oklab, var(--accent) 60%, var(--muted)); }
+
+  /* concepts are smaller, italic for warmth */
+  .th-item.th-concept .th-name{
+    font-family: var(--serif);
+    font-style: italic;
+    font-weight: 400;
+    font-size: 14px;
+    text-transform: none;
+    color: var(--fg-dim);
+  }
+  .th-item.th-concept.active .th-name{ color: var(--accent); }
+  .th-item.th-concept .th-ic{ font-size: 9px; }
+  .th-item.th-concept.weak .th-ic{ color: var(--red); }
+
+  .th-foot{
+    border-top: 1px solid var(--line);
+    padding: 12px 14px;
+    display: flex; align-items: center; gap: 10px;
+    background: var(--bg-2);
+    cursor: text;
+  }
+  .th-foot:hover{ background: var(--violet-tint); }
+  .th-foot-prompt{
+    color: var(--accent); font-weight: 700;
+    font-family: var(--mono); font-size: 14px;
+  }
+  .th-foot-text{
+    font-family: var(--mono); font-size: 10.5px;
+    color: var(--muted); letter-spacing: 0.06em;
+  }
+
+  /* ============ TODAY (composed surface) ============ */
+  .view[data-view="today"] > .view-body{
+    padding: 0; gap: 0;
+  }
+  .today-wrap{
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    flex: 1;
+    min-height: 0;
+  }
+  @media (max-width: 980px){ .today-wrap{ grid-template-columns: 1fr; } }
+  .today-main{
+    overflow-y: auto;
+    padding: 32px 44px 48px;
+    display: flex; flex-direction: column;
+    gap: 28px;
+    min-width: 0; min-height: 0;
+  }
+  .today-stamp{
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+  .today-greeting{
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: 34px;
+    line-height: 1.22;
+    letter-spacing: -0.012em;
+    color: var(--fg);
+    max-width: 28ch;
+  }
+  .today-greeting em{
+    font-style: italic;
+    font-weight: 500;
+    color: var(--accent);
+  }
+  .today-frame{
+    font-family: var(--body);
+    font-size: 14px;
+    line-height: 1.65;
+    color: var(--fg-dim);
+    max-width: 64ch;
+    margin-top: -10px;
+  }
+  .today-frame b{ color: var(--fg); font-weight: 500; }
+
+  /* the one thing that matters most today */
+  .today-focus{
+    border: 1px solid var(--accent);
+    background: var(--panel);
+    border-left: 4px solid var(--accent);
+    padding: 22px 26px 24px;
+  }
+  .today-focus .tf-tag{
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--accent);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .today-focus .tf-name{
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 26px;
+    line-height: 1.18;
+    letter-spacing: -0.01em;
+    color: var(--fg);
+    margin-bottom: 8px;
+  }
+  .today-focus .tf-name em{ font-style: italic; color: var(--accent); }
+  .today-focus .tf-frame{
+    font-family: var(--body);
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--fg-dim);
+    text-wrap: pretty;
+  }
+  .today-focus .tf-actions{
+    display: flex; gap: 10px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+  }
+  .today-focus .tf-act{
+    border: 1px solid var(--line-2);
+    background: transparent;
+    padding: 8px 14px;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--fg-dim);
+    cursor: pointer;
+  }
+  .today-focus .tf-act:hover{ border-color: var(--accent); color: var(--accent); }
+  .today-focus .tf-act.primary{
+    background: var(--accent); border-color: var(--accent);
+    color: var(--accent-ink); font-weight: 700;
+  }
+
+  /* the rest of the day */
+  .today-rest h5{
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    font-weight: 500;
+    margin: 0 0 10px;
+  }
+  .today-row{
+    display: grid; grid-template-columns: 64px 1fr auto;
+    gap: 14px; align-items: baseline;
+    padding: 12px 0;
+    border-bottom: 1px dashed var(--line);
+  }
+  .today-row:last-child{ border-bottom: none; }
+  .today-row .tr-time{
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.06em;
+  }
+  .today-row .tr-name{
+    font-family: var(--body);
+    font-size: 14px;
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .today-row .tr-name small{
+    display: block; margin-top: 3px;
+    font-family: var(--body);
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .today-row .tr-kind{
+    font-family: var(--mono);
+    font-size: 9px;
+    color: var(--muted);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    border: 1px solid var(--line);
+    padding: 2px 7px;
+  }
+  .today-row .tr-kind.focus{ color: var(--accent); border-color: var(--accent); }
+  .today-row .tr-kind.class{ color: var(--fg-dim); }
+  .today-row .tr-kind.review{ color: var(--amber); border-color: var(--amber); }
+  .today-row .tr-kind.life{ color: var(--muted-2); }
+
+  .today-asks h5{
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    font-weight: 500;
+    margin: 0 0 10px;
+  }
+  .today-ask{
+    display: grid; grid-template-columns: 1fr auto;
+    gap: 18px; align-items: center;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    margin-bottom: 8px;
+  }
+  .today-ask .ta-q{
+    font-family: var(--serif);
+    font-size: 14.5px;
+    color: var(--fg);
+    line-height: 1.4;
+  }
+  .today-ask .ta-q small{
+    display: block; margin-top: 4px;
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase;
+  }
+  .today-ask .ta-acts{
+    display: flex; gap: 6px;
+  }
+  .today-ask .ta-act{
+    border: 1px solid var(--line-2);
+    padding: 5px 11px;
+    font-family: var(--mono); font-size: 9.5px;
+    letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .today-ask .ta-act:hover{ border-color: var(--accent); color: var(--accent); }
+  .today-ask .ta-act.yes{ background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 700; }
+
+  .today-footnote{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.6;
+    border-top: 1px dashed var(--line);
+    padding-top: 16px;
+    max-width: 64ch;
+  }
+  .today-footnote b{
+    color: var(--fg-dim);
+    font-weight: 500;
+    font-style: normal;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+  }
+
+  /* ============ THIS WEEK (annotated calendar) ============ */
+  .view[data-view="week"] > .view-body{ padding: 0; gap: 0; }
+  .week-wrap{
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    flex: 1; min-height: 0;
+  }
+  @media (max-width: 980px){ .week-wrap{ grid-template-columns: 1fr; } }
+  .week-main{
+    overflow-y: auto;
+    padding: 28px 36px 36px;
+    display: flex; flex-direction: column;
+    gap: 18px;
+    min-width: 0; min-height: 0;
+  }
+  .week-header{
+    display: flex; flex-direction: column; gap: 4px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .week-header h2{
+    font-family: var(--body);
+    font-weight: 700;
+    font-size: 26px;
+    letter-spacing: -0.012em;
+    color: var(--fg);
+    margin: 0;
+  }
+  .week-header .wh-sub{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .week-summary{
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.55;
+    color: var(--fg-dim);
+    max-width: 72ch;
+  }
+  .week-summary em{ font-style: italic; color: var(--accent); font-weight: 500; }
+
+  /* ============ CONCEPT DOSSIER ============ */
+  .view[data-view^="concept-"] > .view-body{ padding: 0; gap: 0; }
+  .concept-wrap{
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    flex: 1; min-height: 0;
+  }
+  @media (max-width: 980px){ .concept-wrap{ grid-template-columns: 1fr; } }
+  .concept-main{
+    overflow-y: auto;
+    padding: 32px 56px 48px;
+    display: flex; flex-direction: column;
+    gap: 28px;
+    min-width: 0; min-height: 0;
+  }
+  .concept-crumb{
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+  }
+  .concept-crumb .h{ color: var(--accent); }
+  .concept-name{
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 56px;
+    line-height: 1.04;
+    letter-spacing: -0.022em;
+    color: var(--fg);
+    margin: 0;
+    max-width: 18ch;
+  }
+  .concept-name em{
+    font-style: italic;
+    font-weight: 400;
+    color: var(--accent);
+  }
+  .concept-tagline{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 18px;
+    line-height: 1.5;
+    color: var(--muted);
+    max-width: 56ch;
+    margin-top: -10px;
+  }
+
+  .concept-section{
+    display: flex; flex-direction: column;
+    gap: 12px;
+    padding-top: 24px;
+    border-top: 1px solid var(--line);
+  }
+  .concept-section h5{
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--accent);
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    font-weight: 700;
+    margin: 0;
+  }
+  .concept-section p{
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.65;
+    color: var(--fg-dim);
+    max-width: 72ch;
+    margin: 0;
+  }
+  .concept-section p em{ color: var(--accent); font-style: italic; font-weight: 500; }
+  .concept-section p b{ color: var(--fg); font-weight: 500; font-style: normal; }
+  .concept-section .formula{
+    font-family: var(--mono);
+    font-size: 16px;
+    background: var(--bg-2);
+    border-left: 3px solid var(--accent);
+    padding: 14px 18px;
+    color: var(--fg);
+    line-height: 1.7;
+    letter-spacing: 0.02em;
+    margin: 8px 0;
+    max-width: 64ch;
+  }
+  .concept-section .formula b{ color: var(--accent); font-weight: 700; }
+  .concept-section blockquote{
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fg-dim);
+    border-left: 2px solid var(--line-2);
+    padding: 4px 16px;
+    margin: 0;
+    max-width: 64ch;
+  }
+  .concept-section blockquote footer{
+    font-family: var(--mono);
+    font-style: normal;
+    font-size: 9.5px;
+    color: var(--muted);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-top: 6px;
+  }
+  .concept-section .pin-row{
+    display: flex; flex-direction: column;
+    gap: 0;
+  }
+  .concept-section .pin{
+    display: grid; grid-template-columns: auto 1fr auto;
+    gap: 14px; align-items: baseline;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--line);
+  }
+  .concept-section .pin:last-child{ border-bottom: none; }
+  .concept-section .pin .pin-src{
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--accent);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    font-weight: 600;
+    min-width: 110px;
+  }
+  .concept-section .pin .pin-body{
+    font-family: var(--serif);
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: var(--fg-dim);
+  }
+  .concept-section .pin .pin-body b{ color: var(--fg); font-weight: 500; }
+  .concept-section .pin .pin-when{
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  /* "what to do next" — large clickable nudges */
+  .nudge-row{
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  @media (max-width: 1280px){ .nudge-row{ grid-template-columns: 1fr; } }
+  .nudge{
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 18px 20px;
+    cursor: pointer;
+    display: flex; flex-direction: column;
+    gap: 8px;
+    transition: border-color .12s, background .12s;
+  }
+  .nudge:hover{
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 4%, var(--panel));
+  }
+  .nudge .n-kind{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted); letter-spacing: 0.16em; text-transform: uppercase;
+  }
+  .nudge .n-name{
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 18px;
+    line-height: 1.25;
+    color: var(--fg);
+    letter-spacing: -0.005em;
+  }
+  .nudge .n-sub{
+    font-family: var(--body); font-size: 12.5px;
+    color: var(--muted); line-height: 1.5;
+  }
+  .nudge .n-go{
+    margin-top: auto;
+    font-family: var(--mono); font-size: 10px;
+    color: var(--accent); letter-spacing: 0.16em; text-transform: uppercase;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .nudge .n-go::after{ content: "→"; font-size: 14px; }
+
+
+  /* clickable cards */
+  .course-card{ cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+  .course-card:hover{
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .course-card .cc-open{
+    font-family: var(--mono); font-size: 9px;
+    color: var(--muted-2); letter-spacing: 0.16em;
+    text-transform: uppercase;
+    margin-top: 4px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .course-card:hover .cc-open{ color: var(--accent); }
+  .course-card .cc-open::after{ content: "→"; }
+
 </style>
 </head>
 <body>
@@ -2418,9 +3414,9 @@
   <header class="topbar">
     <div class="brand"><span class="dot"></span>DIO<span class="brand-tag">· FOR NYU · BETA</span></div>
     <div class="top-sep">/</div>
-    <div>workbench</div>
+    <div>semantic layer</div>
     <div class="top-sep">/</div>
-    <div id="screen-tag">awaiting</div>
+    <div id="screen-tag">today</div>
     <div class="top-meta">
       <div class="pill hide-sm">{{ (student.name or student.email).lower() }}</div>
       <div class="pill red hide-sm">{{ (student.domain or 'nyu').lower() }} · beta</div>
@@ -2434,360 +3430,335 @@
 
   <section class="stage">
 
-    <aside class="workbench">
-      <div class="wb-head">
-        <h6>// agents</h6>
-        <div class="ct"><b id="wb-count">0</b>/6 active</div>
-      </div>
-      <div class="wb-list" id="wb-list">
-        <div class="wb-agent" data-wb="email">
-          <div class="wb-g">@</div>
-          <div class="wb-meta">
-            <div class="wb-name">email</div>
-            <div class="wb-sub">unified inbox · your accounts</div>
-          </div>
-          <div class="wb-dot"></div>
-        </div>
-        <div class="wb-agent" data-wb="calendar">
-          <div class="wb-g">▦</div>
-          <div class="wb-meta">
-            <div class="wb-name">calendar</div>
-            <div class="wb-sub">schedule &amp; deadlines</div>
-          </div>
-          <div class="wb-dot"></div>
-        </div>
-        <div class="wb-agent" data-wb="course">
-          <div class="wb-g">▣</div>
-          <div class="wb-meta">
-            <div class="wb-name">course portal</div>
-            <div class="wb-sub">courses &amp; assignments</div>
-          </div>
-          <div class="wb-dot"></div>
-        </div>
-        <div class="wb-agent" data-wb="study">
-          <div class="wb-g">⊙</div>
-          <div class="wb-meta">
-            <div class="wb-name">study coach</div>
-            <div class="wb-sub">study tips &amp; planning</div>
-          </div>
-          <div class="wb-dot"></div>
-        </div>
-        <div class="wb-agent" data-wb="syllabus">
-          <div class="wb-g">☰</div>
-          <div class="wb-meta">
-            <div class="wb-name">syllabus</div>
-            <div class="wb-sub">prereqs &amp; course dag</div>
-          </div>
-          <div class="wb-dot"></div>
-        </div>
-        <div class="wb-agent" data-wb="dio">
-          <div class="wb-g">◇</div>
-          <div class="wb-meta">
-            <div class="wb-name">dio</div>
-            <div class="wb-sub">your study orchestrator</div>
-          </div>
-          <div class="wb-dot"></div>
+    <aside class="threads" id="threads">
+      <div class="th-head">
+        <h6>// threads</h6>
+        <div class="th-search">
+          <span class="th-search-prompt">/</span>
+          <span class="th-search-text">find a concept</span>
         </div>
       </div>
-      <div class="wb-foot idle" id="wb-foot">
-        <span class="wb-pulse"></span>
-        <span id="wb-foot-txt">orchestrator idle</span>
+
+      <div class="th-list" id="th-list">
+        <!-- Populated dynamically by /api/threads. Static sections below
+             are placeholders until the first fetch lands so the rail
+             doesn't pop in completely empty on cold loads. -->
+        <div class="th-section">
+          <div class="th-section-h">// orient</div>
+          <div class="th-item" data-th="today">
+            <div class="th-ic">●</div>
+            <div class="th-meta">
+              <div class="th-name">today</div>
+              <div class="th-sub">loading…</div>
+            </div>
+          </div>
+          <div class="th-item" data-th="week">
+            <div class="th-ic">▦</div>
+            <div class="th-meta">
+              <div class="th-name">this week</div>
+              <div class="th-sub">loading…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="th-foot">
+        <span class="th-foot-prompt">+</span>
+        <span class="th-foot-text">new thread · ask anything</span>
       </div>
     </aside>
 
     <div class="views" id="views">
 
-      <!-- ============== EMPTY (default) ============== -->
-      <div class="view-empty active" data-view="empty">
+      <!-- ============== EMPTY (fallback, rarely shown) ============== -->
+      <div class="view-empty" data-view="empty">
         <div class="empty-center">
           <div class="empty-wordmark">di<span class="glow">o</span></div>
           <div class="empty-prompt">
             <span class="ec-arrow">&larr;</span>
             <div>
-              <div class="empty-line">select an agent from the workbench</div>
-              <div class="empty-sub">a semantic study layer for your courses</div>
+              <div class="empty-line">pick a thread to begin</div>
+              <div class="empty-sub">a semantic study layer for nyu</div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- ============== EMAIL ============== -->
-      <div class="view" data-view="email" data-screen-label="email">
+      <!-- ============== TODAY (default landing) ============== -->
+      <div class="view active" data-view="today" data-screen-label="today">
         <div class="engage">
-          <div class="engage-glyph">@</div>
+          <div class="engage-glyph">&#9671;</div>
           <div class="engage-meta">
-            <div class="engage-name">email<span class="engage-status">&#9656; triaging</span></div>
-            <div class="engage-action"><b>47 unread &middot; 8 flagged</b> &middot; 4 deadlines extracted &middot; 2 professor threads</div>
+            <div class="engage-name">dio<span class="engage-status">&#9656; today's brief</span></div>
+            <div class="engage-action">composed at 06:00 &middot; reading across all 4 courses &middot; <b>1 thing matters most today</b></div>
           </div>
         </div>
         <div class="view-body">
-          <div class="view-head">
-            <h2>inbox<em>.</em></h2>
-            <div class="vh-sub">3 accounts &middot; synced 0:42 ago</div>
-          </div>
-          <div class="toolbar">
-            <span class="tb on">all &middot; 47</span>
-            <span class="tb">flagged &middot; 8</span>
-            <span class="tb">professors &middot; 4</span>
-            <span class="tb">deadlines &middot; 6</span>
-            <span class="tb">digests &middot; 12</span>
-            <span class="tb">handled &middot; 156</span>
-          </div>
-          <div class="vpanel" style="padding: 0;">
-            <div class="mail-row unread">
-              <div class="mr-flag">&#9733;</div>
-              <div class="mr-tag prof">prof</div>
-              <div class="mr-from">Prof. Carrasco</div>
-              <div class="mr-subj">re: midterm conflict<small>psych 25</small><small class="summary">approved to take it thursday 10am</small></div>
-              <div class="mr-time">8:14a</div>
+          <div class="today-wrap">
+            <div class="today-main">
+
+              <div class="today-stamp">tuesday &middot; september 08 &middot; week 3</div>
+              <h1 class="today-greeting">today, the work that matters is <em>modus tollens.</em></h1>
+              <p class="today-frame">
+                Pset 02 for <b>PHIL-UA 70</b> is due tonight at 23:59, and you got modus tollens wrong four times out of seven on pset 01 &mdash; same fallacy each time. If you fix that pattern today, the rest of pset 02 falls into place and you stop bleeding points on every future logic exam.
+              </p>
+
+              <div class="today-focus">
+                <div class="tf-tag">&#9670; one thing</div>
+                <div class="tf-name">spend 25 minutes inside <em>modus tollens</em></div>
+                <div class="tf-frame">
+                  Open the concept. We'll walk through where you flipped it on pset 01, drill five clean examples, then look at the three pset 02 problems that depend on it. By the time we close the thread, you'll feel the difference between <i>denying the antecedent</i> and <i>modus tollens</i> without thinking about it.
+                </div>
+                <div class="tf-actions">
+                  <button class="tf-act primary" data-th-jump="concept-modus-tollens">open the concept &rarr;</button>
+                  <button class="tf-act">later · 14:45 block</button>
+                  <button class="tf-act">show me the pset 01 mistakes</button>
+                </div>
+              </div>
+
+              <div class="today-rest">
+                <h5>// the rest of today</h5>
+                <div class="today-row">
+                  <div class="tr-time">09:00</div>
+                  <div class="tr-name">data 200 &middot; pandas lab pre-read<small>read 2.3&ndash;2.5 &middot; sketch lab outline</small></div>
+                  <div class="tr-kind focus">focus</div>
+                </div>
+                <div class="today-row">
+                  <div class="tr-time">11:00</div>
+                  <div class="tr-name">psych 25 &middot; cognitive neuroscience<small>silver 718 &middot; carrasco lecture 07: imaging</small></div>
+                  <div class="tr-kind class">class</div>
+                </div>
+                <div class="today-row">
+                  <div class="tr-time">12:30</div>
+                  <div class="tr-name">phil 70 &middot; logic<small>silver 207 &middot; field lecture: inference rules</small></div>
+                  <div class="tr-kind class">class</div>
+                </div>
+                <div class="today-row">
+                  <div class="tr-time">14:45</div>
+                  <div class="tr-name">modus tollens drill<small>scheduled by study coach &middot; 25 min</small></div>
+                  <div class="tr-kind focus">focus</div>
+                </div>
+                <div class="today-row">
+                  <div class="tr-time">16:00</div>
+                  <div class="tr-name">music 9 &middot; materials of music<small>silver 414 &middot; iverson lecture: baroque texture</small></div>
+                  <div class="tr-kind class">class</div>
+                </div>
+                <div class="today-row">
+                  <div class="tr-time">18:30</div>
+                  <div class="tr-name">cog 25 &middot; concept ladder<small>chapters 3 &amp; 4 &middot; visual + summary</small></div>
+                  <div class="tr-kind review">review</div>
+                </div>
+                <div class="today-row">
+                  <div class="tr-time">20:00</div>
+                  <div class="tr-name">cog 25 &middot; midterm sim<small>45 min &middot; mirrors fri exam &middot; closed book</small></div>
+                  <div class="tr-kind review">review</div>
+                </div>
+                <div class="today-row">
+                  <div class="tr-time">22:00</div>
+                  <div class="tr-name">submit pset 02 &middot; phil 70<small>after the modus tollens drill, this writes itself</small></div>
+                  <div class="tr-kind focus">submit</div>
+                </div>
+              </div>
+
+              <div class="today-asks">
+                <h5>// asks &middot; 2 decisions waiting</h5>
+                <div class="today-ask">
+                  <div class="ta-q">
+                    Your last response in <b>MUSIC-UA 9</b> dropped 3 points. Want me to add a weekly 90-min listening block?
+                    <small>study coach &middot; tied to rubric line "3+ period-specific features"</small>
+                  </div>
+                  <div class="ta-acts">
+                    <span class="ta-act yes">yes, add it</span>
+                    <span class="ta-act">not yet</span>
+                  </div>
+                </div>
+                <div class="today-ask">
+                  <div class="ta-q">
+                    Friday gym (17:00) overlaps with the <b>PSYCH-UA 25</b> mock exam I scheduled. Which one wins?
+                    <small>calendar &middot; conflict held since this morning</small>
+                  </div>
+                  <div class="ta-acts">
+                    <span class="ta-act">keep gym</span>
+                    <span class="ta-act">move gym</span>
+                    <span class="ta-act yes">move the mock</span>
+                  </div>
+                </div>
+              </div>
+
+              <p class="today-footnote">
+                I composed this morning's brief by reading across all 4 courses: <b>your gradebook</b>, <b>graded psets with GSI comments</b>, <b>this week's lecture transcripts</b>, your <b>calendar</b>, and the last <b>14 things you opened</b> in Dio. The one-thing recommendation is based on yield &mdash; modus tollens shows up in pset 02, the midterm, and <i>three</i> of Field's prior finals.
+              </p>
+
             </div>
-            <div class="mail-row unread">
-              <div class="mr-flag">&#9733;</div>
-              <div class="mr-tag due">due</div>
-              <div class="mr-from">DS-UA 112 staff</div>
-              <div class="mr-subj">lab 03 grading rubric posted<small class="summary">12 hrs to submit &middot; 4 of 5 sections done</small></div>
-              <div class="mr-time">7:51a</div>
+
+            <div class="chat-panel">
+              <div class="chat-head">
+                <div class="ch-glyph">&#9671;</div>
+                <div class="ch-name">
+                  dio
+                  <small>across all your courses</small>
+                </div>
+                <div class="ch-status">&#9656; live</div>
+              </div>
+              <div class="chat-body">
+                <div class="chat-msg agent">
+                  <div class="ch-from">dio &middot; 06:00</div>
+                  <div class="ch-bubble">
+                    Good morning. The most consequential thing you can do today is fix modus tollens before tonight's pset deadline. <b>I built your day around that</b> &mdash; the 14:45 block is sized for it. Everything else is on autopilot.
+                  </div>
+                  <div class="citations">
+                    <span class="cite">pset 01 &middot; phil 70</span>
+                    <span class="cite">pset 02 &middot; due 23:59</span>
+                  </div>
+                </div>
+                <div class="chat-msg user">
+                  <div class="ch-from">you &middot; 07:42</div>
+                  <div class="ch-bubble">what's the difference between today's one thing and a normal todo?</div>
+                </div>
+                <div class="chat-msg agent">
+                  <div class="ch-from">dio &middot; 07:42</div>
+                  <div class="ch-bubble">
+                    A todo is a task to finish. <b>The one thing is a concept to internalize</b> &mdash; once it clicks, it stops costing you points across <i>every</i> future logic exam, not just tonight's pset. That's why it's worth 25 minutes of real attention instead of just powering through pset 02.
+                  </div>
+                  <div class="citations">
+                    <span class="cite">modus tollens &middot; concept</span>
+                  </div>
+                </div>
+              </div>
+              <div class="chat-suggest">
+                <span class="cs-label">// or ask</span>
+                <span class="cs">why this concept and not another?</span>
+                <span class="cs">what am i likely to miss?</span>
+                <span class="cs">rebuild today around something else</span>
+              </div>
+              <div class="chat-input-bar">
+                <span class="cib-prompt">&gt;</span>
+                <span class="cib-text">ask anything &middot; answers cite your material<span class="cib-caret"></span></span>
+                <span class="cib-hint">return</span>
+              </div>
             </div>
-            <div class="mail-row unread">
-              <div class="mr-flag muted">&middot;</div>
-              <div class="mr-tag prof">prof</div>
-              <div class="mr-from">Prof. Field</div>
-              <div class="mr-subj">office hours moved to Silver 207<small class="summary">wed 4&ndash;5pm &middot; same week</small></div>
-              <div class="mr-time">yest</div>
-            </div>
-            <div class="mail-row unread">
-              <div class="mr-flag muted">&middot;</div>
-              <div class="mr-tag due">due</div>
-              <div class="mr-from">Gradescope</div>
-              <div class="mr-subj">PHIL-UA 70 pset 02 due 11:59pm<small class="summary">3 problems &middot; auto-flagged on calendar</small></div>
-              <div class="mr-time">yest</div>
-            </div>
-            <div class="mail-row">
-              <div class="mr-flag muted">&middot;</div>
-              <div class="mr-tag">event</div>
-              <div class="mr-from">HackNYU</div>
-              <div class="mr-subj">recruiting fair this friday<small class="summary">kimmel rosenthal pavilion &middot; 12&ndash;4pm</small></div>
-              <div class="mr-time">mon</div>
-            </div>
-            <div class="mail-row">
-              <div class="mr-flag muted">&middot;</div>
-              <div class="mr-tag">event</div>
-              <div class="mr-from">Library</div>
-              <div class="mr-subj">study room reservation confirmed<small class="summary">bobst 5n &middot; thursday 14:00&ndash;17:00</small></div>
-              <div class="mr-time">mon</div>
-            </div>
-            <div class="mail-row">
-              <div class="mr-flag muted">&middot;</div>
-              <div class="mr-tag">digest</div>
-              <div class="mr-from">Psych dept</div>
-              <div class="mr-subj">spring 2027 enrollment opens 10/15<small class="summary">syllabus agent already drafted candidates</small></div>
-              <div class="mr-time">mon</div>
-            </div>
-            <div class="mail-row">
-              <div class="mr-flag muted">&middot;</div>
-              <div class="mr-tag">digest</div>
-              <div class="mr-from">Brightspace</div>
-              <div class="mr-subj">7 announcements this week (digest)<small class="summary">4 grade postings &middot; 3 schedule changes</small></div>
-              <div class="mr-time">sun</div>
-            </div>
+
           </div>
         </div>
       </div>
 
-      <!-- ============== CALENDAR ============== -->
-      <div class="view" data-view="calendar" data-screen-label="calendar">
+      <!-- ============== THIS WEEK ============== -->
+      <div class="view" data-view="week" data-screen-label="this week">
         <div class="engage">
           <div class="engage-glyph">&#9638;</div>
           <div class="engage-meta">
-            <div class="engage-name">calendar<span class="engage-status">&#9656; writing to schedule</span></div>
-            <div class="engage-action"><span class="h">24 events created</span> &middot; 7 days planned &middot; committed to your week of <b>09.07&ndash;09.13</b></div>
+            <div class="engage-name">calendar<span class="engage-status">&#9656; week composed</span></div>
+            <div class="engage-action">3.5 hr/day study target &middot; sized to each course's next assessment &middot; protected life kept whole</div>
           </div>
         </div>
         <div class="view-body">
-          <div class="view-head">
-            <h2>week of 09.07<em>.</em></h2>
-            <div class="vh-sub">synced &middot; google cal &middot; ics export ready</div>
-          </div>
-          <div class="sched">
-            <div class="week">
-              <div class="week-head">
-                <div></div>
-                <div>MON<b>09.07</b></div>
-                <div>TUE<b>09.08</b></div>
-                <div>WED<b>09.09</b></div>
-                <div>THU<b>09.10</b></div>
-                <div>FRI<b>09.11</b></div>
-                <div>SAT<b>09.12</b></div>
-                <div>SUN<b>09.13</b></div>
+          <div class="week-wrap">
+            <div class="week-main">
+              <div class="week-header">
+                <h2>week of september 7</h2>
+                <div class="wh-sub">week 3 of 14 &middot; <span style="color: var(--accent);">midterm 1 in PSYCH-UA 25 lands friday</span></div>
               </div>
-              <div class="week-grid" id="weekGrid">
-                <div class="time-col" id="timeCol"></div>
-              </div>
-            </div>
-            <div class="sched-side">
-              <div class="sumcard acc">
-                <h5>// agent power</h5>
-                <div class="big">create</div>
-                <div class="sub">calendar can <b style="color:var(--accent)">write, move, and delete</b> events on your schedule. it announces every change.</div>
-              </div>
-              <div class="sumcard">
-                <h5>// calendar feed &middot; last 2.4s</h5>
-                <div class="cal-feed">
-                  <div class="cal-row"><span class="cal-time">+0.3s</span><span class="cal-mark">+</span><span class="cal-evt">PSYCH 25 &middot; MWF 11:00</span></div>
-                  <div class="cal-row"><span class="cal-time">+0.4s</span><span class="cal-mark">+</span><span class="cal-evt">DS-UA 112 &middot; MWF 14:00</span></div>
-                  <div class="cal-row"><span class="cal-time">+0.5s</span><span class="cal-mark">+</span><span class="cal-evt">PHIL-UA 70 &middot; TT 12:30</span></div>
-                  <div class="cal-row"><span class="cal-time">+1.1s</span><span class="cal-mark">+</span><span class="cal-evt">Focus &middot; phil 70 &middot; MON 15:25</span></div>
-                  <div class="cal-row"><span class="cal-time">+1.3s</span><span class="cal-mark">+</span><span class="cal-evt">Focus &middot; ds 112 &middot; TUE 09:00</span></div>
-                  <div class="cal-row"><span class="cal-time">+1.5s</span><span class="cal-mark">+</span><span class="cal-evt">Review &middot; psych 25 &middot; MON 19:00</span></div>
-                  <div class="cal-row"><span class="cal-time">+1.7s</span><span class="cal-mark">+</span><span class="cal-evt">Mock exam &middot; psych 25 &middot; FRI 15:25</span></div>
-                  <div class="cal-row mod"><span class="cal-time">+2.0s</span><span class="cal-mark">~</span><span class="cal-evt">Gym moved &rarr; MWF 17:00</span></div>
-                  <div class="cal-row"><span class="cal-time">+2.4s</span><span class="cal-mark">+</span><span class="cal-evt">Weekly review &middot; SAT 14:00</span></div>
+              <p class="week-summary">
+                This week is shaped by <em>friday's psych midterm</em> and <em>tonight's logic pset</em>. The big focus blocks (mon, tue, thu) protect deep work on logic and data. Wednesday afternoon is held open for a data lab. Saturday is reserved for the music listening response. <em>Sunday is yours.</em>
+              </p>
+              <div class="sched">
+                <div class="week">
+                  <div class="week-head">
+                    <div></div>
+                    <div>MON<b>09.07</b></div>
+                    <div>TUE<b>09.08</b></div>
+                    <div>WED<b>09.09</b></div>
+                    <div>THU<b>09.10</b></div>
+                    <div>FRI<b>09.11</b></div>
+                    <div>SAT<b>09.12</b></div>
+                    <div>SUN<b>09.13</b></div>
+                  </div>
+                  <div class="week-grid" id="weekGrid2">
+                    <div class="time-col" id="timeCol2"></div>
+                  </div>
                 </div>
               </div>
             </div>
+
+            <div class="chat-panel">
+              <div class="chat-head">
+                <div class="ch-glyph">&#9638;</div>
+                <div class="ch-name">
+                  calendar
+                  <small>the agent with the power to move blocks</small>
+                </div>
+                <div class="ch-status">&#9656; live</div>
+              </div>
+              <div class="chat-body">
+                <div class="chat-msg user">
+                  <div class="ch-from">you &middot; 07:50</div>
+                  <div class="ch-bubble">friday afternoon feels too tight. move the mock exam?</div>
+                </div>
+                <div class="chat-msg agent">
+                  <div class="ch-from">calendar &middot; 07:50</div>
+                  <div class="ch-bubble">
+                    Two options. (1) Move the mock to <b>thursday 18:30</b> &mdash; pushes your psych review to thursday morning. (2) Keep friday but cut the mock to 30 min and skip the post-mock review. I recommend (1) &mdash; thursday already has the focus pattern you score best on.
+                  </div>
+                  <div class="citations">
+                    <span class="cite">study coach &middot; focus pattern</span>
+                    <span class="cite">calendar &middot; fri conflicts</span>
+                  </div>
+                </div>
+                <div class="chat-msg user">
+                  <div class="ch-from">you &middot; 07:51</div>
+                  <div class="ch-bubble">option 1</div>
+                </div>
+                <div class="chat-msg agent">
+                  <div class="ch-from">calendar &middot; 07:51</div>
+                  <div class="ch-bubble">
+                    Done. Mock moved to <b>thu 18:30</b>. Psych review pushed earlier to thu 09:00. Friday gym is back on its usual 17:00 slot. <b>3 events updated</b>.
+                  </div>
+                  <div class="citations">
+                    <span class="cite">+ mock psych25 thu 18:30</span>
+                    <span class="cite">~ review psych25 thu 09:00</span>
+                    <span class="cite">+ gym fri 17:00</span>
+                  </div>
+                </div>
+              </div>
+              <div class="chat-suggest">
+                <span class="cs-label">// or ask</span>
+                <span class="cs">protect a 2-hour block tomorrow morning</span>
+                <span class="cs">why is wednesday so light?</span>
+                <span class="cs">when do i actually study best?</span>
+              </div>
+              <div class="chat-input-bar">
+                <span class="cib-prompt">&gt;</span>
+                <span class="cib-text">ask the calendar to do something<span class="cib-caret"></span></span>
+                <span class="cib-hint">return</span>
+              </div>
+            </div>
+
           </div>
         </div>
       </div>
 
-      <!-- ============== COURSE PORTAL ============== -->
-      <div class="view" data-view="course" data-screen-label="course portal">
-        <div class="engage">
-          <div class="engage-glyph">&#9635;</div>
+
+      <!-- ============== COURSE DETAIL (populated dynamically per click) ============== -->
+      <div class="view" data-view="course-detail" data-screen-label="course">
+        <div class="engage" id="cd-engage">
+          <div class="engage-glyph">▣</div>
           <div class="engage-meta">
-            <div class="engage-name">course portal<span class="engage-status">&#9656; watching</span></div>
-            <div class="engage-action">brightspace &middot; albert &middot; gradescope &middot; <b>4 courses</b> &middot; 2 grade deltas posted today</div>
+            <div class="engage-name" id="cd-engage-name">course<span class="engage-status">▸ semantic layer</span></div>
+            <div class="engage-action" id="cd-engage-action">your readings, notes, psets, and lectures · all in the conversation · ask anything</div>
           </div>
         </div>
-        <div class="view-body">
-          <div class="view-head">
-            <h2>your courses<em>.</em></h2>
-            <div class="vh-sub">term: fa26 &middot; 14 units</div>
-          </div>
-          <div class="cols4">
-            <div class="course-card">
-              <div class="cc-code">PSYCH-UA 25</div>
-              <div class="cc-name">Cognitive Neuroscience</div>
-              <div class="cc-grade">
-                <div class="gr">A&minus;</div>
-                <div>
-                  <div class="gr-sub">course avg <b>B</b></div>
-                  <div class="gr-sub" style="margin-top:2px;">trend <b style="color:var(--accent)">&uarr; 4 pts</b></div>
-                </div>
-              </div>
-              <div class="cc-next"><b>Midterm 1</b><br/>chapters 1&ndash;5 &middot; multiple choice + short answer</div>
-              <div class="cc-due">due fri 09.11 &middot; 15:25</div>
-            </div>
-            <div class="course-card">
-              <div class="cc-code">PHIL-UA 70</div>
-              <div class="cc-name">Logic</div>
-              <div class="cc-grade">
-                <div class="gr warn">B+</div>
-                <div>
-                  <div class="gr-sub">course avg <b>B&minus;</b></div>
-                  <div class="gr-sub" style="margin-top:2px;">trend <b style="color:var(--amber)">&rarr; flat</b></div>
-                </div>
-              </div>
-              <div class="cc-next"><b>Problem set 02</b><br/>proofs in first-order logic &middot; 3 problems</div>
-              <div class="cc-due">due tonight &middot; 23:59</div>
-            </div>
-            <div class="course-card">
-              <div class="cc-code">DS-UA 112</div>
-              <div class="cc-name">Foundations of Data Science</div>
-              <div class="cc-grade">
-                <div class="gr">A</div>
-                <div>
-                  <div class="gr-sub">course avg <b>B+</b></div>
-                  <div class="gr-sub" style="margin-top:2px;">trend <b style="color:var(--accent)">&uarr; 2 pts</b></div>
-                </div>
-              </div>
-              <div class="cc-next"><b>Lab 03</b><br/>pandas &middot; group-by &middot; transformation</div>
-              <div class="cc-due">due wed 09.09 &middot; 23:59</div>
-            </div>
-            <div class="course-card">
-              <div class="cc-code">MUSIC-UA 9</div>
-              <div class="cc-name">Materials of Music</div>
-              <div class="cc-grade">
-                <div class="gr warn">B</div>
-                <div>
-                  <div class="gr-sub">course avg <b>B+</b></div>
-                  <div class="gr-sub" style="margin-top:2px;">trend <b style="color:var(--amber)">&darr; 3 pts</b></div>
-                </div>
-              </div>
-              <div class="cc-next"><b>Listening response 02</b><br/>baroque &middot; bach BWV 1048 &middot; 500 words</div>
-              <div class="cc-due">due sat 09.12 &middot; 23:59</div>
-            </div>
-          </div>
-          <div class="vpanel">
-            <h5><span>// recent activity</span><b>14 events this week</b></h5>
-            <div class="activity-row"><div class="ar-agent">ds-ua 112</div><div class="ar-glyph">+</div><div class="ar-text">grade posted: <b>Lab 02 &middot; 47/50</b> (A)</div><div class="ar-time">3h ago</div></div>
-            <div class="activity-row"><div class="ar-agent">psych 25</div><div class="ar-glyph">~</div><div class="ar-text">midterm location <b>changed to Silver 718</b></div><div class="ar-time">6h ago</div></div>
-            <div class="activity-row"><div class="ar-agent">phil-ua 70</div><div class="ar-glyph">+</div><div class="ar-text">new resource: <b>practice problems set B</b></div><div class="ar-time">yest</div></div>
-            <div class="activity-row"><div class="ar-agent">music-ua 9</div><div class="ar-glyph">+</div><div class="ar-text">grade posted: <b>Listening 01 &middot; 78/100</b> (B)</div><div class="ar-time">yest</div></div>
-            <div class="activity-row"><div class="ar-agent">ds-ua 112</div><div class="ar-glyph">~</div><div class="ar-text">lab 03 due date <b>pushed +24h</b></div><div class="ar-time">2d</div></div>
-          </div>
+        <div class="view-body" id="cd-body">
+          <div class="em-loading">select a course thread to open it</div>
         </div>
       </div>
 
-
-      <!-- ============== STUDY COACH ============== -->
-      <div class="view" data-view="study" data-screen-label="study coach">
-        <div class="engage">
-          <div class="engage-glyph">&#8857;</div>
-          <div class="engage-meta">
-            <div class="engage-name">study coach<span class="engage-status">&#9656; planning today</span></div>
-            <div class="engage-action"><b>3.5 hr</b> proposed &middot; 4 blocks &middot; 19 spaced-rep cards due</div>
-          </div>
-        </div>
-        <div class="view-body">
-          <div class="view-head">
-            <h2>today<em>.</em></h2>
-            <div class="vh-sub">tuesday 09.08 &middot; coach v3.2</div>
-          </div>
-          <div class="cols2">
-            <div class="vpanel">
-              <h5><span>// proposed plan</span><b>3.5 hr</b></h5>
-              <div class="plan-block">
-                <div class="pb-time">09:00<small>focus</small></div>
-                <div class="pb-name">ds 112 &middot; pandas lab pre-read<small>read 2.3&ndash;2.5 &middot; sketch lab outline</small></div>
-                <div class="pb-load">load<b>0.7</b></div>
-              </div>
-              <div class="plan-block">
-                <div class="pb-time">15:00<small>focus</small></div>
-                <div class="pb-name">phil 70 &middot; proof set 03 (work)<small>start with problem 2 &middot; stuck-point logged</small></div>
-                <div class="pb-load">load<b>0.9</b></div>
-              </div>
-              <div class="plan-block review">
-                <div class="pb-time">18:30<small>review</small></div>
-                <div class="pb-name">psych 25 &middot; concept ladder<small>chapters 3 &amp; 4 &middot; visual + summary</small></div>
-                <div class="pb-load">load<b>0.4</b></div>
-              </div>
-              <div class="plan-block exam">
-                <div class="pb-time">20:00<small>mock exam</small></div>
-                <div class="pb-name">psych 25 &middot; midterm sim<small>45 min &middot; mirrors fri exam &middot; closed book</small></div>
-                <div class="pb-load">load<b>0.8</b></div>
-              </div>
-            </div>
-            <div class="vpanel">
-              <h5><span>// spaced rep queue</span><b>19 cards</b></h5>
-              <div class="sr-card"><div class="sr-q">what does the Stroop effect demonstrate?<small>psych 25 &middot; ch 3</small></div><div class="sr-due now">due now</div></div>
-              <div class="sr-card"><div class="sr-q">define modus tollens<small>phil-ua 70 &middot; ch 2</small></div><div class="sr-due now">due now</div></div>
-              <div class="sr-card"><div class="sr-q">pandas: difference between .loc and .iloc<small>ds-ua 112 &middot; ch 4</small></div><div class="sr-due">+2h</div></div>
-              <div class="sr-card"><div class="sr-q">name the four lobes of the cerebral cortex<small>psych 25 &middot; ch 2</small></div><div class="sr-due">+4h</div></div>
-              <div class="sr-card"><div class="sr-q">truth table for biconditional<small>phil-ua 70 &middot; ch 1</small></div><div class="sr-due late">overdue 1d</div></div>
-              <div class="sr-card"><div class="sr-q">baroque vs classical &middot; key differences<small>music-ua 9 &middot; ch 4</small></div><div class="sr-due">tomorrow</div></div>
-              <div class="sr-card"><div class="sr-q">pandas groupby aggregation patterns<small>ds-ua 112 &middot; ch 5</small></div><div class="sr-due">tomorrow</div></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- ============== SYLLABUS ============== -->
+      <!-- ============== SYLLABUS (populated dynamically) ============== -->
       <div class="view" data-view="syllabus" data-screen-label="syllabus">
         <div class="engage" id="syl-engage">
           <div class="engage-glyph">&#9776;</div>
           <div class="engage-meta">
             <div class="engage-name" id="syl-engage-name">syllabus<span class="engage-status">&#9656; reading</span></div>
-            <div class="engage-action" id="syl-engage-action">grounded chat against your real syllabi &middot; loading…</div>
+            <div class="engage-action" id="syl-engage-action">grounded chat against your real syllabi · loading…</div>
           </div>
         </div>
         <div class="view-body">
@@ -2795,33 +3766,23 @@
             <h2>syllabus<em>.</em></h2>
             <div class="vh-sub" id="syl-vh-sub">choose a course</div>
           </div>
-          <!-- Syllabus picker — one tab per ingested syllabus -->
           <div class="syl-tabs" id="syl-tabs">
             <span class="em-loading" style="padding:0; font-size:11px;">loading syllabi…</span>
           </div>
           <div class="pdf-chat" id="syl-pdf-chat" hidden>
-
-            <!-- PDF / extracted-text viewer (populated dynamically) -->
             <div class="pdf-viewer">
               <div class="pdf-chrome">
                 <span class="pdf-file" id="syl-pdf-file"><b>&#9783;</b> …</span>
-                <div class="pdf-pages" id="syl-pdf-pages">
-                  <span id="syl-chunks">…</span>
-                </div>
+                <div class="pdf-pages" id="syl-pdf-pages"><span id="syl-chunks">…</span></div>
               </div>
               <div class="pdf-stage" id="syl-pdf-stage">
                 <div class="em-loading">loading syllabus text…</div>
               </div>
             </div>
-
-            <!-- Chat panel (populated dynamically) -->
             <div class="chat-panel">
               <div class="chat-head">
                 <div class="ch-glyph">&#9776;</div>
-                <div class="ch-name">
-                  <span id="syl-chat-course">syllabus</span>
-                  <small id="syl-chat-sub">grounded in your document</small>
-                </div>
+                <div class="ch-name"><span id="syl-chat-course">syllabus</span><small id="syl-chat-sub">grounded in your document</small></div>
                 <div class="ch-status">&#9656; live</div>
               </div>
               <div class="chat-body" id="syl-chat-body"></div>
@@ -2834,82 +3795,32 @@
               </div>
               <form class="chat-input-bar" id="syl-chat-form" style="cursor:text;">
                 <span class="cib-prompt">&gt;</span>
-                <input id="syl-chat-input" type="text" placeholder="ask anything about this syllabus · answers cite the document" autocomplete="off"
+                <input id="syl-chat-input" type="text" placeholder="ask anything about this syllabus" autocomplete="off"
                        style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
                 <span class="cib-hint">return</span>
               </form>
             </div>
-
           </div>
-
-          <!-- Empty / no-syllabus-available message -->
           <div class="em-loading" id="syl-empty" hidden style="padding:32px 18px;">
             No syllabi have been ingested for your enrolled courses yet.
           </div>
-
         </div>
       </div>
 
-      <!-- ============== COURSE DETAIL (populated dynamically) ============== -->
-      <div class="view" data-view="course-detail" data-screen-label="course intelligence">
-        <div class="engage" id="cd-engage">
-          <div class="engage-glyph">&#9635;</div>
+      <!-- ============== CONCEPT DETAIL (populated dynamically per click) ============== -->
+      <div class="view" data-view="concept-detail" data-screen-label="concept">
+        <div class="engage" id="cn-engage">
+          <div class="engage-glyph">○</div>
           <div class="engage-meta">
-            <div class="engage-name" id="cd-engage-name">course intelligence<span class="engage-status">&#9656; semantic layer</span></div>
-            <div class="engage-action" id="cd-engage-action">your readings, notes, psets, and lectures &middot; all in the conversation &middot; ask anything</div>
+            <div class="engage-name" id="cn-engage-name">concept<span class="engage-status">▸ concept</span></div>
+            <div class="engage-action" id="cn-engage-action">grounded in your readings, notes, and graded work</div>
           </div>
         </div>
-        <div class="view-body" id="cd-body">
-          <div class="em-loading">select a course to open its semantic layer</div>
+        <div class="view-body" id="cn-body">
+          <div class="em-loading">select a concept thread to open it</div>
         </div>
       </div>
 
-      <!-- ============== DIO ============== -->
-      <div class="view" data-view="dio" data-screen-label="dio">
-        <div class="engage">
-          <div class="engage-glyph">&#9671;</div>
-          <div class="engage-meta">
-            <div class="engage-name">dio<span class="engage-status">&#9656; orchestrating</span></div>
-            <div class="engage-action"><b>7 of 6 agents online</b> &middot; routing table built &middot; ask me anything or jump to an agent</div>
-          </div>
-        </div>
-        <div class="view-body">
-          <div class="view-head">
-            <h2>good morning, {{ (student.name or 'student').split(' ')[0].lower() }}<em>.</em></h2>
-            <div class="vh-sub">tuesday 09.08 &middot; brief composed at 06:00</div>
-          </div>
-          <div class="brief-card">
-            <div class="b-greeting">today, the work that matters is <em>phil 70 pset 02.</em></div>
-            <div class="b-line"><span class="src">phil</span>it's due tonight at 23:59. you got modus tollens wrong on pset 01, so the coach put a 15-min drill before your focus block.</div>
-            <div class="b-line"><span class="src">cog</span>midterm is <span class="h">friday</span>. mock exam booked tonight at 20:00 &mdash; you've never failed one after a mock, fyi.</div>
-            <div class="b-line"><span class="src">data</span>lab 03 was pushed to wednesday. i moved your wednesday focus block to thursday morning to match.</div>
-            <div class="b-line"><span class="src">email</span>carrasco approved your midterm conflict &mdash; you're taking it thursday 10am instead of friday. calendar adjusted.</div>
-          </div>
-          <div class="cols2">
-            <div class="vpanel">
-              <h5><span>// cross-agent activity</span><b>last 6 hours</b></h5>
-              <div class="activity-row"><div class="ar-agent">calendar</div><div class="ar-glyph">&#9638;</div><div class="ar-text">moved <b>ds 112 focus</b> wed &rarr; thu 09:00</div><div class="ar-time">0:42</div></div>
-              <div class="activity-row"><div class="ar-agent">email</div><div class="ar-glyph">@</div><div class="ar-text">flagged <b>Carrasco: midterm conflict approved</b></div><div class="ar-time">0:54</div></div>
-              <div class="activity-row"><div class="ar-agent">course portal</div><div class="ar-glyph">&#9635;</div><div class="ar-text">ds 112 lab 02 graded: <b>47/50 (A)</b></div><div class="ar-time">3h</div></div>
-              <div class="activity-row"><div class="ar-agent">study coach</div><div class="ar-glyph">&#8857;</div><div class="ar-text">scheduled <b>modus tollens drill</b> 14:45</div><div class="ar-time">3h</div></div>
-              <div class="activity-row"><div class="ar-agent">syllabus</div><div class="ar-glyph">&#9776;</div><div class="ar-text">indexed <b>DeMorgan's</b> as weak link from pset 01</div><div class="ar-time">4h</div></div>
-            </div>
-            <div class="vpanel">
-              <h5><span>// asks waiting for you</span><b>3 decisions</b></h5>
-              <div class="activity-row"><div class="ar-agent">course portal</div><div class="ar-glyph">?</div><div class="ar-text"><b>music-ua 9</b> dropped 3 pts &middot; coach wants to add 2hr/wk</div><div class="ar-time">decide</div></div>
-              <div class="activity-row"><div class="ar-agent">calendar</div><div class="ar-glyph">?</div><div class="ar-text">friday gym vs cog mock exam conflict &middot; pick one</div><div class="ar-time">decide</div></div>
-              <div class="activity-row"><div class="ar-agent">email</div><div class="ar-glyph">?</div><div class="ar-text">2 RSVPs for the cal hacks fair &middot; auto-decline?</div><div class="ar-time">decide</div></div>
-              <div class="activity-row"><div class="ar-agent">email</div><div class="ar-glyph">&#10003;</div><div class="ar-text">8 routine threads &middot; <b>handled silently</b></div><div class="ar-time">done</div></div>
-              <div class="activity-row"><div class="ar-agent">syllabus</div><div class="ar-glyph">&#10003;</div><div class="ar-text">re-indexed psych 25 ch 4 &middot; <b>3 new concepts</b></div><div class="ar-time">done</div></div>
-            </div>
-          </div>
-          <div class="chat-input">
-            <span class="ci-prompt">&gt;</span>
-            <span class="ci-text">ask dio anything &middot; or type <b style="color:var(--fg-dim)">/calendar</b>, <b style="color:var(--fg-dim)">/study</b>, <b style="color:var(--fg-dim)">/syllabus</b> to jump to an agent<span class="ci-caret"></span></span>
-            <span class="ci-hint">return</span>
-          </div>
-        </div>
-      </div>
 
     </div>
   </section>
@@ -2917,9 +3828,9 @@
   <footer class="botbar">
     <div>// dio &middot; semantic study layer for nyu</div>
     <div class="top-sep">/</div>
-    <div id="agent-status">no agent selected</div>
+    <div id="agent-status">thread: today</div>
     <div class="controls">
-      <span class="mute">6 agents online</span>
+      <span class="mute">4 courses · 4 concepts open</span>
     </div>
   </footer>
 
@@ -2946,11 +3857,41 @@
   })();
 </script>
 <script>
+  // ============= v5 semantic-layer wiring =============
+  // Common helpers shared by every IIFE below — kept on window so the
+  // per-view modules don't depend on each other's scope.
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function parseCode(raw){
+    if (!raw) return '';
+    const m = raw.match(/([A-Z]{2,6}-[A-Z]{2})_(\d+)/);
+    return m ? `${m[1]} ${m[2]}` : raw;
+  }
+  function nowHM(){
+    const d = new Date();
+    return d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(' ', '').toLowerCase();
+  }
+  function chatBubbleHtml(role, fromLabel, html, citations){
+    const cites = (citations || []).slice(0, 4).map(c => {
+      const preview = (c.preview || '').slice(0, 240);
+      const label = c.title ? esc(c.title.slice(0, 38)) : `chunk ${esc((c.chunk_id || '').slice(-6) || '?')}`;
+      return `<span class="cite" data-cite-preview="${esc(preview)}" title="${esc(preview)}">${label}</span>`;
+    }).join('');
+    return `
+      <div class="chat-msg ${role}">
+        <div class="ch-from">${esc(fromLabel)}</div>
+        <div class="ch-bubble">${html}</div>
+        ${cites ? `<div class="citations">${cites}</div>` : ''}
+      </div>`;
+  }
+  window.dio = window.dio || { active: { kind: null, id: null } };
+
   // --- day rhythm clock cells ---
   (function buildClock(){
     const el = document.getElementById('clock');
     if(!el) return;
-    // 0..23 hours; pattern: sleep 0-6, focus 7-9, work 10-12, focus 14-16, work 17-18, sleep 22-23
     const map = ['sleep','sleep','sleep','sleep','sleep','sleep','sleep',
                  'focus','focus','focus',
                  'work','work','work',
@@ -2965,10 +3906,10 @@
   })();
 
   // --- week grid (time col + 7 day cols with events) ---
-  (function buildWeek(){
-    const grid = document.getElementById('weekGrid');
+  function makeWeekGrid(gridId, timeColId){
+    const grid = document.getElementById(gridId);
     if(!grid) return;
-    const tc = document.getElementById('timeCol');
+    const tc = document.getElementById(timeColId);
     const startH = 8, endH = 22; // 14 rows
     for(let h = startH; h < endH; h++){
       const s = document.createElement('span');
@@ -3026,1342 +3967,413 @@
       });
       grid.appendChild(col);
     }
-  })();
-
-  // --- navigation: workbench clicks switch views ---
-  (function nav(){
-    const views = Array.from(document.querySelectorAll('.view, .view-empty'));
-    const wbItems = Array.from(document.querySelectorAll('.wb-agent'));
-    const screenTag = document.getElementById('screen-tag');
-    const agentStatus = document.getElementById('agent-status');
-    const wbCount = document.getElementById('wb-count');
-    const wbFoot = document.getElementById('wb-foot');
-    const wbFootTxt = document.getElementById('wb-foot-txt');
-
-    // all 6 agents stay active in the workbench (we're not in onboarding anymore)
-    wbItems.forEach(el => el.classList.add('active'));
-    if (wbCount) wbCount.textContent = '6';
-    if (wbFoot) wbFoot.classList.remove('idle');
-    if (wbFootTxt) wbFootTxt.textContent = 'all agents online';
-
-    const agentLabels = {
-      email: 'email',
-      calendar: 'calendar',
-      course: 'course portal',
-      study: 'study coach',
-      syllabus: 'syllabus',
-      dio: 'dio',
-    };
-
-    function select(id){
-      // id may be 'empty' or one of the agent ids
-      views.forEach(v => v.classList.toggle('active', v.dataset.view === id));
-      wbItems.forEach(el => el.classList.toggle('selected', el.dataset.wb === id));
-      const label = agentLabels[id] || 'awaiting';
-      if (screenTag) screenTag.textContent = label;
-      if (agentStatus){
-        agentStatus.textContent = id === 'empty'
-          ? 'no agent selected'
-          : 'engaged: ' + label;
-      }
-    }
-
-    wbItems.forEach(el => {
-      el.addEventListener('click', () => select(el.dataset.wb));
-    });
-
-    // start on the dio overview by default for signed-in users
-    select('dio');
-
-    // expose for cross-script wiring (email agent listens for selection)
-    window.__dioSelect = select;
-
-    // Esc to clear selection
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') select('empty');
-    });
-  })();
-</script>
-
-<style>
-  /* email row interactivity */
-  .mail-row{ cursor: pointer; user-select: none; }
-  .mail-row:hover{ background: var(--accent-tint); }
-
-  /* connect-inbox CTA */
-  .inbox-cta{
-    text-align: center; padding: 36px 22px; max-width: 540px; margin: 0 auto;
   }
-  .inbox-cta .ic-tag{
-    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.16em;
-    text-transform: uppercase; color: var(--muted); margin-bottom: 14px;
-  }
-  .inbox-cta .ic-line{
-    font-size: 14px; color: var(--fg-dim); line-height: 1.6; margin-bottom: 22px;
-  }
-  .inbox-cta .ic-btns{ display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  makeWeekGrid('weekGrid', 'timeCol');
+  makeWeekGrid('weekGrid2', 'timeCol2');
 
-  /* email detail modal */
-  .em-modal{
-    position: fixed; inset: 0; z-index: 200;
-    display: none; align-items: stretch; justify-content: center;
-    background: color-mix(in oklab, var(--bg) 60%, black);
-    backdrop-filter: blur(3px);
-  }
-  .em-modal.open{ display: flex; }
-  .em-modal .em-card{
-    width: min(1100px, 92vw); height: min(820px, 92vh);
-    margin: auto;
-    background: var(--panel); border: 1px solid var(--line);
-    box-shadow: 0 24px 60px rgba(0,0,0,0.35);
-    display: grid; grid-template-rows: auto 1fr auto;
-    overflow: hidden;
-  }
-  .em-modal .em-head{
-    padding: 14px 18px; border-bottom: 1px solid var(--line);
-    display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center;
-  }
-  .em-modal .em-head .em-subj{
-    font-size: 18px; font-weight: 500; color: var(--fg);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .em-modal .em-head .em-meta{
-    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em;
-    color: var(--muted); text-transform: uppercase; margin-top: 4px;
-  }
-  .em-modal .em-head .em-meta b{ color: var(--accent); font-weight: 600; }
-  .em-modal .em-close{
-    border: 1px solid var(--line-2); background: transparent;
-    width: 30px; height: 30px; cursor: pointer; color: var(--muted);
-    font-family: var(--mono); font-size: 16px;
-  }
-  .em-modal .em-close:hover{ color: var(--accent); border-color: var(--accent); }
-
-  .em-modal .em-body{
-    overflow: auto; padding: 18px 22px; display: grid;
-    grid-template-columns: 1.2fr 1fr; gap: 22px; min-height: 0;
-  }
-  .em-modal .em-orig{
-    border: 1px solid var(--line); padding: 16px 18px; background: var(--bg-2);
-    overflow: auto; min-height: 0;
-  }
-  .em-modal .em-orig h5{
-    margin: 0 0 8px; font-family: var(--mono); font-size: 10px;
-    letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase;
-    font-weight: 500;
-  }
-  .em-modal .em-orig .em-from{
-    font-size: 13px; color: var(--fg); margin-bottom: 6px;
-  }
-  .em-modal .em-orig .em-from small{
-    display: block; font-family: var(--mono); font-size: 10px; color: var(--muted);
-    margin-top: 2px;
-  }
-  .em-modal .em-orig .em-text{
-    margin-top: 12px;
-    font-size: 13px; color: var(--fg-dim); line-height: 1.6;
-    white-space: pre-wrap; word-wrap: break-word;
-  }
-  .em-modal .em-atts{ margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; }
-  .em-modal .em-att{
-    border: 1px solid var(--line-2); padding: 5px 10px;
-    font-family: var(--mono); font-size: 10.5px; color: var(--fg-dim);
-    letter-spacing: 0.04em; text-decoration: none;
-    display: inline-flex; align-items: center; gap: 6px;
-  }
-  .em-modal .em-att:hover{ border-color: var(--accent); color: var(--accent); }
-  .em-modal .em-att .em-att-emb{
-    font-size: 9px; letter-spacing: 0.14em; color: var(--accent);
-    text-transform: uppercase;
-  }
-
-  .em-modal .em-compose{
-    display: flex; flex-direction: column; min-height: 0;
-  }
-  .em-modal .em-compose h5{
-    margin: 0 0 10px; font-family: var(--mono); font-size: 10px;
-    letter-spacing: 0.14em; color: var(--muted); text-transform: uppercase;
-    font-weight: 500;
-    display: flex; align-items: center; justify-content: space-between;
-  }
-  .em-modal .em-draft-status{
-    font-family: var(--mono); font-size: 9.5px; color: var(--accent);
-    letter-spacing: 0.12em;
-  }
-  .em-modal textarea.em-reply{
-    flex: 1; resize: none; min-height: 0;
-    border: 1px solid var(--line); background: var(--bg-2);
-    padding: 14px 16px; font-family: var(--body); font-size: 13.5px;
-    line-height: 1.6; color: var(--fg); border-radius: 0;
-    outline: none;
-  }
-  .em-modal textarea.em-reply:focus{ border-color: var(--accent); }
-  .em-modal .em-foot{
-    border-top: 1px solid var(--line); padding: 12px 18px;
-    display: flex; align-items: center; gap: 12px; justify-content: flex-end;
-  }
-  .em-modal .em-foot .em-error{
-    margin-right: auto; color: var(--red); font-family: var(--mono);
-    font-size: 11px; letter-spacing: 0.05em;
-  }
-
-  .em-loading, .em-empty-msg{
-    padding: 28px; text-align: center; color: var(--muted);
-    font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-</style>
-
-<script>
-  // ============= Email agent: list + click-to-reply =============
-  (function emailAgent(){
-    const view = document.querySelector('.view[data-view="email"]');
-    if (!view) return;
-    const panel = view.querySelector('.vpanel');
-    const toolbar = view.querySelector('.toolbar');
-    const engageAction = view.querySelector('.engage-action');
-    const viewSub = view.querySelector('.view-head .vh-sub');
-    const studentDomain = {{ ((student.domain or student.email.split('@')[-1] or 'nyu.edu') | tojson) }};
-
-    let loaded = false;
-    let cache = [];
-
-    function esc(s){
-      return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
-        ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    }
-
-    function fmtTime(d){
-      if (!d) return '';
-      try{
-        const t = new Date(d);
-        if (isNaN(t)) return '';
-        const now = new Date();
-        if (t.toDateString() === now.toDateString()){
-          return t.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
-                  .replace(/\s/g,'').toLowerCase();
-        }
-        const days = (now - t) / 86400000;
-        if (days < 2) return 'yest';
-        if (days < 7) return t.toLocaleDateString('en-US',{weekday:'short'}).toLowerCase();
-        return t.toLocaleDateString('en-US',{month:'short',day:'numeric'}).toLowerCase();
-      } catch { return ''; }
-    }
-
-    function renderRows(data){
-      cache = data.rows || [];
-      const c = data.counts || {};
-      panel.style.padding = '0';
-      if (cache.length === 0){ renderEmpty(data.has_oauth); return; }
-      panel.innerHTML = cache.map((r,i) => `
-        <div class="mail-row${r.is_read ? '' : ' unread'}" data-uid="${esc(r.uid || i)}">
-          <div class="mr-flag${r.is_read ? ' muted' : ''}">${r.is_read ? '·' : '★'}</div>
-          <div class="mr-tag ${esc(r.tag)}">${esc(r.tag || '·')}</div>
-          <div class="mr-from">${esc(r.from_name)}</div>
-          <div class="mr-subj">${esc(r.subject)}<small class="summary">${esc(r.snippet)}</small></div>
-          <div class="mr-time">${esc(fmtTime(r.date))}</div>
-        </div>`).join('');
-      panel.querySelectorAll('.mail-row').forEach(row => {
-        row.addEventListener('click', () => {
-          const uid = row.dataset.uid;
-          const r = cache.find(x => String(x.uid) === uid);
-          if (r) openEmailModal(r);
-        });
-      });
-      if (toolbar){
-        toolbar.innerHTML = `
-          <span class="tb on">all · ${c.all || 0}</span>
-          <span class="tb">unread · ${c.unread || 0}</span>
-          <span class="tb">professors · ${c.professors || 0}</span>
-          <span class="tb">deadlines · ${c.deadlines || 0}</span>
-          <span class="tb">events · ${c.events || 0}</span>
-          <span class="tb">digests · ${c.digests || 0}</span>
-          <span class="tb">embedded · ${c.has_embedding || 0}</span>`;
-      }
-      if (engageAction){
-        engageAction.innerHTML =
-          `<b>${c.unread || 0} unread</b> &middot; ${c.has_embedding || 0}/${c.all || 0} embedded &middot; ${c.deadlines || 0} deadline${c.deadlines === 1 ? '' : 's'} extracted`;
-      }
-      if (viewSub){ viewSub.textContent = `${data.student_email || ''} · ${c.all || 0} messages`; }
-    }
-
-    function renderEmpty(hasOauth){
-      panel.style.padding = '0';
-      if (hasOauth){
-        panel.innerHTML = `
-          <div class="inbox-cta">
-            <div class="ic-tag">inbox is syncing…</div>
-            <div class="ic-line">Your mailbox is connected. We're pulling messages now — they'll appear here as they're embedded into your study graph.</div>
-            <div class="ic-btns"><button class="btn" onclick="window.__emailAgent.reload()">refresh</button></div>
-          </div>`;
-        setTimeout(() => { loaded = false; load(); }, 30000);
-      } else {
-        panel.innerHTML = `
-          <div class="inbox-cta">
-            <div class="ic-tag">no inbox connected</div>
-            <div class="ic-line">Connect your university mailbox to let Dio triage your inbox, extract deadlines from professor threads, and embed every message and attachment into your study graph.</div>
-            <div class="ic-btns">
-              <a class="btn primary" href="/auth/login/${esc(studentDomain)}"><span>connect ${esc(studentDomain)}</span><span class="k">↵</span></a>
-            </div>
-            <div style="margin-top:14px;font-family:var(--mono);font-size:10px;color:var(--muted-2);letter-spacing:0.1em;text-transform:uppercase;">embeddings: all-minilm-l6-v2 &middot; 384-dim &middot; stored in falkordb</div>
-          </div>`;
-      }
-    }
-
-    async function load(){
-      if (loaded) return;
-      loaded = true;
-      panel.innerHTML = `<div class="em-loading">loading inbox…</div>`;
-      try {
-        const res = await fetch('/api/email/list?limit=80', {credentials:'same-origin'});
-        if (res.status === 401){ window.location.href = '/'; return; }
-        if (!res.ok){ throw new Error('HTTP ' + res.status); }
-        renderRows(await res.json());
-      } catch (err){
-        panel.innerHTML = `<div class="em-loading" style="color:var(--red);">load failed: ${esc(err.message || err)}</div>`;
-        loaded = false;
-      }
-    }
-
-    // ---------- email detail modal ----------
-    let modalEl = null;
-    function ensureModal(){
-      if (modalEl) return modalEl;
-      modalEl = document.createElement('div');
-      modalEl.className = 'em-modal';
-      modalEl.innerHTML = `
-        <div class="em-card">
-          <div class="em-head">
-            <div>
-              <div class="em-subj"></div>
-              <div class="em-meta"></div>
-            </div>
-            <button class="em-close" aria-label="Close">×</button>
-          </div>
-          <div class="em-body">
-            <div class="em-orig">
-              <h5>// original</h5>
-              <div class="em-from"></div>
-              <div class="em-text">loading…</div>
-              <div class="em-atts"></div>
-            </div>
-            <div class="em-compose">
-              <h5><span>// reply</span><span class="em-draft-status">drafting…</span></h5>
-              <textarea class="em-reply" placeholder="dio is drafting a response…"></textarea>
-            </div>
-          </div>
-          <div class="em-foot">
-            <span class="em-error"></span>
-            <button class="btn" data-act="regen">re-draft</button>
-            <button class="btn primary" data-act="send"><span>send reply</span><span class="k">⌘↵</span></button>
-          </div>
-        </div>`;
-      document.body.appendChild(modalEl);
-      modalEl.addEventListener('click', e => { if (e.target === modalEl) closeModal(); });
-      modalEl.querySelector('.em-close').addEventListener('click', closeModal);
-      modalEl.querySelector('[data-act="regen"]').addEventListener('click', regenerate);
-      modalEl.querySelector('[data-act="send"]').addEventListener('click', sendReply);
-      modalEl.querySelector('.em-reply').addEventListener('keydown', e => {
-        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter'){ e.preventDefault(); sendReply(); }
-        if (e.key === 'Escape'){ closeModal(); }
-      });
-      document.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && modalEl.classList.contains('open')) closeModal();
-      });
-      return modalEl;
-    }
-
-    let activeEmail = null;
-
-    function closeModal(){
-      if (modalEl){ modalEl.classList.remove('open'); }
-      activeEmail = null;
-    }
-
-    async function openEmailModal(row){
-      const m = ensureModal();
-      activeEmail = row;
-      m.querySelector('.em-subj').textContent = row.subject || '(no subject)';
-      m.querySelector('.em-meta').innerHTML =
-        `<b>${esc(row.from_name)}</b> &middot; ${esc(row.from_addr)} &middot; ${esc(fmtTime(row.date))}` +
-        (row.has_embedding ? ' &middot; <span style="color:var(--accent);">embedded</span>' : '');
-      m.querySelector('.em-from').innerHTML = `<b>${esc(row.from_name)}</b><small>${esc(row.from_addr)}</small>`;
-      m.querySelector('.em-text').textContent = row.snippet || '(no snippet yet)';
-      m.querySelector('.em-atts').innerHTML = '';
-      m.querySelector('.em-reply').value = '';
-      m.querySelector('.em-draft-status').textContent = 'drafting…';
-      m.querySelector('.em-error').textContent = '';
-      m.classList.add('open');
-      // Fetch full body + attachments if we have a gmail uid
-      if (row.uid && row.source === 'email_thread'){
-        try {
-          const r = await fetch('/api/email/' + encodeURIComponent(row.uid), {credentials:'same-origin'});
-          if (r.ok){
-            const data = await r.json();
-            m.querySelector('.em-text').textContent = data.body_text || row.snippet || '';
-            const atts = data.attachments || [];
-            const renderAtts = (statusBySha) => {
-              m.querySelector('.em-atts').innerHTML = atts.map(a => {
-                const fname = a.filename || a.name || 'attachment';
-                const aid = a.attachment_id || a.id || '';
-                const status = statusBySha && statusBySha[fname];
-                const embedded = status && status.embedded;
-                const indexing = !statusBySha;
-                return `
-                  <a class="em-att" href="/api/email/${encodeURIComponent(row.uid)}/attachment/${encodeURIComponent(aid)}?filename=${encodeURIComponent(fname)}" target="_blank" title="${esc((status && status.extracted_chars) ? status.extracted_chars + ' chars indexed' : '')}">
-                    ${esc(fname)}
-                    ${embedded ? '<span class="em-att-emb">· embedded</span>'
-                      : indexing ? '<span class="em-att-emb" style="color:var(--amber);">· indexing</span>'
-                      : '<span class="em-att-emb" style="color:var(--muted);">· stored</span>'}
-                  </a>`;
-              }).join('');
-            };
-            renderAtts(null);
-            // Background: ingest + embed attachments into FalkorDB
-            if (atts.length > 0){
-              fetch('/api/email/' + encodeURIComponent(row.uid) + '/attachments/ingest', {
-                method: 'POST', credentials: 'same-origin',
-              }).then(async resp => {
-                if (!resp.ok) return;
-                const j = await resp.json();
-                const byName = {};
-                (j.attachments || []).forEach(s => { byName[s.filename] = s; });
-                renderAtts(byName);
-              }).catch(() => { /* silent */ });
-            }
-          }
-        } catch (err){ /* keep snippet fallback */ }
-      }
-      // Kick off draft generation
-      regenerate();
-      setTimeout(() => m.querySelector('.em-reply').focus(), 50);
-    }
-
-    async function regenerate(){
-      if (!activeEmail) return;
-      const m = modalEl;
-      const status = m.querySelector('.em-draft-status');
-      const ta = m.querySelector('.em-reply');
-      status.textContent = 'drafting…';
-      ta.value = '';
-      try {
-        const r = await fetch('/api/email/draft-reply', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          credentials: 'same-origin',
-          body: JSON.stringify({
-            subject: activeEmail.subject,
-            from: activeEmail.from_addr || activeEmail.from_name,
-            body: activeEmail.snippet,
-          }),
-        });
-        if (r.ok){
-          const data = await r.json();
-          ta.value = data.draft || data.body || data.reply || '';
-          status.textContent = data.draft ? 'draft ready · edit before sending' : 'no draft — write your reply';
-        } else {
-          status.textContent = `draft unavailable (HTTP ${r.status})`;
-        }
-      } catch (err){
-        status.textContent = 'draft failed — write your reply';
-      }
-    }
-
-    async function sendReply(){
-      if (!activeEmail) return;
-      const m = modalEl;
-      const ta = m.querySelector('.em-reply');
-      const err = m.querySelector('.em-error');
-      const sendBtn = m.querySelector('[data-act="send"]');
-      err.textContent = '';
-      const body = ta.value.trim();
-      if (!body){ err.textContent = 'reply is empty'; return; }
-      if (!activeEmail.uid || activeEmail.source !== 'email_thread'){
-        err.textContent = 'reply only supported for gmail-synced messages right now';
-        return;
-      }
-      sendBtn.disabled = true;
-      sendBtn.querySelector('span').textContent = 'sending…';
-      try {
-        const r = await fetch('/api/email/reply', {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          credentials: 'same-origin',
-          body: JSON.stringify({ gmail_id: activeEmail.uid, body }),
-        });
-        if (r.ok){
-          sendBtn.querySelector('span').textContent = 'sent ✓';
-          setTimeout(closeModal, 700);
-        } else {
-          const txt = await r.text();
-          err.textContent = `send failed (HTTP ${r.status}): ${txt.slice(0,180)}`;
-          sendBtn.disabled = false;
-          sendBtn.querySelector('span').textContent = 'send reply';
-        }
-      } catch (e){
-        err.textContent = `send error: ${e.message || e}`;
-        sendBtn.disabled = false;
-        sendBtn.querySelector('span').textContent = 'send reply';
-      }
-    }
-
-    // Hook the email wb-agent click into our loader (without overriding the nav script)
-    const wbAgent = document.querySelector('.wb-agent[data-wb="email"]');
-    if (wbAgent){ wbAgent.addEventListener('click', load); }
-
-    // Expose for re-fetch
-    window.__emailAgent = { reload: () => { loaded = false; load(); } };
-  })();
-
-  // ============= Course portal: enrolled courses + grades =============
-  (function courseAgent(){
-    const view = document.querySelector('.view[data-view="course"]');
-    if (!view) return;
-
-    const cardsContainer = view.querySelector('.cols4');
-    const activityPanel = view.querySelectorAll('.vpanel')[0]; // recent-activity panel
-    const engageAction = view.querySelector('.engage-action');
-    const viewSub = view.querySelector('.view-head .vh-sub');
-
-    let loaded = false;
-
-    function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
-      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-
-    // Parse human academic code from raw LMS code.
-    //   FA25_MPATC-UE_1300_1_006   → MPATC-UE 1300
-    //   SP26_MPAVP-UE_1168_1_001_crse → MPAVP-UE 1168
-    //   FA25_EXPOS-UA_1_1_068 → EXPOS-UA 1
-    function parseCode(raw){
-      if (!raw) return '';
-      const m = raw.match(/([A-Z]{2,6}-[A-Z]{2})_(\d+)/);
-      if (m) return `${m[1]} ${m[2]}`;
-      return raw;
-    }
-
-    function gradeClass(pct){
-      if (pct == null) return '';
-      if (pct >= 90) return '';           // A: default accent color
-      if (pct >= 80) return 'warn';        // B: amber
-      return 'bad';                        // C and below: red
-    }
-
-    function fmtDue(d){
-      if (!d) return '';
-      try {
-        const t = new Date(d);
-        if (isNaN(t)) return d;
-        return t.toLocaleDateString('en-US',{weekday:'short', month:'2-digit', day:'2-digit'}).toLowerCase();
-      } catch { return d; }
-    }
-
-    function renderCourses(data){
-      if (!cardsContainer) return;
-      const cs = data.courses || [];
-      if (cs.length === 0){
-        cardsContainer.innerHTML = `
-          <div style="grid-column:1 / -1; text-align:center; padding:40px 16px; color:var(--muted); font-family:var(--mono); font-size:11px; letter-spacing:0.1em; text-transform:uppercase;">
-            no enrolled courses found in the graph yet — run a brightspace sync
-          </div>`;
-        return;
-      }
-      cardsContainer.innerHTML = cs.map(c => {
-        const code = esc(parseCode(c.code));
-        const gradeCls = gradeClass(c.current_pct);
-        const gradeText = c.current_letter
-          ? esc(c.current_letter)
-          : (c.current_pct != null ? `${c.current_pct.toFixed(0)}%` : '—');
-        const next = c.next_assignment;
-        const nextBlock = next
-          ? `<div class="cc-next"><b>${esc(next.title || 'untitled')}</b></div>
-             <div class="cc-due">due ${esc(fmtDue(next.due_date))}</div>`
-          : `<div class="cc-next" style="color:var(--muted);">${c.assignment_count > 0 ? 'no upcoming work · ' + c.assignment_count + ' past assignments' : 'no assignments captured yet'}</div>`;
-        const pctSub = c.current_pct != null ? `${c.current_pct.toFixed(1)}%` : '—';
-        return `
-          <div class="course-card" data-lms-id="${esc(c.lms_id)}">
-            <div class="cc-code">${code}</div>
-            <div class="cc-name">${esc(c.title)}</div>
-            <div class="cc-grade">
-              <div class="gr ${gradeCls}">${gradeText}</div>
-              <div>
-                <div class="gr-sub">avg <b>${pctSub}</b></div>
-                <div class="gr-sub" style="margin-top:2px;">${c.grade_count} grades · ${c.assignment_count} asg</div>
+  // ─────────── Thread rail: fetch /api/threads → render sections ───────────
+  async function loadThreads(){
+    try {
+      const r = await fetch('/api/threads', {credentials: 'same-origin'});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const host = document.getElementById('th-list');
+      if (!host) return;
+      const sectionHtml = (title, items, isConcept) => {
+        if (!items || items.length === 0) return '';
+        const count = isConcept ? `<span class="th-count">— ${items.length} open</span>` : '';
+        return `<div class="th-section">
+          <div class="th-section-h">${esc(title)} ${count}</div>
+          ${items.map(it => `
+            <div class="th-item${isConcept ? ' th-concept' : ''}${it.weak ? ' weak' : ''}" data-th="${esc(it.id)}">
+              <div class="th-ic">${esc(it.icon || '○')}</div>
+              <div class="th-meta">
+                <div class="th-name">${esc(it.name)}</div>
+                ${it.sub ? `<div class="th-sub">${esc(it.sub)}</div>` : ''}
               </div>
-            </div>
-            ${nextBlock}
-            <div class="cc-open">open intelligence</div>
-          </div>`;
-      }).join('');
-      // Click → open the course's dedicated semantic-layer view
-      cardsContainer.querySelectorAll('.course-card').forEach(card => {
-        const c = cs.find(x => String(x.lms_id) === card.dataset.lmsId);
-        if (c){
-          card.style.cursor = 'pointer';
-          card.addEventListener('click', () => openCourseDetail(c));
-        }
+            </div>`).join('')}
+        </div>`;
+      };
+      host.innerHTML =
+        sectionHtml('// orient', d.orient) +
+        sectionHtml('// courses', d.courses) +
+        sectionHtml('// concepts', d.concepts, true) +
+        sectionHtml('// syllabi', d.syllabi);
+      // Wire clicks AFTER the rail is rendered
+      host.querySelectorAll('.th-item').forEach(el => {
+        el.addEventListener('click', () => window.dio.select(el.dataset.th));
       });
+    } catch (err){
+      console.warn('threads load failed:', err);
     }
+  }
 
-    function renderActivity(data){
-      if (!activityPanel) return;
-      const activity = data.activity || [];
-      const h5 = activityPanel.querySelector('h5');
-      if (h5){ h5.innerHTML = `<span>// recent activity</span><b>${activity.length} event${activity.length === 1 ? '' : 's'}</b>`; }
-      const oldRows = activityPanel.querySelectorAll('.activity-row');
-      oldRows.forEach(r => r.remove());
-      const frag = document.createDocumentFragment();
-      if (activity.length === 0){
-        const empty = document.createElement('div');
-        empty.style.cssText = 'padding:14px 0;color:var(--muted);font-family:var(--mono);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;text-align:center;';
-        empty.textContent = 'no recent activity captured';
-        frag.appendChild(empty);
+  // ─────────── Today view loader ───────────
+  async function loadToday(){
+    const view = document.querySelector('.view[data-view="today"]');
+    if (!view) return;
+    try {
+      const r = await fetch('/api/today', {credentials: 'same-origin'});
+      if (!r.ok) return;
+      const d = await r.json();
+      const greet = view.querySelector('.today-greeting');
+      if (greet && d.headline_concept){
+        greet.innerHTML = `today, the work that matters is <em>${esc(d.headline_concept.name)}.</em>`;
       }
-      activity.forEach(a => {
-        const row = document.createElement('div');
-        row.className = 'activity-row';
-        const glyph = a.kind === 'grade' ? '+' : a.kind === 'announcement' ? '!' : '·';
-        const courseLbl = parseCode(a.course || '');
-        row.innerHTML = `
-          <div class="ar-agent">${esc(courseLbl.toLowerCase())}</div>
-          <div class="ar-glyph">${glyph}</div>
-          <div class="ar-text">${esc(a.text || '')}${a.letter ? ' (<b>' + esc(a.letter) + '</b>)' : ''}</div>
-          <div class="ar-time">${esc(relativeTime(a.ts))}</div>`;
-        frag.appendChild(row);
-      });
-      activityPanel.appendChild(frag);
-    }
-
-    function relativeTime(ts){
-      if (!ts) return '';
-      try {
-        const t = new Date(ts);
-        if (isNaN(t)) return '';
-        const delta = (Date.now() - t.getTime()) / 1000;
-        if (delta < 60) return 'now';
-        if (delta < 3600) return Math.floor(delta/60) + 'm';
-        if (delta < 86400) return Math.floor(delta/3600) + 'h';
-        if (delta < 604800) return Math.floor(delta/86400) + 'd';
-        return t.toLocaleDateString('en-US',{month:'short',day:'numeric'}).toLowerCase();
-      } catch { return ''; }
-    }
-
-    function renderHeader(data){
-      const cs = data.courses || [];
-      const withGrades = cs.filter(c => c.grade_count > 0).length;
-      const credits = data.total_credits || 0;
-      if (viewSub){
-        const termFrag = data.term ? `term: ${esc(data.term)}` : 'multi-term';
-        viewSub.innerHTML = `${termFrag} · ${cs.length} enrolled · ${credits} units`;
+      const frame = view.querySelector('.today-frame');
+      if (frame && d.brief){ frame.textContent = d.brief; }
+      // Replace the "one thing" CTA's target so it jumps to the real concept
+      const tfBtn = view.querySelector('.today-focus .tf-act.primary[data-th-jump]');
+      if (tfBtn && d.headline_concept){
+        tfBtn.setAttribute('data-th-jump', 'concept-' + d.headline_concept.key);
       }
-      if (engageAction){
-        engageAction.innerHTML =
-          `<b>${cs.length} courses</b> &middot; ${withGrades} with grades &middot; ${(data.activity || []).length} recent events`;
+      const tfName = view.querySelector('.today-focus .tf-name');
+      if (tfName && d.headline_concept){
+        tfName.innerHTML = `spend 25 minutes inside <em>${esc(d.headline_concept.name)}</em>`;
       }
-    }
-
-    async function load(){
-      if (loaded) return;
-      loaded = true;
-      if (cardsContainer){
-        cardsContainer.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;">loading courses…</div>`;
+      // Schedule rows
+      const rest = view.querySelector('.today-rest');
+      if (rest && d.schedule && d.schedule.length){
+        const existingRows = rest.querySelectorAll('.today-row');
+        existingRows.forEach(r => r.remove());
+        const h5 = rest.querySelector('h5');
+        d.schedule.forEach(row => {
+          const div = document.createElement('div');
+          div.className = 'today-row';
+          div.innerHTML = `
+            <div class="tr-time">${esc(row.time)}</div>
+            <div class="tr-name">${esc(row.name)}<small>${esc(row.sub || '')}</small></div>
+            <div class="tr-kind ${esc(row.kind || '')}">${esc(row.kind || '')}</div>`;
+          rest.appendChild(div);
+        });
       }
-      try {
-        const r = await fetch('/api/courses/workbench', {credentials:'same-origin'});
-        if (r.status === 401){ window.location.href = '/'; return; }
-        if (!r.ok){ throw new Error('HTTP ' + r.status); }
-        const data = await r.json();
-        renderHeader(data);
-        renderCourses(data);
-        renderActivity(data);
-      } catch (err){
-        if (cardsContainer){
-          cardsContainer.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed: ${esc(err.message || err)}</div>`;
-        }
-        loaded = false;
+      // Asks waiting
+      const asksHost = view.querySelector('.today-asks');
+      if (asksHost && d.asks_waiting && d.asks_waiting.length){
+        const existing = asksHost.querySelectorAll('.today-ask');
+        existing.forEach(a => a.remove());
+        d.asks_waiting.forEach(a => {
+          const div = document.createElement('div');
+          div.className = 'today-ask';
+          div.innerHTML = `<div class="ta-q">${esc(a.q)}<small>${esc(a.sub || '')}</small></div>
+            <div class="ta-acts">${(a.actions || ['yes','not yet']).map(x => `<span class="ta-act${x === 'yes' || x === 'yes, add it' ? ' yes' : ''}">${esc(x)}</span>`).join('')}</div>`;
+          asksHost.appendChild(div);
+        });
+      } else if (asksHost) {
+        asksHost.style.display = 'none';
       }
+      const fn = view.querySelector('.today-footnote');
+      if (fn && d.footnote){ fn.textContent = d.footnote; }
+      window.dio.todayPayload = d;
+    } catch (err){
+      console.warn('today load failed:', err);
     }
+  }
 
-    const wbAgent = document.querySelector('.wb-agent[data-wb="course"]');
-    if (wbAgent){ wbAgent.addEventListener('click', load); }
+  // ─────────── Course-detail view loader ───────────
+  async function loadCourse(lmsId){
+    const view = document.querySelector('.view[data-view="course-detail"]');
+    const body = view.querySelector('#cd-body');
+    const engageName = view.querySelector('#cd-engage-name');
+    const engageAction = view.querySelector('#cd-engage-action');
+    body.innerHTML = `<div class="em-loading">loading course…</div>`;
+    try {
+      const r = await fetch('/api/courses/' + encodeURIComponent(lmsId) + '/detail',
+                            {credentials: 'same-origin'});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      const c = data.course;
+      const code = parseCode(c.code) || '';
+      const intel = data.intelligence || {};
+      const doors = intel.doors || [];
+      engageName.innerHTML = `${esc(code.toLowerCase())} <span style="color:var(--muted); margin:0 6px;">·</span> <span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(c.title)}</span><span class="engage-status">&#9656; semantic layer</span>`;
+      engageAction.innerHTML = `<b>${data.module_count} modules</b> · ${data.chunk_count} chunks indexed · ${data.assignment_count} assignments`;
 
-    window.__courseAgent = { reload: () => { loaded = false; load(); } };
-
-    // ───────── Course intelligence — semantic-layer view per course ─────────
-    let activeCourse = null;
-    let chatHistory = [];
-
-    function inviteVerbFor(c){
-      const code = (c.code || '').toUpperCase();
-      if (code.includes('MPATC')) return 'understand';
-      if (code.includes('MPAVP')) return 'develop';
-      if (code.includes('MPADE')) return 'embody';
-      if (code.includes('MPAMB')) return 'figure out';
-      if (code.includes('PHIL')) return 'untangle';
-      if (code.includes('MATH') || code.includes('DS-')) return 'practice';
-      if (code.includes('ACE-') || code.includes('EXPOS')) return 'write about';
-      if (code.includes('ATPT')) return 'get certified on';
-      return 'understand';
-    }
-
-    function doorHtml(d){
-      const stateCls = d.state === 'weak' ? ' weak' : d.state === 'now' ? ' now' : '';
-      return `
-        <div class="door${stateCls}">
+      const renderDoor = d => {
+        const cls = d.state === 'weak' ? ' weak' : d.state === 'now' ? ' now' : '';
+        return `<div class="door${cls}">
           <div class="door-why">${esc(d.why || 'from your indexed material')}</div>
           <div class="door-name">${esc(d.name)}</div>
           <div class="door-frame">${esc(d.frame || '')}</div>
           <div class="door-open">open this concept</div>
         </div>`;
-    }
-
-    function trailChipHtml(t){
-      return `<span class="trail-chip">${esc(t.name)}<small>${esc(t.context || '')}</small></span>`;
-    }
-
-    function footnoteText(fn){
-      const parts = [];
-      const k = fn.by_kind || {};
-      const kinds = Object.entries(k).filter(([, n]) => n > 0)
-        .sort(([, a], [, b]) => b - a)
-        .map(([kind, n]) => `<b>${n} ${esc(kind)}${n === 1 ? '' : 's'}</b>`);
-      parts.push(...kinds);
-      if (fn.graded_items) parts.push(`<b>${fn.graded_items} graded item${fn.graded_items === 1 ? '' : 's'}</b>`);
-      if (fn.chunks) parts.push(`<b>${fn.chunks} indexed passage${fn.chunks === 1 ? '' : 's'}</b>`);
-      if (parts.length === 0) return "I haven't indexed any material for this course yet — give the extractor a minute.";
-      return `I'm reading from ${parts.slice(0, -1).join(', ')}${parts.length > 1 ? ', and ' : ''}${parts.slice(-1)[0]}. Anything I tell you is a citation away from the source.`;
-    }
-
-    function chatBubbleHtml(role, fromLabel, html, citations){
-      const cites = (citations || []).slice(0, 4).map(c => {
-        const title = (c.title || 'source');
-        const preview = (c.preview || '').slice(0, 240);
-        return `<span class="cite" data-cite-title="${esc(title)}" data-cite-preview="${esc(preview)}" title="${esc(preview)}">${esc(title.slice(0, 38))}</span>`;
-      }).join('');
-      return `
-        <div class="chat-msg ${role}">
-          <div class="ch-from">${esc(fromLabel)}</div>
-          <div class="ch-bubble">${html}</div>
-          ${cites ? `<div class="citations">${cites}</div>` : ''}
-        </div>`;
-    }
-
-    async function openCourseDetail(courseRow){
-      activeCourse = courseRow;
-      chatHistory = [];
-      const view = document.querySelector('.view[data-view="course-detail"]');
-      const body = view.querySelector('#cd-body');
-      const engageName = view.querySelector('#cd-engage-name');
-      const engageAction = view.querySelector('#cd-engage-action');
-
-      const code = parseCode(courseRow.code);
-      engageName.innerHTML = `${esc(code.toLowerCase())} <span style="color:var(--muted); margin:0 6px;">·</span> <span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(courseRow.title)}</span><span class="engage-status">&#9656; semantic layer</span>`;
-      engageAction.innerHTML = 'your readings, notes, psets, and lectures &middot; all in the conversation &middot; ask anything';
+      };
 
       body.innerHTML = `
         <div class="ci-wrap">
           <div class="ci-main">
             <div>
-              <span class="ci-back" data-back>← back to courses</span>
+              <span class="ci-back" data-th-jump="today">← back to today</span>
               <div class="ci-head-lite">
                 <div class="ci-code">${esc(code)}</div>
-                <h2 class="ci-title">${esc(courseRow.title)}</h2>
-                <div class="ci-prof" id="ci-prof">loading…</div>
+                <h2 class="ci-title">${esc(c.title)}</h2>
+                <div class="ci-prof">${esc(c.instructor || (data.modules.length + ' modules captured'))}</div>
               </div>
             </div>
             <div>
-              <div class="ci-invite">What do you want to <em>${esc(inviteVerbFor(courseRow))}</em> in ${esc(courseRow.title)} this week?</div>
-              <div class="ci-invite-sub" id="ci-invite-sub">Pulling the concepts most worth opening from your indexed materials…</div>
+              <div class="ci-invite">What do you want to <em>understand</em> in ${esc(c.title)} this week?</div>
+              <div class="ci-invite-sub">These ${doors.length} ideas are sitting in your indexed material right now.</div>
             </div>
-            <div class="doors" id="ci-doors"><div class="em-loading" style="grid-column:1 / -1;">surfacing concepts…</div></div>
-            <div class="ci-materials" id="ci-materials">
-              <div class="mat-head">
-                <h5 id="mat-head-title">// course materials</h5>
-                <div class="mat-filter" id="mat-filter"></div>
-              </div>
-              <div class="mat-grid" id="mat-grid"><div class="em-loading" style="grid-column:1 / -1;">loading course materials…</div></div>
-            </div>
-            <div class="ci-footnote" id="ci-footnote"></div>
+            <div class="doors">${doors.map(renderDoor).join('') || `<div class="em-loading" style="grid-column:1 / -1;">no concepts indexed yet.</div>`}</div>
+            <div class="ci-footnote">${esc((intel.footnote && Object.keys(intel.footnote).length) ? `I'm reading from ${intel.footnote.modules || 0} modules, ${intel.footnote.chunks || 0} indexed passages, ${intel.footnote.graded_items || 0} graded items.` : 'Nothing indexed for this course yet.')}</div>
           </div>
-          <div class="chat-panel" id="ci-chat">
+          <div class="chat-panel" id="cd-chat-panel">
             <div class="chat-head">
-              <div class="ch-glyph">&#9635;</div>
-              <div class="ch-name">
-                ${esc(code.toLowerCase())}
-                <small>course intelligence &middot; grounded in your material</small>
-              </div>
+              <div class="ch-glyph">▣</div>
+              <div class="ch-name">${esc(code.toLowerCase())}<small>course intelligence · grounded in your material</small></div>
               <div class="ch-status">&#9656; live</div>
             </div>
-            <div class="chat-body" id="ci-chat-body"></div>
-            <div class="chat-suggest" id="ci-chat-suggest">
+            <div class="chat-body" id="cd-chat-body">
+              ${chatBubbleHtml('agent', `${code.toLowerCase()} · just now`,
+                `I have ${data.chunk_count} indexed passages and ${data.module_count} modules of <b>${esc(c.title)}</b>. Open a door on the left, or ask me anything.`,
+                [])}
+            </div>
+            <div class="chat-suggest">
               <span class="cs-label">// or ask</span>
               <span class="cs" data-cs>what should i prioritize today?</span>
-              <span class="cs" data-cs>explain like i'm starting from zero</span>
               <span class="cs" data-cs>where am i weakest in this course?</span>
             </div>
-            <form class="chat-input-bar" id="ci-chat-form" style="cursor:text;">
+            <form class="chat-input-bar" id="cd-chat-form" style="cursor:text;">
               <span class="cib-prompt">&gt;</span>
-              <input id="ci-chat-input" type="text" placeholder="ask anything · answers cite your material" autocomplete="off"
+              <input id="cd-chat-input" type="text" placeholder="ask anything about this course" autocomplete="off"
                      style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
               <span class="cib-hint">return</span>
             </form>
           </div>
         </div>`;
 
-      // Switch into the view immediately so the user sees the shell
-      window.__dioSelect && window.__dioSelect('course-detail');
-
-      // Wire the back button, chat form, suggested-question chips
-      view.querySelector('[data-back]').addEventListener('click', () => {
-        window.__dioSelect && window.__dioSelect('course');
+      // Wire door clicks → fire questions
+      view.querySelectorAll('.door').forEach((el, i) => {
+        el.addEventListener('click', () => sendChat('course', lmsId, `Help me understand ${doors[i].name}.`, view.querySelector('#cd-chat-body')));
       });
-      view.querySelector('#ci-chat-form').addEventListener('submit', e => {
+      // Wire chat form + suggestions
+      view.querySelector('#cd-chat-form').addEventListener('submit', e => {
         e.preventDefault();
-        const inp = view.querySelector('#ci-chat-input');
-        const q = inp.value.trim();
-        if (!q) return;
+        const inp = view.querySelector('#cd-chat-input');
+        const q = inp.value.trim(); if (!q) return;
         inp.value = '';
-        sendCourseChat(q);
+        sendChat('course', lmsId, q, view.querySelector('#cd-chat-body'));
       });
       view.querySelectorAll('[data-cs]').forEach(el => {
-        el.addEventListener('click', () => sendCourseChat(el.textContent.trim()));
+        el.addEventListener('click', () => sendChat('course', lmsId, el.textContent.trim(), view.querySelector('#cd-chat-body')));
       });
-      // Event delegation: clicking any citation pill (added dynamically per
-      // answer) asks the coach to expand on that specific source.
-      view.querySelector('#ci-chat-body').addEventListener('click', (e) => {
-        const cite = e.target.closest('.cite');
-        if (!cite) return;
-        const title = cite.dataset.citeTitle || cite.textContent.trim();
-        sendCourseChat(`Tell me more about "${title}" — what do my materials specifically say?`);
-      });
-      setTimeout(() => view.querySelector('#ci-chat-input').focus(), 60);
-
-      // Initial chat greeting
-      const greeting = `Welcome. I have <b>${courseRow.module_count}</b> modules and the indexed materials for <b>${esc(courseRow.title)}</b>. Open one of the concept doors on the left — or ask me anything.`;
-      view.querySelector('#ci-chat-body').innerHTML = chatBubbleHtml('agent', `${code.toLowerCase()} · just now`, greeting, []);
-
-      // Fetch real detail + intelligence
-      let data = null;
-      let fetchErr = null;
-      try {
-        const r = await fetch('/api/courses/' + encodeURIComponent(courseRow.lms_id) + '/detail',
-                              {credentials:'same-origin'});
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        data = await r.json();
-      } catch (err){
-        fetchErr = err;
-      }
-
-      if (fetchErr || !data){
-        view.querySelector('#ci-doors').innerHTML =
-          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed: ${esc((fetchErr && (fetchErr.message || fetchErr)) || 'no data')}</div>`;
-        view.querySelector('#mat-grid').innerHTML =
-          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed</div>`;
-        return;
-      }
-
-      // ── header / instructor line ────────────────────────────────────────
-      try {
-        const profParts = [];
-        if (courseRow.instructor) profParts.push(courseRow.instructor);
-        if (data.modules && data.modules[0]) profParts.push(`${data.modules.length} modules captured`);
-        view.querySelector('#ci-prof').textContent = profParts.join(' · ') || `${courseRow.grade_count} grades on record`;
-      } catch (e){ console.warn('course-detail header render failed:', e); }
-
-      // ── concept doors ───────────────────────────────────────────────────
-      try {
-        const intel = data.intelligence || {};
-        const doors = intel.doors || [];
-        const doorsHost = view.querySelector('#ci-doors');
-        if (doors.length === 0){
-          doorsHost.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;">No concepts indexed yet for this course. Run a re-extract from sync.</div>`;
-        } else {
-          doorsHost.innerHTML = doors.map(doorHtml).join('');
-          view.querySelector('#ci-invite-sub').textContent =
-            `These ${doors.length} ideas are sitting in your indexed material right now. Open any of them and we'll go deep — your readings, lecture notes, and graded items are all in the conversation.`;
-          doorsHost.querySelectorAll('.door').forEach((el, i) => {
-            el.addEventListener('click', () => sendCourseChat(`Help me understand ${doors[i].name}.`));
-          });
-        }
-      } catch (e){
-        console.warn('course-detail doors render failed:', e);
-        view.querySelector('#ci-doors').innerHTML =
-          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">doors render error: ${esc(e.message || e)}</div>`;
-      }
-
-      // ── course-materials tile grid ─ isolated so a door-side error
-      // doesn't take this down. ───────────────────────────────────────────
-      try {
-        renderMaterialTiles(view, data, courseRow);
-      } catch (e){
-        console.warn('course-detail materials render failed:', e);
-        view.querySelector('#mat-grid').innerHTML =
-          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">materials render error: ${esc(e.message || e)}</div>`;
-      }
-
-      // ── footnote ────────────────────────────────────────────────────────
-      try {
-        view.querySelector('#ci-footnote').innerHTML = footnoteText((data.intelligence || {}).footnote || {});
-      } catch (e){ console.warn('course-detail footnote render failed:', e); }
+      window.dio.active = {kind: 'course', id: lmsId};
+    } catch (err){
+      body.innerHTML = `<div class="em-loading" style="color:var(--red);">course load failed: ${esc(err.message || err)}</div>`;
     }
+  }
 
-    async function sendCourseChat(question){
-      if (!activeCourse) return;
-      const view = document.querySelector('.view[data-view="course-detail"]');
-      const code = parseCode(activeCourse.code);
-      const body = view.querySelector('#ci-chat-body');
+  // ─────────── Concept-detail view loader ───────────
+  async function loadConcept(key){
+    const view = document.querySelector('.view[data-view="concept-detail"]');
+    const body = view.querySelector('#cn-body');
+    const engageName = view.querySelector('#cn-engage-name');
+    const engageAction = view.querySelector('#cn-engage-action');
+    body.innerHTML = `<div class="em-loading">loading concept…</div>`;
+    try {
+      const r = await fetch('/api/concepts/' + encodeURIComponent(key), {credentials: 'same-origin'});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      const c = data.concept;
+      const course = data.course || {};
+      const code = parseCode(course.code) || '';
+      engageName.innerHTML = `<span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(c.name)}</span><span class="engage-status">▸ concept</span>`;
+      engageAction.innerHTML = `${esc((code || '').toUpperCase())} · ${esc(course.title || '')} · grounded in your indexed material`;
 
-      body.insertAdjacentHTML('beforeend', chatBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
-      const pendingId = 'ci-pending-' + Date.now();
-      body.insertAdjacentHTML('beforeend', `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">${esc(code.toLowerCase())} · thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
-      requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
-      chatHistory.push({role:'user', content:question});
+      const pinsHtml = (data.pins || []).map(p => `
+        <div class="pin">
+          <div class="pin-src">${esc(p.item || 'grade')}</div>
+          <div class="pin-body">${p.earned != null ? `<b>${esc(p.earned)}/${esc(p.possible)}</b> ${p.letter ? '(' + esc(p.letter) + ')' : ''} ${p.pct != null ? '· ' + p.pct + '%' : ''}` : 'graded item'}</div>
+          <div class="pin-when">${p.weak ? '<span style="color:var(--red);">weak</span>' : '·'}</div>
+        </div>`).join('');
 
-      try {
-        const r = await fetch('/api/courses/' + encodeURIComponent(activeCourse.lms_id) + '/chat', {
-          method: 'POST', headers: {'Content-Type':'application/json'},
-          credentials: 'same-origin',
-          body: JSON.stringify({question, history: chatHistory, top_k: 8}),
-        });
-        if (!r.ok){ throw new Error('HTTP ' + r.status + ': ' + (await r.text()).slice(0,200)); }
-        const data = await r.json();
-        chatHistory.push({role:'assistant', content:data.answer});
-        const pending = view.querySelector('#' + pendingId);
-        if (pending){
-          const ansHtml = esc(data.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
-          pending.outerHTML = chatBubbleHtml('agent',
-            `${code.toLowerCase()} · ${data.context_used} source${data.context_used === 1 ? '' : 's'}`,
-            ansHtml, data.citations || []);
-        }
-      } catch (err){
-        const pending = view.querySelector('#' + pendingId);
-        if (pending){
-          pending.outerHTML = chatBubbleHtml('agent', `${code.toLowerCase()}`,
-            `<span style="color:var(--red);">${esc(err.message || err)}</span>`, []);
-        }
-      }
-      requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
-    }
+      const nudgesHtml = (data.nudges || []).map(n => `
+        <div class="nudge" data-nudge="${esc(n.chat_seed || '')}">
+          <div class="n-kind">${esc(n.kind)}</div>
+          <div class="n-name">${esc(n.name)}</div>
+          <div class="n-sub">${esc(n.frame)}</div>
+          <div class="n-go">start →</div>
+        </div>`).join('');
 
-    function nowHM(){
-      const d = new Date();
-      return d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(' ', '').toLowerCase();
-    }
+      const tq = data.textbook_quote;
+      const tqHtml = tq ? `
+        <div class="concept-section">
+          <h5>// from your material</h5>
+          <blockquote>${esc(tq.text)}<footer>${esc(tq.source_title || 'indexed material')}</footer></blockquote>
+        </div>` : '';
 
-    // ───────── Material tiles + drill-down modal ─────────
-    function flattenMaterials(data){
-      const out = [];
-      for (const mod of (data.modules || [])){
-        for (const it of (mod.items || [])){
-          if (it && (it.kind === 'LMSResource' || it.kind === 'LMSAssignment')){
-            out.push({...it, module: mod.title || ''});
-          }
-        }
-      }
-      for (const a of (data.standalone_assignments || [])){
-        out.push({...a, module: '(standalone)'});
-      }
-      // Sort: indexed (chunk_count>0) first, then by kind priority, then title
-      const kindRank = {syllabus: 0, lecture: 1, reading: 2, assignment: 3, reference: 4, exam: 5, other: 6, survey: 7};
-      out.sort((a, b) => {
-        const ai = (a.chunk_count || 0) > 0 ? 0 : 1;
-        const bi = (b.chunk_count || 0) > 0 ? 0 : 1;
-        if (ai !== bi) return ai - bi;
-        const ak = kindRank[(a.material_kind || '').toLowerCase()] ?? 9;
-        const bk = kindRank[(b.material_kind || '').toLowerCase()] ?? 9;
-        if (ak !== bk) return ak - bk;
-        return (a.title || '').localeCompare(b.title || '');
-      });
-      return out;
-    }
-
-    function matKindGlyph(it){
-      const k = (it.material_kind || '').toLowerCase();
-      if (it.kind === 'LMSAssignment') return '✎';
-      if (k === 'lecture')  return '▣';
-      if (k === 'reading')  return '◇';
-      if (k === 'syllabus') return '☰';
-      if (k === 'exam')     return '!';
-      if (k === 'reference')return '§';
-      if (k === 'survey')   return '?';
-      return '·';
-    }
-
-    function matTileHtml(it, idx){
-      const k = it.kind === 'LMSAssignment' ? 'asg' : ((it.material_kind || 'doc').toLowerCase());
-      const cn = it.chunk_count || 0;
-      const indexed = cn > 0;
-      const cls = `mat-tile${indexed ? ' ready' : ' unindexed'}`;
-      const due = it.due_date ? `<span class="mat-tile-due">due ${esc(fmtDue(it.due_date))}</span>` : '';
-      const stats = indexed
-        ? `<span class="mat-tile-stat ready">${cn} chunk${cn === 1 ? '' : 's'}</span>`
-        : `<span class="mat-tile-stat">not indexed</span>`;
-      return `
-        <div class="${cls}" data-idx="${idx}" tabindex="0">
-          <div class="mat-tile-head">
-            <span class="mat-tile-glyph">${matKindGlyph(it)}</span>
-            <span class="mat-tile-kind">${esc(k)}</span>
+      body.innerHTML = `
+        <div class="concept-wrap">
+          <div class="concept-main">
+            <div class="concept-crumb">↳ <span class="h">${esc((code || '').toLowerCase())} · ${esc((course.title || '').toLowerCase())}</span> &middot; concept</div>
+            <h1 class="concept-name">${esc(c.name)}<em>.</em></h1>
+            <p class="concept-tagline">${esc(c.tagline || '')}</p>
+            ${pinsHtml ? `<div class="concept-section">
+              <h5>// where it lives in your work</h5>
+              <div class="pin-row">${pinsHtml}</div>
+            </div>` : ''}
+            ${tqHtml}
+            <div class="concept-section">
+              <h5>// what to do next</h5>
+              <div class="nudge-row">${nudgesHtml}</div>
+            </div>
           </div>
-          <div class="mat-tile-title">${esc(it.title || '(untitled)')}</div>
-          <div class="mat-tile-foot">${stats}${due}</div>
-        </div>`;
-    }
-
-    let _activeMaterials = [];
-
-    function renderMaterialTiles(view, data, courseRow){
-      const host = view.querySelector('#ci-materials');
-      const grid = view.querySelector('#mat-grid');
-      const titleEl = view.querySelector('#mat-head-title');
-      const filterEl = view.querySelector('#mat-filter');
-      const all = flattenMaterials(data);
-      _activeMaterials = all;
-      if (all.length === 0){
-        host.hidden = false;
-        titleEl.textContent = '// course materials';
-        filterEl.innerHTML = '';
-        grid.innerHTML = `<div class="em-loading" style="grid-column:1 / -1;">No materials captured yet — try a brightspace sync.</div>`;
-        return;
-      }
-      const counts = {};
-      for (const it of all){
-        const k = it.kind === 'LMSAssignment' ? 'assignment' : ((it.material_kind || 'doc').toLowerCase());
-        counts[k] = (counts[k] || 0) + 1;
-      }
-      const indexedN = all.filter(x => (x.chunk_count || 0) > 0).length;
-      titleEl.textContent = `// course materials · ${indexedN}/${all.length} ready to chat`;
-      filterEl.innerHTML = ['all', ...Object.keys(counts).sort()].map(k =>
-        `<span class="mat-filter-chip${k === 'all' ? ' on' : ''}" data-filter="${esc(k)}">${esc(k)} <small>${k === 'all' ? all.length : counts[k]}</small></span>`
-      ).join('');
-      host.hidden = false;
-      paintTiles(view, 'all', courseRow);
-      filterEl.querySelectorAll('[data-filter]').forEach(el => {
-        el.addEventListener('click', () => {
-          filterEl.querySelectorAll('.mat-filter-chip').forEach(x => x.classList.toggle('on', x === el));
-          paintTiles(view, el.dataset.filter, courseRow);
-        });
-      });
-    }
-
-    function paintTiles(view, filter, courseRow){
-      const grid = view.querySelector('#mat-grid');
-      const filtered = filter === 'all' ? _activeMaterials :
-        _activeMaterials.filter(it => {
-          const k = it.kind === 'LMSAssignment' ? 'assignment' : ((it.material_kind || 'doc').toLowerCase());
-          return k === filter;
-        });
-      grid.innerHTML = filtered.map((it, i) => matTileHtml(it, _activeMaterials.indexOf(it))).join('');
-      grid.querySelectorAll('.mat-tile').forEach(el => {
-        const idx = parseInt(el.dataset.idx, 10);
-        const it = _activeMaterials[idx];
-        el.addEventListener('click', () => openMaterialModal(it, courseRow));
-        el.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); openMaterialModal(it, courseRow); }
-        });
-      });
-    }
-
-    // ────── Material modal: viewer + chat for a single resource ──────
-    // ── PDF detection — shared helper (also defined in syllabusAgent IIFE) ──
-    function isPdfResource(c){
-      const ft = (c.file_type || c.resource_type || c.material_kind || '').toLowerCase();
-      const url = (c.url || c.html_url || c.file_url || '').toLowerCase();
-      const title = (c.title || '').toLowerCase();
-      // LMSResource records returned from /detail keep their URL on .url or
-      // .html_url; mat-tile items inherit the same shape.
-      return ft === 'pdf' || url.endsWith('.pdf') || title.endsWith('.pdf') || url.includes('.pdf?') || url.includes('.pdf#');
-    }
-
-    let matModalEl = null;
-    let matModalHistory = [];
-    let matModalActive = null;
-
-    function ensureMatModal(){
-      if (matModalEl) return matModalEl;
-      const el = document.createElement('div');
-      el.className = 'mat-modal';
-      el.innerHTML = `
-        <div class="mat-modal-card">
-          <div class="mat-modal-head">
-            <div>
-              <div class="mat-modal-kind"></div>
-              <div class="mat-modal-title"></div>
-              <div class="mat-modal-meta"></div>
+          <div class="chat-panel" id="cn-chat-panel">
+            <div class="chat-head">
+              <div class="ch-glyph">○</div>
+              <div class="ch-name">${esc(c.name)}<small>concept · drilled by your material</small></div>
+              <div class="ch-status">▸ live</div>
             </div>
-            <button class="em-close" aria-label="Close">×</button>
-          </div>
-          <div class="mat-modal-body">
-            <div class="mat-modal-viewer">
-              <div class="mat-modal-stage"><div class="em-loading">loading…</div></div>
+            <div class="chat-body" id="cn-chat-body">
+              ${chatBubbleHtml('agent', `concept · just now`,
+                `I'm grounded in ${data.indexed_chunks} indexed passages that mention <b>${esc(c.name)}</b>${pinsHtml ? ` and ${data.pins.length} graded items where it shows up` : ''}. Try a nudge, or ask anything.`,
+                [])}
             </div>
-            <div class="chat-panel">
-              <div class="chat-head">
-                <div class="ch-glyph">◇</div>
-                <div class="ch-name">
-                  <span class="mat-modal-chat-course">material</span>
-                  <small class="mat-modal-chat-sub">grounded in this document</small>
-                </div>
-                <div class="ch-status">▸ live</div>
-              </div>
-              <div class="chat-body mat-modal-chat-body"></div>
-              <div class="chat-suggest mat-modal-suggest">
-                <span class="cs-label">// suggested follow-ups</span>
-                <span class="cs" data-mat-cs>summarize this in 5 bullets</span>
-                <span class="cs" data-mat-cs>what's the most important takeaway?</span>
-                <span class="cs" data-mat-cs>quiz me on this</span>
-              </div>
-              <form class="chat-input-bar mat-modal-form" style="cursor:text;">
-                <span class="cib-prompt">&gt;</span>
-                <input type="text" class="mat-modal-input" placeholder="ask anything about this document"
-                       autocomplete="off"
-                       style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
-                <span class="cib-hint">return</span>
-              </form>
+            <div class="chat-suggest">
+              <span class="cs-label">// or ask</span>
+              <span class="cs" data-cs>explain this from scratch</span>
+              <span class="cs" data-cs>where will i see this on the next assessment?</span>
+              <span class="cs" data-cs>connect this to another concept</span>
             </div>
+            <form class="chat-input-bar" id="cn-chat-form" style="cursor:text;">
+              <span class="cib-prompt">&gt;</span>
+              <input id="cn-chat-input" type="text" placeholder="ask about this concept" autocomplete="off"
+                     style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
+              <span class="cib-hint">return</span>
+            </form>
           </div>
         </div>`;
-      document.body.appendChild(el);
-      el.addEventListener('click', e => { if (e.target === el) closeMatModal(); });
-      el.querySelector('.em-close').addEventListener('click', closeMatModal);
-      el.querySelector('.mat-modal-form').addEventListener('submit', e => {
+
+      // Wire nudges
+      view.querySelectorAll('.nudge').forEach(el => {
+        el.addEventListener('click', () => sendChat('concept', key, el.dataset.nudge || el.querySelector('.n-name').textContent, view.querySelector('#cn-chat-body')));
+      });
+      // Wire form + suggestions
+      view.querySelector('#cn-chat-form').addEventListener('submit', e => {
         e.preventDefault();
-        const inp = el.querySelector('.mat-modal-input');
-        const q = inp.value.trim();
-        if (!q) return;
+        const inp = view.querySelector('#cn-chat-input');
+        const q = inp.value.trim(); if (!q) return;
         inp.value = '';
-        sendMatChat(q);
+        sendChat('concept', key, q, view.querySelector('#cn-chat-body'));
       });
-      el.querySelectorAll('[data-mat-cs]').forEach(cs => {
-        cs.addEventListener('click', () => sendMatChat(cs.textContent.trim()));
+      view.querySelectorAll('[data-cs]').forEach(el => {
+        el.addEventListener('click', () => sendChat('concept', key, el.textContent.trim(), view.querySelector('#cn-chat-body')));
       });
-      el.querySelector('.mat-modal-chat-body').addEventListener('click', (e) => {
-        const cite = e.target.closest('.cite');
-        if (!cite) return;
-        const preview = cite.dataset.citePreview || '';
-        if (preview) sendMatChat(`Quote and expand on this passage: "${preview.slice(0, 160)}…"`);
+      window.dio.active = {kind: 'concept', id: key};
+    } catch (err){
+      body.innerHTML = `<div class="em-loading" style="color:var(--red);">concept load failed: ${esc(err.message || err)}</div>`;
+    }
+  }
+
+  // ─────────── Generic chat sender. `kind` ∈ {course, concept, syllabus, today} ───────────
+  async function sendChat(kind, id, question, bodyEl){
+    if (!bodyEl) return;
+    const url = (
+      kind === 'course'   ? `/api/courses/${encodeURIComponent(id)}/chat` :
+      kind === 'concept'  ? `/api/concepts/${encodeURIComponent(id)}/chat` :
+      kind === 'syllabus' ? `/api/syllabus/${encodeURIComponent(id)}/chat` :
+      null
+    );
+    if (!url){
+      bodyEl.insertAdjacentHTML('beforeend', chatBubbleHtml('agent', 'dio',
+        `<span style="color:var(--red);">No chat endpoint for ${esc(kind)}.</span>`, []));
+      return;
+    }
+    bodyEl.insertAdjacentHTML('beforeend', chatBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
+    const pendingId = 'pending-' + Date.now();
+    bodyEl.insertAdjacentHTML('beforeend',
+      `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
+    requestAnimationFrame(() => { bodyEl.scrollTop = bodyEl.scrollHeight; });
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        credentials: 'same-origin',
+        body: JSON.stringify({question, top_k: 6, history: []}),
       });
-      document.addEventListener('keydown', e => {
-        if (e.key === 'Escape' && matModalEl && matModalEl.classList.contains('open')) closeMatModal();
-      });
-      matModalEl = el;
-      return el;
-    }
-
-    function closeMatModal(){
-      if (matModalEl) matModalEl.classList.remove('open');
-      matModalActive = null;
-      matModalHistory = [];
-    }
-
-    // Returns the canonical ID to call the syllabus endpoints with — works
-    // for both LMSResource (resource_id) and LMSAssignment (lms_id). The
-    // backend /detail emits `id`; we fall back to lms_id for older paths.
-    function materialId(it){
-      return (it && (it.id || it.lms_id || it.resource_id)) || '';
-    }
-
-    async function openMaterialModal(item, courseRow){
-      const el = ensureMatModal();
-      matModalActive = item;
-      const mid = materialId(item);
-      if (!mid){
-        const stage = el.querySelector('.mat-modal-stage');
-        stage.innerHTML = `<div class="em-loading" style="color:var(--red);">This material has no usable identifier — open Brightspace directly: ${item.html_url ? `<a href="${esc(item.html_url)}" target="_blank">${esc(item.title || 'link')}</a>` : '(no url)'}.</div>`;
-        el.classList.add('open');
-        return;
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const pending = bodyEl.querySelector('#' + pendingId);
+      if (pending){
+        const ansHtml = esc(d.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
+        pending.outerHTML = chatBubbleHtml('agent', `${kind} · ${d.context_used != null ? d.context_used + ' sources' : 'reply'}`,
+          ansHtml, d.citations || []);
       }
-      matModalHistory = [];
-      const code = parseCode(courseRow.code) || '';
-      const kindLabel = item.kind === 'LMSAssignment' ? 'assignment' : ((item.material_kind || 'document').toLowerCase());
-      el.querySelector('.mat-modal-kind').textContent = `${code.toLowerCase()} · ${kindLabel}`;
-      el.querySelector('.mat-modal-title').textContent = item.title || '(untitled)';
-      const metaParts = [];
-      if (item.chunk_count > 0) metaParts.push(`<b>${item.chunk_count} indexed chunks</b>`);
-      if (item.due_date) metaParts.push(`due ${esc(fmtDue(item.due_date))}`);
-      if (item.points) metaParts.push(`${item.points} pt`);
-      if (item.module) metaParts.push(`from <b>${esc(item.module)}</b>`);
-      el.querySelector('.mat-modal-meta').innerHTML = metaParts.join(' · ');
-      el.querySelector('.mat-modal-chat-course').textContent = (code.toLowerCase() || 'material');
-      el.querySelector('.mat-modal-chat-sub').textContent = `${kindLabel} · grounded in this document`;
-      const cb = el.querySelector('.mat-modal-chat-body');
-      cb.innerHTML = matBubbleHtml('agent', `${code.toLowerCase()} · ${kindLabel}`,
-        item.chunk_count > 0
-          ? `Ask me anything about <b>${esc(item.title || 'this document')}</b>. I have ${item.chunk_count} indexed chunk${item.chunk_count === 1 ? '' : 's'} of it.`
-          : `<b>${esc(item.title || 'this document')}</b> isn't indexed yet — I'll try an on-the-fly parse when you ask. Indexing usually catches up within a sync cycle.`,
-        []);
-      const stage = el.querySelector('.mat-modal-stage');
-      stage.innerHTML = `<div class="em-loading">loading document…</div>`;
-      el.classList.add('open');
-      setTimeout(() => el.querySelector('.mat-modal-input').focus(), 80);
-
-      // PDF Open Parameters: #view=FitH tells the browser PDF viewer to
-      // fit the page to the iframe's width (otherwise its default leaves
-      // grey margins around the page → the small-PDF complaint).
-      const pdfSrc = `/api/syllabus/${encodeURIComponent(mid)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
-
-      // INGESTION-PENDING card. Dio's contract is that every piece of
-      // course content lives in our semantic graph as :LMSChunk +
-      // :LMSConcept — we never punt the student out to NYU SSO or a
-      // third-party host. When a material exists in the LMS as a record
-      // but our ingestor hasn't built chunks for it yet, this card is
-      // shown: titled honestly, hostname surfaced so the team knows
-      // which ingestor needs more work, NO outbound link.
-      // The chat panel keeps working — answers fall back to whatever
-      // chunks exist for the course or to a summary-only mode.
-      function pendingIngestionCardHtml(url, title){
-        let host = '';
-        try { host = new URL(url).hostname; } catch { /* keep '' */ }
-        const titleLine = title ? `<div style="font-family:var(--serif);font-size:22px;font-weight:500;color:var(--fg);margin:4px 0 14px;line-height:1.3;letter-spacing:-0.012em;">${esc(title)}</div>` : '';
-        // Friendly source labels — students don't care about Cypher node labels.
-        const sourceLabel = host ? (
-          host.includes('docs.google.com')   ? 'Google Doc'    :
-          host.includes('sites.google.com')  ? 'Google Site'   :
-          host.includes('drive.google.com')  ? 'Google Drive'  :
-          host.includes('forms.google.com')  ? 'Google Form'   :
-          host.includes('youtube.com')       ? 'YouTube video' :
-          host.includes('brightspace')       ? 'Brightspace page' :
-          host.includes('nyu.edu')           ? 'NYU page'      :
-          host
-        ) : 'external source';
-        return `
-          <div style="padding:56px 36px;text-align:center;max-width:580px;margin:auto;display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;height:100%;">
-            <div style="font-family:var(--mono);font-size:9.5px;letter-spacing:0.18em;color:var(--amber);text-transform:uppercase;display:inline-flex;align-items:center;gap:8px;">
-              <span style="width:7px;height:7px;background:var(--amber);border-radius:50%;animation:blink 1.6s steps(2) infinite;"></span>
-              ingestion pending
-            </div>
-            ${titleLine}
-            <div style="font-family:var(--mono);font-size:10px;letter-spacing:0.14em;color:var(--muted);text-transform:uppercase;margin-bottom:14px;">${esc(sourceLabel)}</div>
-            <div style="font-size:13.5px;color:var(--fg-dim);max-width:46ch;line-height:1.6;">
-              We haven't ingested this material into Dio's semantic graph yet.
-              The ${esc(sourceLabel.toLowerCase())} ingestor will pick it up on the next pass —
-              your coach on the right can still answer using the chunks we already have for this course.
-            </div>
-            <div style="font-family:var(--mono);font-size:9.5px;letter-spacing:0.12em;color:var(--muted-2);text-transform:uppercase;margin-top:18px;">
-              ask the coach instead &middot; nothing leaves dio
-            </div>
-          </div>`;
-      }
-
-      // The /api/syllabus/{rid}/file proxy uses portal cookies, but only
-      // ever returns useful bytes for files actually hosted on the LMS
-      // (Brightspace's /content/enforced paths). For everything else we
-      // show the external card so the student isn't punched into NYU's
-      // SSO inside an iframe.
-      function isLmsHostedUrl(url){
-        if (!url) return false;
-        try {
-          const h = new URL(url).hostname;
-          return /(^|\.)brightspace\./i.test(h)
-              || /(^|\.)canvas\./i.test(h)
-              || /(^|\.)blackboard\./i.test(h)
-              || /(^|\.)d2l\./i.test(h);
-        } catch { return false; }
-      }
-
-      // Decide what to render. Priority:
-      //   1. real PDF on the LMS → proxy iframe (FitH)
-      //   2. extracted text available → render the text card
-      //   3. any URL we can't safely iframe → external card
-      const itemUrl = item.url || item.html_url || item.file_url || '';
-      if (isPdfResource(item) && isLmsHostedUrl(itemUrl)){
-        stage.innerHTML = `<iframe src="${pdfSrc}"
-          style="width:100%;height:100%;border:0;background:#fff;display:block;"
-          title="${esc(item.title || 'document')}"></iframe>`;
-        return;
-      }
-
-      try {
-        const r = await fetch('/api/syllabus/' + encodeURIComponent(mid) + '/text',
-                              {credentials:'same-origin'});
-        if (!r.ok){
-          stage.innerHTML = itemUrl
-            ? pendingIngestionCardHtml(itemUrl, item.title)
-            : `<div class="em-loading" style="color:var(--red);">load failed (HTTP ${r.status})</div>`;
-          return;
-        }
-        const d = await r.json();
-        const ext = d.external_url || itemUrl;
-
-        if (d.render_mode === 'pdf' || d.file_url){
-          // /file proxy can serve it (LMS PDF, even when listed as
-          // render_mode=pdf without explicit isPdfResource match).
-          if (isLmsHostedUrl(ext)){
-            stage.innerHTML = `<iframe src="${pdfSrc}"
-              style="width:100%;height:100%;border:0;background:#fff;display:block;"
-              title="${esc(item.title || 'document')}"></iframe>`;
-          } else {
-            stage.innerHTML = pendingIngestionCardHtml(ext, item.title);
-          }
-        } else if (d.text){
-          stage.innerHTML = renderTextAsPages(d.text);
-        } else if (ext){
-          // gdoc, external, or LMS-page-with-no-extracted-text — all
-          // would either show a login wall or render blank in an
-          // iframe. Send the student to a new tab instead.
-          stage.innerHTML = pendingIngestionCardHtml(ext, item.title);
-        } else {
-          stage.innerHTML = `<div class="em-loading">no inline preview available — try the chat anyway, we'll parse on the fly if there's a URL.</div>`;
-        }
-      } catch (err){
-        stage.innerHTML = itemUrl
-          ? pendingIngestionCardHtml(itemUrl, item.title)
-          : `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+    } catch (err){
+      const pending = bodyEl.querySelector('#' + pendingId);
+      if (pending){
+        pending.outerHTML = chatBubbleHtml('agent', kind,
+          `<span style="color:var(--red);">${esc(err.message || err)}</span>`, []);
       }
     }
+    requestAnimationFrame(() => { bodyEl.scrollTop = bodyEl.scrollHeight; });
+  }
 
-    function matBubbleHtml(role, fromLabel, html, citations){
-      const cites = (citations || []).slice(0, 4).map(c => {
-        const preview = (c.preview || '').slice(0, 240);
-        const score = c.score != null ? ` · ${c.score}` : '';
-        const label = `chunk ${(c.chunk_id || '').slice(-6) || '?'}` + score;
-        return `<span class="cite" data-cite-preview="${esc(preview)}" title="${esc(preview)}">${esc(label)}</span>`;
-      }).join('');
-      return `
-        <div class="chat-msg ${role}">
-          <div class="ch-from">${esc(fromLabel)}</div>
-          <div class="ch-bubble">${html}</div>
-          ${cites ? `<div class="citations">${cites}</div>` : ''}
-        </div>`;
-    }
+  // ─────────── Top-level navigation: thread clicks switch views ───────────
+  (function nav(){
+    const views = () => Array.from(document.querySelectorAll('.view, .view-empty'));
+    const screenTag = document.getElementById('screen-tag');
+    const agentStatus = document.getElementById('agent-status');
 
-    async function sendMatChat(question){
-      if (!matModalActive) return;
-      const el = matModalEl;
-      const cb = el.querySelector('.mat-modal-chat-body');
-      cb.insertAdjacentHTML('beforeend',
-        matBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
-      const pendingId = 'mat-pending-' + Date.now();
-      cb.insertAdjacentHTML('beforeend',
-        `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
-      requestAnimationFrame(() => { cb.scrollTop = cb.scrollHeight; });
-      matModalHistory.push({role:'user', content:question});
-      try {
-        const r = await fetch('/api/syllabus/' + encodeURIComponent(materialId(matModalActive)) + '/chat', {
-          method: 'POST', headers: {'Content-Type':'application/json'},
-          credentials: 'same-origin',
-          body: JSON.stringify({question, history: matModalHistory, top_k: 6}),
-        });
-        if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + (await r.text()).slice(0, 200));
-        const data = await r.json();
-        matModalHistory.push({role:'assistant', content:data.answer});
-        const pending = el.querySelector('#' + pendingId);
-        if (pending){
-          const ansHtml = esc(data.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
-          pending.outerHTML = matBubbleHtml('agent',
-            `${(parseCode(matModalActive.course_lms_id || '') || 'coach').toLowerCase()} · ${data.retrieval_mode || 'reply'}`,
-            ansHtml, data.citations || []);
-        }
-      } catch (err){
-        const pending = el.querySelector('#' + pendingId);
-        if (pending){
-          pending.outerHTML = matBubbleHtml('agent', 'coach',
-            `<span style="color:var(--red);">${esc(err.message || err)}</span>`, []);
-        }
+    function select(threadId){
+      // Map thread → view-id:
+      //   today / week / syllabus       → view of same name
+      //   course-{lms_id}                → view "course-detail" + lazy load
+      //   concept-{key}                  → view "concept-detail" + lazy load
+      //   syllabus-{rid}                 → view "syllabus" + select that tab
+      let viewId = threadId;
+      let loader = null;
+      if (threadId && threadId.startsWith('course-')){
+        const lmsId = threadId.substring('course-'.length);
+        viewId = 'course-detail';
+        loader = () => loadCourse(lmsId);
+      } else if (threadId && threadId.startsWith('concept-')){
+        const key = threadId.substring('concept-'.length);
+        viewId = 'concept-detail';
+        loader = () => loadConcept(key);
+      } else if (threadId && threadId.startsWith('syllabus-')){
+        viewId = 'syllabus';
+        // The syllabus loader (existing v4 logic) accepts a preselect
+        // resource_id via window.dio.preselectSyllabus.
+        window.dio.preselectSyllabus = threadId.substring('syllabus-'.length);
+        loader = () => window.__syllabusAgent && window.__syllabusAgent.reload();
+      } else if (threadId === 'today'){
+        loader = loadToday;
       }
-      requestAnimationFrame(() => { cb.scrollTop = cb.scrollHeight; });
+
+      views().forEach(v => v.classList.toggle('active', v.dataset.view === viewId));
+      document.querySelectorAll('.th-item').forEach(el =>
+        el.classList.toggle('active', el.dataset.th === threadId));
+      const v = document.querySelector('.view[data-view="' + viewId + '"], .view-empty[data-view="' + viewId + '"]');
+      const label = (v && v.dataset.screenLabel) || viewId || 'awaiting';
+      if (screenTag) screenTag.textContent = label;
+      if (agentStatus) agentStatus.textContent = threadId === 'empty' ? 'no thread' : 'thread: ' + label;
+      if (v) v.scrollTop = 0;
+      if (loader) loader();
     }
+    window.dio.select = select;
+
+    // Delegated handler: [data-th-jump] inside views (e.g. "open this concept" buttons)
+    document.addEventListener('click', (e) => {
+      const jump = e.target.closest('[data-th-jump]');
+      if (jump){
+        e.preventDefault();
+        select(jump.dataset.thJump);
+      }
+    });
+
+    // Esc returns to today
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') select('today');
+    });
+
+    // Load the dock and the default view in parallel
+    loadThreads();
+    loadToday();
+
+    // Default landing — already active in markup; just ensure tag is right.
+    select('today');
   })();
-
-  // ============= Syllabus agent: per-course grounded chat =============
   (function syllabusAgent(){
     const view = document.querySelector('.view[data-view="syllabus"]');
     if (!view) return;
@@ -4432,7 +4444,9 @@
           return (b.chunk_count || 0) - (a.chunk_count || 0);
         });
         renderTabs();
-        await openSyllabus(cards[0]);
+        const pre = (window.dio && window.dio.preselectSyllabus);
+        const target = (pre && cards.find(c => c.resource_id === pre)) || cards[0];
+        await openSyllabus(target);
       } catch (err){
         tabsHost.innerHTML = `<span style="color:var(--red);font-family:var(--mono);font-size:11px;">load failed: ${esc(err.message || err)}</span>`;
       }
@@ -4626,699 +4640,11 @@
     });
 
     // Hook the syllabus wb-agent click
+    // v5: thread-rail handles selection — no wb-agent
     const wbAgent = document.querySelector('.wb-agent[data-wb="syllabus"]');
     if (wbAgent){ wbAgent.addEventListener('click', load); }
     window.__syllabusAgent = { reload: () => { loaded = false; load(); } };
   })();
 </script>
-
-<style>
-  /* course-detail modal */
-  .cm-modal{
-    position: fixed; inset: 0; z-index: 250;
-    display: none; align-items: stretch; justify-content: center;
-    background: color-mix(in oklab, var(--bg) 65%, black);
-    backdrop-filter: blur(3px);
-  }
-  .cm-modal.open{ display: flex; }
-  .cm-modal .cm-card{
-    width: min(1280px, 96vw); height: min(880px, 94vh); margin: auto;
-    background: var(--panel); border: 1px solid var(--line);
-    display: grid; grid-template-rows: auto 1fr; overflow: hidden;
-    box-shadow: 0 24px 80px rgba(0,0,0,0.45);
-  }
-  .cm-modal .cm-head{
-    padding: 16px 22px; border-bottom: 1px solid var(--line);
-    display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center;
-  }
-  .cm-modal .cm-code{
-    font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em;
-    color: var(--accent); font-weight: 700; text-transform: uppercase;
-  }
-  .cm-modal .cm-title{
-    font-size: 22px; font-weight: 500; color: var(--fg); margin-top: 4px;
-    letter-spacing: -0.01em;
-  }
-  .cm-modal .cm-meta{
-    margin-top: 6px; font-family: var(--mono); font-size: 11px;
-    letter-spacing: 0.06em; color: var(--muted); text-transform: lowercase;
-  }
-  .cm-modal .cm-meta b{ color: var(--fg); font-weight: 600; }
-
-  .cm-modal .cm-body{
-    display: grid; grid-template-columns: 1.35fr 1fr;
-    overflow: hidden; min-height: 0;
-  }
-  .cm-modal .cm-materials{
-    border-right: 1px solid var(--line);
-    display: flex; flex-direction: column; min-height: 0;
-  }
-  .cm-modal .cm-section-tabs{
-    display: flex; gap: 4px; padding: 12px 16px 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .cm-modal .cm-tab{
-    font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.12em;
-    text-transform: uppercase; padding: 6px 12px 8px; cursor: pointer;
-    border-bottom: 2px solid transparent; color: var(--muted);
-    margin-bottom: -1px;
-  }
-  .cm-modal .cm-tab:hover{ color: var(--fg-dim); }
-  .cm-modal .cm-tab.on{ color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
-  .cm-modal .cm-pane{
-    flex: 1; overflow-y: auto; padding: 14px 16px;
-    background: var(--bg-2); min-height: 0;
-  }
-
-  .cm-modal .cm-module{ border: 1px solid var(--line); background: var(--panel); margin-bottom: 6px; }
-  .cm-modal .cm-module > summary{
-    list-style: none; padding: 10px 14px; cursor: pointer;
-    display: flex; justify-content: space-between; align-items: center;
-    font-size: 13px; color: var(--fg);
-  }
-  .cm-modal .cm-module > summary::-webkit-details-marker{ display: none; }
-  .cm-modal .cm-module > summary::before{
-    content: '▸'; color: var(--accent); margin-right: 10px; display: inline-block;
-    transition: transform .15s;
-  }
-  .cm-modal .cm-module[open] > summary::before{ transform: rotate(90deg); }
-  .cm-modal .cm-module-title{ font-weight: 500; flex: 1; }
-  .cm-modal .cm-module-count{
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em;
-    color: var(--muted); text-transform: uppercase;
-  }
-  .cm-modal .cm-items{ border-top: 1px solid var(--line); }
-  .cm-modal .cm-item{
-    display: grid; grid-template-columns: 50px 1fr auto auto auto;
-    gap: 10px; align-items: center;
-    padding: 8px 14px; border-bottom: 1px dashed var(--line);
-    text-decoration: none; color: var(--fg-dim); font-size: 12px;
-  }
-  .cm-modal .cm-item:last-child{ border-bottom: none; }
-  .cm-modal .cm-item:hover{ background: var(--accent-tint); color: var(--accent); }
-  .cm-modal .cm-item-kind{
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.12em;
-    text-transform: uppercase; color: var(--muted);
-    border: 1px solid var(--line-2); padding: 2px 6px; text-align: center;
-  }
-  .cm-modal .cm-item-title{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cm-modal .cm-item-due, .cm-modal .cm-item-pts, .cm-modal .cm-item-chunks{
-    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em;
-    color: var(--muted); text-transform: uppercase;
-  }
-  .cm-modal .cm-item-chunks{ color: var(--accent); }
-  .cm-modal .cm-empty{
-    padding: 32px 16px; text-align: center; color: var(--muted);
-    font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  .cm-modal .cm-grade-row{
-    display: grid; grid-template-columns: 1fr auto auto;
-    gap: 10px; align-items: baseline;
-    padding: 8px 12px; border-bottom: 1px dashed var(--line);
-    font-size: 12.5px; color: var(--fg-dim); background: var(--panel);
-  }
-  .cm-modal .cm-grade-row:nth-child(odd){ background: var(--bg-2); }
-  .cm-modal .cm-grade-item{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .cm-modal .cm-grade-score{ font-family: var(--mono); color: var(--fg); font-weight: 500; }
-  .cm-modal .cm-grade-score small{ color: var(--muted); margin-left: 4px; }
-  .cm-modal .cm-grade-letter{
-    font-family: var(--mono); font-weight: 700; color: var(--accent);
-    text-align: right; min-width: 28px;
-  }
-
-  .cm-modal .cm-ann, .cm-modal .cm-disc{
-    border: 1px solid var(--line); background: var(--panel);
-    padding: 12px 14px; margin-bottom: 8px;
-    display: block; text-decoration: none; color: var(--fg-dim);
-  }
-  .cm-modal .cm-ann-head{
-    display: flex; justify-content: space-between; align-items: baseline;
-    margin-bottom: 6px; font-size: 13px; color: var(--fg);
-  }
-  .cm-modal .cm-ann-ts{
-    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em;
-    color: var(--muted-2); text-transform: uppercase;
-  }
-  .cm-modal .cm-ann-body{
-    font-size: 12px; color: var(--fg-dim); line-height: 1.55;
-  }
-  .cm-modal .cm-disc:hover{ border-color: var(--accent); }
-
-  .cm-modal .cm-chat{
-    display: flex; flex-direction: column; min-height: 0; background: var(--bg);
-  }
-  .cm-modal .cm-chat-head{
-    padding: 14px 18px; border-bottom: 1px solid var(--line);
-    display: flex; justify-content: space-between; align-items: center;
-  }
-  .cm-modal .cm-chat-name{
-    font-size: 14px; font-weight: 600; color: var(--fg);
-  }
-  .cm-modal .cm-chat-sub{
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em;
-    color: var(--muted); text-transform: uppercase; margin-top: 3px;
-  }
-  .cm-modal .cm-chat-stats{ display: flex; align-items: center; }
-  .cm-modal .cm-chat-stats .pill{ background: var(--accent-tint); border-color: color-mix(in oklab, var(--accent) 35%, transparent); color: var(--accent); }
-
-  .cm-modal .cm-chat-body{
-    flex: 1; overflow-y: auto; padding: 16px 18px;
-    display: flex; flex-direction: column; gap: 14px;
-  }
-  .cm-modal .cm-chat-msg{ display: flex; flex-direction: column; gap: 4px; max-width: 92%; }
-  .cm-modal .cm-chat-msg.user{ align-self: flex-end; align-items: flex-end; }
-  .cm-modal .cm-chat-from{
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em;
-    color: var(--muted); text-transform: uppercase;
-  }
-  .cm-modal .cm-chat-bubble{
-    background: var(--panel); border: 1px solid var(--line);
-    padding: 11px 14px; font-size: 13px; line-height: 1.55; color: var(--fg-dim);
-    max-width: 100%;
-  }
-  .cm-modal .cm-chat-msg.user .cm-chat-bubble{
-    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
-  }
-  .cm-modal .cm-cites{
-    display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px;
-  }
-  .cm-modal .cm-cite{
-    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em;
-    color: var(--muted); border: 1px solid var(--line); padding: 2px 7px;
-    cursor: help;
-  }
-  .cm-modal .cm-chat-form{
-    border-top: 1px solid var(--line); padding: 12px 14px;
-    display: grid; grid-template-columns: 1fr auto; gap: 10px;
-  }
-  .cm-modal .cm-chat-input{
-    border: 1px solid var(--line-2); background: var(--bg-2);
-    padding: 10px 14px; font-family: var(--body); font-size: 13.5px;
-    color: var(--fg); outline: none;
-  }
-  .cm-modal .cm-chat-input:focus{ border-color: var(--accent); }
-
-  /* ============ Course intelligence — semantic-layer view ============ */
-  .course-card{ cursor: pointer; transition: border-color .15s, box-shadow .15s; }
-  .course-card:hover{
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
-  }
-  .course-card .cc-open{
-    font-family: var(--mono); font-size: 9px;
-    color: var(--muted-2); letter-spacing: 0.16em;
-    text-transform: uppercase;
-    margin-top: 4px;
-    display: flex; justify-content: space-between; align-items: center;
-  }
-  .course-card:hover .cc-open{ color: var(--accent); }
-  .course-card .cc-open::after{ content: "→"; }
-
-  .view[data-view="course-detail"] .view-body{
-    padding: 0; min-height: 0;
-  }
-  .ci-wrap{
-    display: grid;
-    grid-template-columns: 1fr 380px;
-    flex: 1; min-height: 0;
-  }
-  @media (max-width: 980px){ .ci-wrap{ grid-template-columns: 1fr; } }
-  .ci-main{
-    overflow-y: auto;
-    padding: 28px 44px 40px;
-    display: flex; flex-direction: column;
-    gap: 28px;
-    min-width: 0; min-height: 0;
-  }
-  .ci-back{
-    display: inline-flex; align-items: center; gap: 8px;
-    font-family: var(--mono);
-    font-size: 10px; color: var(--muted);
-    letter-spacing: 0.14em; text-transform: uppercase;
-    cursor: pointer;
-    margin-bottom: 12px;
-    width: max-content;
-  }
-  .ci-back:hover{ color: var(--accent); }
-  .ci-head-lite{
-    display: flex; flex-direction: column;
-    gap: 4px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid var(--line);
-  }
-  .ci-head-lite .ci-code{
-    font-family: var(--mono); font-size: 10.5px;
-    color: var(--accent); letter-spacing: 0.16em; font-weight: 700;
-  }
-  .ci-head-lite .ci-title{
-    font-family: var(--body);
-    font-weight: 700;
-    font-size: 24px;
-    letter-spacing: -0.012em;
-    line-height: 1.15;
-    color: var(--fg);
-    margin: 2px 0;
-  }
-  .ci-head-lite .ci-prof{
-    font-family: var(--serif);
-    font-style: italic;
-    font-size: 14px;
-    color: var(--muted);
-  }
-
-  .ci-invite{
-    font-family: var(--serif);
-    font-weight: 400;
-    font-size: 28px;
-    line-height: 1.28;
-    letter-spacing: -0.012em;
-    color: var(--fg);
-    max-width: 28ch;
-  }
-  .ci-invite em{
-    font-style: italic;
-    font-weight: 500;
-    color: var(--accent);
-  }
-  .ci-invite-sub{
-    font-family: var(--body);
-    font-size: 13px;
-    color: var(--muted);
-    margin-top: 10px;
-    max-width: 60ch;
-    line-height: 1.6;
-  }
-
-  .doors{
-    display: grid; grid-template-columns: repeat(2, 1fr);
-    gap: 14px;
-  }
-  @media (max-width: 1280px){ .doors{ grid-template-columns: 1fr; } }
-  .door{
-    border: 1px solid var(--line);
-    background: var(--panel);
-    padding: 20px 22px 18px;
-    display: flex; flex-direction: column;
-    gap: 9px;
-    cursor: pointer;
-    position: relative;
-    transition: border-color .15s, background .15s, transform .15s;
-    text-decoration: none;
-  }
-  .door:hover{
-    border-color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 4%, var(--panel));
-    transform: translateY(-1px);
-  }
-  .door .door-why{
-    font-family: var(--mono);
-    font-size: 9.5px; color: var(--muted);
-    letter-spacing: 0.16em; text-transform: uppercase;
-    display: inline-flex; align-items: center; gap: 6px;
-  }
-  .door .door-why::before{
-    content: ""; width: 6px; height: 6px;
-    background: var(--accent); border-radius: 50%;
-    display: inline-block;
-  }
-  .door.weak .door-why{ color: var(--red); }
-  .door.weak .door-why::before{ background: var(--red); }
-  .door.now .door-why{ color: var(--accent); }
-  .door .door-name{
-    font-family: var(--serif);
-    font-weight: 500;
-    font-size: 22px;
-    letter-spacing: -0.012em;
-    line-height: 1.18;
-    color: var(--fg);
-  }
-  .door .door-frame{
-    font-family: var(--body);
-    font-size: 13px;
-    line-height: 1.55;
-    color: var(--fg-dim);
-  }
-  .door .door-open{
-    margin-top: 4px;
-    font-family: var(--mono); font-size: 10px;
-    color: var(--accent); letter-spacing: 0.16em; text-transform: uppercase;
-    display: flex; justify-content: space-between; align-items: center;
-  }
-  .door .door-open::after{ content: "→"; font-size: 14px; }
-  .door.weak .door-open{ color: var(--red); }
-  .door.weak{ border-color: color-mix(in oklab, var(--red) 35%, var(--line)); }
-
-  .ci-trail{ display: flex; flex-direction: column; gap: 10px; }
-  .ci-trail h5{
-    margin: 0; font-family: var(--mono); font-size: 10px;
-    color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
-    font-weight: 500;
-  }
-  .trail-row{ display: flex; gap: 8px; flex-wrap: wrap; }
-  .trail-chip{
-    display: inline-flex; align-items: center; gap: 8px;
-    border: 1px solid var(--line); background: var(--panel);
-    padding: 6px 11px;
-    font-family: var(--body); font-size: 12.5px; color: var(--fg-dim);
-    cursor: pointer;
-  }
-  .trail-chip:hover{
-    border-color: var(--accent); color: var(--accent);
-    background: var(--violet-tint);
-  }
-  .trail-chip small{
-    font-family: var(--mono); font-size: 9.5px;
-    color: var(--muted-2); letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  .ci-footnote{
-    font-family: var(--serif);
-    font-style: italic;
-    font-size: 13px;
-    color: var(--muted);
-    line-height: 1.6;
-    border-top: 1px dashed var(--line);
-    padding-top: 14px;
-    max-width: 64ch;
-  }
-  .ci-footnote b{
-    color: var(--fg-dim);
-    font-weight: 500;
-    font-style: normal;
-    font-family: var(--mono);
-    font-size: 10.5px;
-    letter-spacing: 0.04em;
-  }
-
-  /* Chat panel inside course-detail — reuses existing .chat-panel + .chat-msg
-     styles, adds the input-bar + suggest patterns from the v4(1) mockup. */
-  .view[data-view="course-detail"] .chat-panel{
-    border-left: 1px solid var(--line);
-    border-top: none; border-right: none; border-bottom: none;
-    background: var(--bg); min-height: 0;
-  }
-  .chat-suggest{
-    padding: 10px 14px 8px;
-    border-top: 1px dashed var(--line);
-    display: flex; flex-wrap: wrap; gap: 6px;
-  }
-  .chat-suggest .cs-label{
-    font-family: var(--mono); font-size: 9px;
-    color: var(--muted-2); letter-spacing: 0.14em; text-transform: uppercase;
-    width: 100%;
-  }
-  .chat-suggest .cs{
-    font-family: var(--body); font-size: 11.5px;
-    border: 1px solid var(--line-2);
-    padding: 5px 10px;
-    color: var(--muted); cursor: pointer;
-    background: var(--panel);
-  }
-  .chat-suggest .cs:hover{
-    background: var(--violet-tint);
-    color: var(--accent);
-    border-color: var(--accent);
-  }
-  .chat-input-bar{
-    border-top: 1px solid var(--line);
-    padding: 11px 14px;
-    display: flex; align-items: center; gap: 10px;
-    background: var(--bg-2);
-  }
-  .chat-input-bar .cib-prompt{
-    color: var(--accent); font-weight: 700; font-family: var(--mono); font-size: 14px;
-  }
-  .chat-input-bar .cib-hint{
-    font-family: var(--mono); font-size: 9px; color: var(--muted-2);
-    letter-spacing: 0.12em; text-transform: uppercase;
-    border: 1px solid var(--line); padding: 3px 7px;
-  }
-  .chat-msg .citations{ display: flex; flex-wrap: wrap; gap: 4px; }
-  .chat-msg .cite{
-    display: inline-flex; align-items: center; gap: 4px;
-    font-family: var(--mono);
-    font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase;
-    border: 1px solid var(--line-2);
-    padding: 2px 7px;
-    color: var(--accent); cursor: pointer;
-    background: var(--panel); font-weight: 600;
-  }
-  .chat-msg .cite:hover{ background: var(--violet-tint); border-color: var(--accent); }
-  .chat-msg .cite::before{ content: "§"; opacity: 0.7; }
-
-  /* ----- chat-overlap fixes -----
-     The original .chat-msg.agent had no align-items override, so its
-     children defaulted to align-items:stretch — agent bubbles spanned
-     95% width regardless of content, while user bubbles content-sized.
-     Combined with default flex-shrink:1 on flex children, a stack of
-     messages could compress into each other when the chat-body height
-     was tight (long answers + chat-suggest + input-bar leaving little
-     room). Long words / URLs in answers also overflowed horizontally
-     into neighbouring bubbles. */
-  .chat-msg.agent{ align-items: flex-start; }
-  .chat-body > .chat-msg{ flex-shrink: 0; }   /* never compress messages */
-  .chat-msg .ch-bubble{
-    overflow-wrap: anywhere;
-    word-break: break-word;
-    max-width: 100%;
-    width: fit-content;
-  }
-  /* agent bubbles can stretch in width up to the chat-msg max-width,
-     but they STOP growing once content fits — so two short consecutive
-     answers don't form a wall. */
-  .chat-msg.agent .ch-bubble{ width: auto; max-width: 100%; }
-
-  /* ============ Syllabus picker tabs ============ */
-  .syl-tabs{
-    display: flex; flex-wrap: wrap; gap: 6px;
-    padding: 6px 0 4px;
-    border-bottom: 1px dashed var(--line);
-    margin-bottom: 12px;
-  }
-  .syl-tab{
-    display: inline-flex; align-items: center; gap: 8px;
-    border: 1px solid var(--line);
-    background: var(--panel);
-    padding: 6px 12px;
-    font-family: var(--body);
-    font-size: 12.5px; color: var(--fg-dim);
-    cursor: pointer;
-    transition: border-color .15s, background .15s, color .15s;
-  }
-  .syl-tab:hover{ border-color: var(--accent); color: var(--accent); }
-  .syl-tab.on{
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 600;
-  }
-  .syl-tab.on small{ color: rgba(255,255,255,0.8); }
-  .syl-tab b{ font-family: var(--mono); letter-spacing: 0.08em; font-size: 11px; font-weight: 700; }
-  .syl-tab small{
-    font-family: var(--mono); font-size: 9.5px;
-    color: var(--muted); letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-  .syl-tab.missing{ opacity: 0.55; }
-
-  /* The pdf-stage in the syllabus view should fill remaining height and
-     scroll independently — same fix as the chat-body did. */
-  .view[data-view="syllabus"] .view-body{
-    display: flex; flex-direction: column; min-height: 0;
-  }
-  .view[data-view="syllabus"] .pdf-chat{
-    flex: 1; min-height: 0;
-    /* 50vw PDF + 40% of available (chat). The screens region is
-       (viewport − 232px workbench), so 50vw leaves enough for the
-       chat column on any common laptop monitor (≥1024px wide). */
-    grid-template-columns: 50vw 1fr;
-  }
-  /* Override the global .pdf-stage padding+centering — that's what was
-     squeezing the iframe into a narrow centered block with grey
-     diagonal margins around it. Iframe should fill the full stage. */
-  .view[data-view="syllabus"] .pdf-stage{
-    padding: 0;
-    align-items: stretch;
-    gap: 0;
-    background: var(--bg-2);
-  }
-  .view[data-view="syllabus"] .pdf-stage > iframe{
-    flex: 1; width: 100%; height: 100%; border: 0;
-    background: #fff; display: block;
-  }
-  /* When we fall back to the extracted-text card, keep some breathing
-     room but don't waste the whole iframe area. */
-  .view[data-view="syllabus"] .pdf-stage:has(> .pdf-page){
-    padding: 22px 28px;
-    align-items: center;
-  }
-  .view[data-view="syllabus"] .pdf-viewer{
-    min-height: 0;
-  }
-
-  /* ============ Course materials: tile grid + drill-down modal ============ */
-  .ci-materials{
-    display: flex; flex-direction: column; gap: 12px;
-  }
-  .ci-materials .mat-head{
-    display: flex; justify-content: space-between; align-items: center;
-    gap: 14px; flex-wrap: wrap;
-  }
-  .ci-materials h5{
-    margin: 0; font-family: var(--mono); font-size: 10px;
-    color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
-    font-weight: 500;
-  }
-  .mat-filter{ display: flex; flex-wrap: wrap; gap: 5px; }
-  .mat-filter-chip{
-    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.12em;
-    text-transform: uppercase; color: var(--muted);
-    border: 1px solid var(--line-2); background: var(--panel);
-    padding: 3px 8px; cursor: pointer;
-  }
-  .mat-filter-chip small{ color: var(--muted-2); margin-left: 4px; font-size: 9px; }
-  .mat-filter-chip:hover{ color: var(--accent); border-color: var(--accent); }
-  .mat-filter-chip.on{
-    background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
-    font-weight: 600;
-  }
-  .mat-filter-chip.on small{ color: rgba(255,255,255,0.7); }
-
-  .mat-grid{
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 10px;
-  }
-  .mat-tile{
-    border: 1px solid var(--line);
-    background: var(--panel);
-    padding: 12px 14px 11px;
-    display: flex; flex-direction: column;
-    gap: 8px;
-    cursor: pointer;
-    transition: border-color .15s, background .15s, transform .15s;
-    min-height: 110px;
-    outline: none;
-  }
-  .mat-tile:hover, .mat-tile:focus-visible{
-    border-color: var(--accent);
-    background: color-mix(in oklab, var(--accent) 4%, var(--panel));
-    transform: translateY(-1px);
-  }
-  .mat-tile-head{
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 6px;
-  }
-  .mat-tile-glyph{
-    width: 22px; height: 22px;
-    border: 1px solid var(--line-2);
-    background: var(--bg-2);
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: 13px; color: var(--accent);
-  }
-  .mat-tile-kind{
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em;
-    text-transform: uppercase; color: var(--muted);
-  }
-  .mat-tile-title{
-    font-family: var(--body); font-size: 13.5px; font-weight: 500;
-    line-height: 1.35; color: var(--fg);
-    flex: 1;
-    /* Two-line clamp so long titles don't blow up tile heights */
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .mat-tile-foot{
-    display: flex; justify-content: space-between; align-items: center;
-    gap: 8px;
-    font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.08em;
-    text-transform: uppercase; color: var(--muted-2);
-  }
-  .mat-tile-stat{ color: var(--muted-2); }
-  .mat-tile-stat.ready{ color: var(--accent); font-weight: 600; }
-  .mat-tile-due{ color: var(--amber); }
-  .mat-tile.ready{ border-left: 2px solid var(--accent); }
-  .mat-tile.unindexed{ opacity: 0.72; }
-
-  /* Material drill-down modal: viewer (PDF iframe or text) + chat */
-  .mat-modal{
-    position: fixed; inset: 0; z-index: 260;
-    display: none; align-items: stretch; justify-content: center;
-    background: color-mix(in oklab, var(--bg) 70%, black);
-    backdrop-filter: blur(3px);
-  }
-  .mat-modal.open{ display: flex; }
-  .mat-modal-card{
-    /* 50vw PDF + 40vw chat = 90vw of viewport; +2vw breathing room
-       inside the card (the head/footer borders eat the rest). */
-    width: 92vw; height: 94vh; margin: auto;
-    background: var(--panel); border: 1px solid var(--line);
-    display: grid; grid-template-rows: auto 1fr; overflow: hidden;
-    box-shadow: 0 24px 80px rgba(0,0,0,0.45);
-  }
-  .mat-modal-head{
-    padding: 14px 22px;
-    border-bottom: 1px solid var(--line);
-    display: grid; grid-template-columns: 1fr auto;
-    gap: 14px; align-items: center;
-  }
-  .mat-modal-kind{
-    font-family: var(--mono); font-size: 10.5px;
-    color: var(--accent); letter-spacing: 0.14em; font-weight: 700;
-    text-transform: uppercase;
-  }
-  .mat-modal-title{
-    font-family: var(--body); font-size: 20px; font-weight: 600;
-    letter-spacing: -0.01em; color: var(--fg); margin-top: 2px;
-    line-height: 1.2;
-  }
-  .mat-modal-meta{
-    margin-top: 4px; font-family: var(--mono); font-size: 10.5px;
-    color: var(--muted); letter-spacing: 0.06em; text-transform: lowercase;
-  }
-  .mat-modal-meta b{ color: var(--fg-dim); font-weight: 600; }
-  .mat-modal-body{
-    /* PDF gets exactly 50vw of the viewport; chat panel 40vw — the
-       remaining 2vw is split across the modal's own padding/borders.
-       On narrow screens (<1100px) the columns collapse so the PDF
-       isn't squeezed into a postage stamp next to the chat. */
-    display: grid;
-    grid-template-columns: 50vw 40vw;
-    overflow: hidden; min-height: 0;
-  }
-  @media (max-width: 1100px){
-    .mat-modal-body{ grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
-    .mat-modal-viewer{ border-right: none; border-bottom: 1px solid var(--line); }
-  }
-  .mat-modal-viewer{
-    display: flex; flex-direction: column;
-    background: var(--bg-2); border-right: 1px solid var(--line);
-    min-height: 0;
-  }
-  .mat-modal-stage{
-    flex: 1; min-height: 0; overflow: auto;
-    background:
-      repeating-linear-gradient(45deg, var(--bg-2) 0 14px, color-mix(in oklab, var(--bg-2) 88%, black) 14px 16px),
-      var(--bg-2);
-    display: flex;
-    align-items: stretch; justify-content: stretch;
-  }
-  .mat-modal-stage > iframe{ flex: 1; }
-  .mat-modal-stage > .pdf-page{
-    margin: 24px auto; max-width: 720px;
-  }
-  .mat-modal-stage > .em-loading{
-    margin: auto;
-  }
-  .mat-modal .chat-panel{
-    border: none; background: var(--bg);
-    display: flex; flex-direction: column; min-height: 0;
-  }
-</style>
 </body>
 </html>

@@ -1,5 +1,12 @@
 """Dio overview — the landing tab that answers "what should I be doing?"
 
+DASHBOARD CALLER STATUS — v5: the v5 today brief (app/api/today.py)
+replaces this view as the landing surface. The /api/dio endpoints
+remain LIVE for the agents service (which still composes overview
+data on demand) and the post-auth sync pipeline. Do not delete.
+Reuse the analytics + time-bucket helpers here when extending
+/api/today rather than duplicating.
+
 One endpoint, one round-trip: time-bucketed work + analytics + positive
 streaks all at once so the dashboard can render in a single paint.
 """

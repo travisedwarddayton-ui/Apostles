@@ -28,6 +28,10 @@ from app.api.agency import router as agency_router
 from app.api.portfolio import router as portfolio_router
 from app.api.anthropic_shim import router as anthropic_shim_router
 from app.api.syllabus import router as syllabus_router
+# v5 semantic-layer surfaces — first-class concepts, today brief, thread dock
+from app.api.concepts import router as concepts_router
+from app.api.today import router as today_router
+from app.api.threads import router as threads_router
 from app.neo4j_driver import get_student_graph
 from app.config import settings
 from app.store import get_student_by_email
@@ -215,6 +219,10 @@ app.include_router(portfolio_router, prefix="/api", tags=["portfolio"])
 # points its ANTHROPIC_BASE_URL here so no agent code has to change.
 app.include_router(anthropic_shim_router, prefix="/anthropic-shim", tags=["llm"])
 app.include_router(syllabus_router, prefix="/api", tags=["syllabus"])
+# v5 semantic-layer surfaces — concepts, today brief, dock data
+app.include_router(concepts_router, prefix="/api", tags=["concepts"])
+app.include_router(today_router,    prefix="/api", tags=["today"])
+app.include_router(threads_router,  prefix="/api", tags=["threads"])
 
 
 @app.get("/health")

@@ -1,5 +1,13 @@
 """Study Coach API — graph-aware tutor signals.
 
+DASHBOARD CALLER STATUS — v5: study-coach is no longer a top-level
+thread in the v5 dock (its outputs are folded into the today brief
++ per-concept nudges in app/api/concepts.py). Endpoints here remain
+LIVE — the study_coach agent, the post-auth sync, and the worker
+still hit them. Do not delete. Add per-function `DEPRECATED — no
+callers as of YYYY-MM-DD` markers only after grepping the agents
+service + workers confirms zero callers.
+
 Surfaces three things to the dashboard + study_coach agent:
 
   GET /api/coach/weaknesses
