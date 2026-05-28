@@ -2124,8 +2124,10 @@
     display: flex; flex-direction: column;
     gap: 5px;
     max-width: 95%;
-    min-width: 0;   /* prevent intrinsic SVG width from forcing overflow */
+    min-width: 0;       /* allow shrinking below child min-content (SVG) */
+    overflow: hidden;   /* clip anything that still tries to overflow */
   }
+  .chat-msg .ch-bubble{ min-width: 0; max-width: 100%; }
   .chat-msg.user{ align-self: flex-end; align-items: flex-end; }
   .chat-msg.agent{ align-self: flex-start; }
   .chat-msg .ch-from{
