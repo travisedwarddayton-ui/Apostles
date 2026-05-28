@@ -655,7 +655,73 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         for x in chunks_res.result_set
     ]
 
-    if not candidates:
+    # ── Side-loaded context: every signal we have for this course, even
+    # if zero chunks. Surfaces announcements / grades / assignments /
+    # calendar events so a course like ACE-UE 110 (no chunked content,
+    # only 5 announcements) can still answer "what did the professor
+    # post about ending paragraphs?". Otherwise the chat dead-ends on
+    # chunk-only retrieval and the student gets an empty-state reply
+    # while the graph in fact has rich data.
+    aux_blocks: list[str] = []
+    try:
+        a_rows = graph.query(
+            """
+            MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_ANNOUNCEMENT]->(an:LMSAnnouncement)
+            RETURN an.title, an.body, an.posted_at
+            ORDER BY an.posted_at DESC LIMIT 5
+            """,
+            {"lid": lms_id},
+        ).result_set
+        if a_rows:
+            lines = []
+            for t, b, d in a_rows:
+                body_snip = ((b or "").replace("\n", " ").strip())[:400]
+                lines.append(f"- ({d or '?'}) {t or '(untitled)'}"
+                             + (f": {body_snip}" if body_snip else ""))
+            aux_blocks.append("[Announcements from the professor]\n" + "\n".join(lines))
+    except Exception:
+        pass
+    try:
+        g_rows = graph.query(
+            """
+            MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_GRADE]->(g:LMSGrade)
+            WHERE g.points_possible IS NOT NULL
+            RETURN g.item_name, g.points_earned, g.points_possible, g.letter_grade
+            ORDER BY g.last_crawled_at DESC LIMIT 8
+            """,
+            {"lid": lms_id},
+        ).result_set
+        if g_rows:
+            lines = []
+            for item, pe, pp, letter in g_rows:
+                try:
+                    pct = f"{round(100.0 * float(pe) / float(pp), 1)}%" if pp else "—"
+                except Exception:
+                    pct = "—"
+                lines.append(f"- {item or '(item)'}: {pe}/{pp} ({pct})"
+                             + (f" [{letter}]" if letter else ""))
+            aux_blocks.append("[Recent graded work]\n" + "\n".join(lines))
+    except Exception:
+        pass
+    try:
+        as_rows = graph.query(
+            """
+            MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+            RETURN a.title, a.due_date
+            ORDER BY a.due_date ASC LIMIT 8
+            """,
+            {"lid": lms_id},
+        ).result_set
+        if as_rows:
+            lines = [f"- {t or '(assignment)'} (due {d or 'no date'})"
+                     for t, d in as_rows]
+            aux_blocks.append("[Assignments]\n" + "\n".join(lines))
+    except Exception:
+        pass
+
+    aux_context = "\n\n".join(aux_blocks)
+
+    if not candidates and not aux_blocks:
         return {
             "answer": (
                 f"I don't have any course materials to draw from for "
@@ -679,14 +745,19 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         nb = math.sqrt(sum(x * x for x in b))
         return dot / (na * nb) if na and nb else 0.0
 
-    scored = [{**c, "score": cos(qvec, c["embedding"])} for c in candidates]
-    scored.sort(key=lambda x: x["score"], reverse=True)
-    top = scored[: body.top_k]
+    if candidates:
+        scored = [{**c, "score": cos(qvec, c["embedding"])} for c in candidates]
+        scored.sort(key=lambda x: x["score"], reverse=True)
+        top = scored[: body.top_k]
+    else:
+        top = []  # no chunked materials — answer purely from aux signals
 
-    context = "\n\n".join(
+    chunk_context = "\n\n".join(
         f"[Source: {c['title'] or 'resource'}]\n{c['text'][:1800]}"
         for c in top if c["text"]
     )
+    # Merge chunk + aux context — Qwen sees ALL signals the graph has.
+    context = "\n\n".join(s for s in [chunk_context, aux_context] if s)
 
     # Generate answer via Qwen (local vLLM)
     try:
@@ -696,11 +767,14 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
 
     system = (
         "/no_think\n"
-        "You are a study coach grounded in the materials of one college "
-        "course. Answer the student's question using ONLY the retrieved "
-        "context below. Be concrete, cite material titles, and if the "
-        "context doesn't cover the question say so plainly and suggest "
-        "what to look up next. "
+        "You are a study coach grounded in the data of one college "
+        "course. The retrieved context below may include reading/"
+        "lecture passages, professor announcements, graded items, and "
+        "assignment due dates — use ALL of them. Answer the student's "
+        "question using ONLY this context. Be concrete; cite the "
+        "specific announcement / passage / item you drew from. If the "
+        "context truly doesn't cover the question, say so plainly and "
+        "suggest what to look up next. "
         "Output ONLY a JSON object: {\"answer\": \"...\"}. No reasoning, "
         "no preamble, no code fences."
     )
@@ -732,7 +806,11 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
              "preview": (c["text"] or "")[:240], "score": round(c["score"], 4)}
             for c in top
         ],
-        "context_used": len(top),
+        # context_used counts ALL signals Qwen had access to: chunks + aux
+        # blocks (announcements / grades / assignments). The dashboard uses
+        # this to decide whether the reply is "grounded" (eligible for the
+        # contextual chart strip in its bubble).
+        "context_used": len(top) + len(aux_blocks),
         "course": {"title": title, "code": code},
     }
 

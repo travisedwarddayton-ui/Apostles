@@ -339,7 +339,73 @@ async def chat_today(body: TodayChatRequest, request: Request):
         for x in chunks_res.result_set
     ]
 
-    if not candidates:
+    # Side-loaded context: announcements, recent grades, upcoming
+    # assignments across ALL of the student's courses. Even when chunks
+    # exist, these add signal Qwen otherwise misses (chunks only carry
+    # reading/lecture text, not "Town Hall is Friday" or "Quiz 2 score
+    # posted"). When chunks DON'T exist, this is the chat's only
+    # context — without it, the agent dead-ends.
+    aux_blocks: list[str] = []
+    try:
+        a_rows = graph.query(
+            """
+            MATCH (c:LMSCourse)-[:HAS_ANNOUNCEMENT]->(an:LMSAnnouncement)
+            RETURN c.code, an.title, an.body, an.posted_at
+            ORDER BY an.posted_at DESC LIMIT 12
+            """,
+            {},
+        ).result_set
+        if a_rows:
+            lines = []
+            for code, t, b, d in a_rows:
+                body_snip = ((b or "").replace("\n", " ").strip())[:280]
+                lines.append(f"- [{code or '?'}] ({d or '?'}) {t or '(untitled)'}"
+                             + (f": {body_snip}" if body_snip else ""))
+            aux_blocks.append("[Announcements across your courses]\n" + "\n".join(lines))
+    except Exception:
+        pass
+    try:
+        g_rows = graph.query(
+            """
+            MATCH (c:LMSCourse)-[:HAS_GRADE]->(g:LMSGrade)
+            WHERE g.points_possible IS NOT NULL
+            RETURN c.code, g.item_name, g.points_earned, g.points_possible, g.letter_grade
+            ORDER BY g.last_crawled_at DESC LIMIT 12
+            """,
+            {},
+        ).result_set
+        if g_rows:
+            lines = []
+            for code, item, pe, pp, letter in g_rows:
+                try:
+                    pct = f"{round(100.0 * float(pe) / float(pp), 1)}%" if pp else "—"
+                except Exception:
+                    pct = "—"
+                lines.append(f"- [{code or '?'}] {item or '(item)'}: {pe}/{pp} ({pct})"
+                             + (f" [{letter}]" if letter else ""))
+            aux_blocks.append("[Your recent graded work]\n" + "\n".join(lines))
+    except Exception:
+        pass
+    try:
+        as_rows = graph.query(
+            """
+            MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+            WHERE a.due_date IS NOT NULL
+            RETURN c.code, a.title, a.due_date
+            ORDER BY a.due_date ASC LIMIT 12
+            """,
+            {},
+        ).result_set
+        if as_rows:
+            lines = [f"- [{code or '?'}] {t or '(assignment)'} (due {d or 'no date'})"
+                     for code, t, d in as_rows]
+            aux_blocks.append("[Upcoming assignments]\n" + "\n".join(lines))
+    except Exception:
+        pass
+
+    aux_context = "\n\n".join(aux_blocks)
+
+    if not candidates and not aux_blocks:
         return {
             "answer": (
                 "I don't have any of your course materials to draw from "
@@ -354,26 +420,31 @@ async def chat_today(body: TodayChatRequest, request: Request):
         }
 
     qvec = embed_text(question)
-    for c in candidates:
-        c["score"] = _cosine(qvec, c["embedding"])
-    candidates.sort(key=lambda x: x["score"], reverse=True)
-    top = candidates[: int(body.top_k)]
+    if candidates:
+        for c in candidates:
+            c["score"] = _cosine(qvec, c["embedding"])
+        candidates.sort(key=lambda x: x["score"], reverse=True)
+        top = candidates[: int(body.top_k)]
+    else:
+        top = []   # answer purely from aux signals
 
-    context = "\n\n".join(
+    chunk_context = "\n\n".join(
         f"[{(c.get('course_code') or '')} · {c.get('source_title') or 'resource'}]\n{c['text'][:1600]}"
         for c in top if c["text"]
     )
+    context = "\n\n".join(s for s in [chunk_context, aux_context] if s)
 
     system = (
         "/no_think\n"
         "You are Dio, a study assistant that reads across ALL of the "
-        "student's enrolled courses. Answer the question using ONLY "
-        "the retrieved context. Cite course code + source title when "
-        "it adds meaning. If the question requires the student to "
-        "decide between options, be direct. If the context doesn't "
-        "cover the question, say so plainly. Output ONLY a JSON "
-        "object: {\"answer\": \"...\"}. No reasoning, no preamble, "
-        "no code fences."
+        "student's enrolled courses. The context below may include "
+        "reading/lecture passages, professor announcements, graded "
+        "items, and upcoming assignments — use ALL of them. Cite "
+        "course code + source/item when it adds meaning. If the "
+        "question requires the student to decide between options, "
+        "be direct. If the context truly doesn't cover the question, "
+        "say so plainly. Output ONLY a JSON object: {\"answer\": "
+        "\"...\"}. No reasoning, no preamble, no code fences."
     )
     user_payload = (
         f"Retrieved context (across the student's whole graph):\n"
@@ -406,5 +477,5 @@ async def chat_today(body: TodayChatRequest, request: Request):
              "score": round(c["score"], 4)}
             for c in top
         ],
-        "context_used": len(top),
+        "context_used": len(top) + len(aux_blocks),
     }
