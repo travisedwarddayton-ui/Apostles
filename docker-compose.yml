@@ -20,6 +20,14 @@ services:
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB: dio
       MONGO_STUDENTS_COLLECTION: students
+      # ─── Local-only LLM (no Anthropic credits) ─────────────────────────
+      # Shim translates Anthropic /v1/messages → OpenAI-compatible → local
+      # vllm-coder serving qwen3-coder-30b on the host's :8000.
+      QWEN_URL: http://172.17.0.1:8000/v1
+      QWEN_MODEL: qwen3-coder-30b
+      # Hard-clear so any code that bypasses the shim and tries
+      # api.anthropic.com fails fast instead of burning credits.
+      ANTHROPIC_API_KEY: ''
   worker:
     build: .
     command: python -m app.sync.worker
@@ -39,6 +47,13 @@ services:
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB: dio
       MONGO_STUDENTS_COLLECTION: students
+      # 172.18.0.1 is the pac-student-platform_default bridge gateway → host.
+      # The default bridge gateway (172.17.0.1) belongs to a different network
+      # and is unreachable from this compose project. If the bridge recreates
+      # with a new IP, this is the line to update.
+      QWEN_URL: http://172.18.0.1:8000/v1
+      QWEN_MODEL: qwen3-coder-30b
+      ANTHROPIC_API_KEY: ''
   agents:
     build:
       context: ./agents
@@ -48,6 +63,7 @@ services:
     environment:
       ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-http://web:8000/anthropic-shim}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-local-llm}
+      USE_LOGIN_GRAPH: ${USE_LOGIN_GRAPH:-1}
       FASTAPI_URL: http://web:8000
       AGENT_PORT: '3100'
       OPENCLAW_CDP_URL: http://chromium:9222

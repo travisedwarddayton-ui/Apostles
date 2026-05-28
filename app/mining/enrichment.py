@@ -14,9 +14,10 @@ from app.schema.models import (
 
 logger = logging.getLogger(__name__)
 
-ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-MODEL = "claude-sonnet-4-20250514"  # Fast + cheap for structured extraction
-API_URL = "https://api.anthropic.com/v1/messages"
+# Local-only LLM. The vllm-coder service serves qwen3-coder-30b on the host
+# at :8000; docker-compose puts that into QWEN_URL for the web/worker containers.
+LOCAL_LLM_URL = os.environ.get("QWEN_URL", "http://172.17.0.1:8000/v1")
+LOCAL_LLM_MODEL = os.environ.get("QWEN_MODEL", "qwen3-coder-30b")
 
 EXTRACTION_PROMPT = """You are an email intelligence extractor for a university student. Your PRIMARY job is to find EVERY date-bearing item so the student's calendar stays populated.
 
@@ -64,10 +65,6 @@ async def enrich_email_batch(emails: list[dict]) -> EmailEnrichmentResult:
     Each email dict has: subject, from_addr, snippet, date, category
     Returns validated EmailEnrichmentResult.
     """
-    if not ANTHROPIC_API_KEY:
-        logger.warning("No ANTHROPIC_API_KEY — skipping enrichment")
-        return EmailEnrichmentResult()
-
     # Format emails for the prompt
     email_block = ""
     for i, e in enumerate(emails):
@@ -78,31 +75,29 @@ async def enrich_email_batch(emails: list[dict]) -> EmailEnrichmentResult:
         email_block += f"Category: {e.get('category', 'general')}\n"
         email_block += f"Preview: {e.get('snippet', '')[:500]}\n"
 
+    # Local-only call to vllm-coder via OpenAI-compatible /chat/completions.
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
-                API_URL,
-                headers={
-                    "x-api-key": ANTHROPIC_API_KEY,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
+                f"{LOCAL_LLM_URL.rstrip('/')}/chat/completions",
                 json={
-                    "model": MODEL,
-                    "max_tokens": 4096,
+                    "model": LOCAL_LLM_MODEL,
                     "messages": [
                         {
                             "role": "user",
                             "content": f"{EXTRACTION_PROMPT}\n\nHere are the emails to analyze:\n{email_block}",
                         }
                     ],
+                    "max_tokens": 4096,
+                    "temperature": 0.1,
+                    "chat_template_kwargs": {"enable_thinking": False},
                 },
             )
             resp.raise_for_status()
             data = resp.json()
 
-        # Extract text from response
-        text = data["content"][0]["text"].strip()
+        # Extract text from OpenAI-compatible response shape.
+        text = (data["choices"][0]["message"]["content"] or "").strip()
 
         # Parse JSON — handle markdown code blocks
         if text.startswith("```"):

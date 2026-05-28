@@ -18,9 +18,13 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
+# Local-only LLM. The shim defaults (set in docker-compose) point at
+# vllm-coder serving qwen3-coder-30b on the host's :8000.
+LOCAL_LLM_URL = os.environ.get("QWEN_URL", "http://172.17.0.1:8000/v1")
+LOCAL_LLM_MODEL = os.environ.get("QWEN_MODEL", "qwen3-coder-30b")
+# Kept only as a kill-switch — if a future caller hard-codes Anthropic we
+# fall through to the text-only basic_extraction below.
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-MODEL = "claude-sonnet-4-20250514"
-API_URL = "https://api.anthropic.com/v1/messages"
 
 DATA_DIR = Path("/tmp/dio-nyu-syllabi/pdfs")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -76,14 +80,9 @@ async def parse_syllabus_pdf(pdf_path: str, course_code: str = "") -> Optional[P
         logger.warning(f"PDF too short or empty: {pdf_path}")
         return None
 
-    # Truncate to ~8K chars for Claude (most syllabi are 3-15 pages)
+    # Truncate to ~8K chars (most syllabi are 3-15 pages)
     text_truncated = text[:8000]
 
-    if not ANTHROPIC_API_KEY:
-        logger.warning("No ANTHROPIC_API_KEY — returning text-only extraction")
-        return _basic_extraction(text_truncated, course_code)
-
-    # Send to Claude for structured extraction
     prompt = f"""Parse this university syllabus and extract structured data. Return ONLY valid JSON.
 
 {text_truncated}
@@ -108,25 +107,24 @@ Return this JSON structure:
 The topics_covered field should be a flat list of all distinct topics/concepts taught in the course.
 If information is not found, use null or empty arrays. Never make up data."""
 
+    # Local-only call: OpenAI-compatible /chat/completions on vllm-coder.
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(
-                API_URL,
-                headers={
-                    "x-api-key": ANTHROPIC_API_KEY,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
+                f"{LOCAL_LLM_URL.rstrip('/')}/chat/completions",
                 json={
-                    "model": MODEL,
-                    "max_tokens": 4096,
+                    "model": LOCAL_LLM_MODEL,
                     "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": 4096,
+                    "temperature": 0.1,
+                    # Qwen 3.x thinking traces would leak into the JSON output.
+                    "chat_template_kwargs": {"enable_thinking": False},
                 },
             )
             resp.raise_for_status()
             data = resp.json()
 
-        text_resp = data["content"][0]["text"].strip()
+        text_resp = (data["choices"][0]["message"]["content"] or "").strip()
         if text_resp.startswith("```"):
             text_resp = text_resp.split("```")[1]
             if text_resp.startswith("json"):
@@ -136,7 +134,7 @@ If information is not found, use null or empty arrays. Never make up data."""
         return ParsedSyllabus(**raw)
 
     except Exception as e:
-        logger.error(f"Claude syllabus parsing failed: {e}")
+        logger.error(f"local-LLM syllabus parsing failed: {e}")
         return _basic_extraction(text_truncated, course_code)
 
 
