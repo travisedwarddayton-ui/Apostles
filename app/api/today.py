@@ -187,10 +187,29 @@ def _asks_waiting(graph) -> list[dict]:
 
 @router.get("/today")
 async def get_today(request: Request):
-    """Compose today's brief. Cheap to call repeatedly — no Qwen
-    invocation; the rendered text is built from the structured signals
-    we already have. The chat panel on the today view does the
-    open-ended LLM work."""
+    """Compose today's brief via the TodayBrief LangGraph.
+
+    Idempotent: keyed by (student_email, today_iso) — re-calling within
+    the same day returns the same brief, both because composition is
+    deterministic and because the LangGraph's Mongo checkpointer short-
+    circuits the second invocation. Read-only against the student's
+    FalkorDB graph; never writes :LMSConcept or :LMSCourse back.
+
+    The procedural composition that used to live inline here is now
+    `app/today/today_graph.py`. The legacy helpers (_pick_headline_concept,
+    _today_schedule, _asks_waiting) are kept below for any callers that
+    still want them outside a graph context.
+    """
+    email = _student_email(request)
+    from app.today.today_graph import run_today_graph
+    return await run_today_graph(email)
+
+
+@router.get("/today/_legacy")
+async def get_today_legacy(request: Request):
+    """LEGACY composer — kept ONLY as a one-step rollback if the new
+    LangGraph misbehaves in production. Same response shape as /today.
+    Do not call from the dashboard."""
     email = _student_email(request)
     graph = get_student_graph(email)
     today = datetime.now(timezone.utc).date()

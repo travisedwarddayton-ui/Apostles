@@ -3969,7 +3969,16 @@
         greet.innerHTML = `today, the work that matters is <em>${esc(d.headline_concept.name)}.</em>`;
       }
       const frame = view.querySelector('.today-frame');
-      if (frame && d.brief){ frame.textContent = d.brief; }
+      if (frame && d.brief){
+        // Brief from today_graph may include limited HTML (<em>…</em>
+        // around the headline name + course code). Escape everything,
+        // then unescape just <em>…</em> — server-controlled tag, never
+        // user-content. No script-tag risk.
+        const safe = esc(d.brief)
+          .replace(/&lt;em&gt;/g, '<em>')
+          .replace(/&lt;\/em&gt;/g, '</em>');
+        frame.innerHTML = safe;
+      }
       // Replace the "one thing" CTA's target so it jumps to the real concept
       const tfBtn = view.querySelector('.today-focus .tf-act.primary[data-th-jump]');
       if (tfBtn && d.headline_concept){
