@@ -4486,7 +4486,7 @@
           <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
             <div class="mt-head">
               <span class="mt-kind">${esc(r.kind || 'doc')}</span>
-              <span class="mt-chunks">${r.chunk_count} chunks</span>
+              <span class="mt-chunks"></span>
             </div>
             <div class="mt-title">${esc(r.title)}</div>
             <div class="mt-go">open →</div>
@@ -4855,7 +4855,7 @@
             <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
               <div class="mt-head">
                 <span class="mt-kind">${esc(r.kind || 'doc')}</span>
-                <span class="mt-chunks">${r.chunk_count} chunks</span>
+                <span class="mt-chunks"></span>
               </div>
               <div class="mt-title">${esc(r.title)}</div>
               <div class="mt-go">open →</div>
@@ -5183,7 +5183,7 @@
       const d = doors[0];
       const mat = mats[0];
       const matLine = mat
-        ? ` The single highest-leverage material is <em>${esc(mat.title)}</em> (${mat.doors_covered} doors, ${mat.chunk_count} chunks).`
+        ? ` The single highest-leverage material is <em>${esc(mat.title)}</em>.`
         : '';
       return `You're losing points on <em>${esc(w.item || 'graded work')}</em> (${esc(w.pct)}%). The next 25 minutes belong to <em>${esc(d.name)}</em> — it's the concept that lives behind that pattern.${matLine} Open the door on the left, or ask me <i>why this and not another</i>.`;
     }
@@ -5232,7 +5232,7 @@
     if (rel.length){
       return `${title}${courseTag} clusters most tightly with <em>${esc(rel[0].name)}</em>. Mastering one usually shifts the other. Ask me how they connect, or pick one and we drill.`;
     }
-    return `${title}${courseTag} — I'm grounded in ${data.indexed_chunks || 0} indexed passages. Tell me where you're stuck, or ask <i>how do I tell this apart from its lookalike?</i>`;
+    return `${title}${courseTag} — tell me where you're stuck, or ask <i>how do I tell this apart from its lookalike?</i>`;
   }
 
   // ─────────── Chat-panel resize (drag the divider between content and chat) ───────────
@@ -5418,7 +5418,18 @@
       const intel = data.intelligence || {};
       const doors = intel.doors || [];
       engageName.innerHTML = `${esc(code.toLowerCase())} <span style="color:var(--muted); margin:0 6px;">·</span> <span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(c.title)}</span>`;
-      engageAction.innerHTML = `<b>${data.module_count} modules</b> · ${data.chunk_count} chunks indexed · ${data.assignment_count} assignments`;
+      engageAction.innerHTML = (function(){
+        const grades = (data.grades || []).length;
+        const assigns = data.assignment_count || 0;
+        const anns = (data.announcements || []).length;
+        // Learning-framed banner — what the student has to engage with,
+        // not what the crawler has ingested. Avoid chunk/module counts.
+        const parts = [];
+        if (assigns)  parts.push(`<b>${assigns}</b> assignment${assigns === 1 ? '' : 's'}`);
+        if (grades)   parts.push(`<b>${grades}</b> graded item${grades === 1 ? '' : 's'}`);
+        if (anns)     parts.push(`<b>${anns}</b> announcement${anns === 1 ? '' : 's'}`);
+        return parts.length ? parts.join(' · ') : 'nothing yet — re-sync to ingest this course';
+      })();
 
       const renderDoor = d => {
         const cls = d.state === 'weak' ? ' weak' : d.state === 'now' ? ' now' : '';
@@ -5461,7 +5472,7 @@
                   <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
                     <div class="mt-head">
                       <span class="mt-kind">${esc(r.kind || 'doc')}</span>
-                      <span class="mt-chunks">${r.doors_covered} doors · ${r.chunk_count} chunks</span>
+                      <span class="mt-chunks">${r.doors_covered} ideas covered</span>
                     </div>
                     <div class="mt-title">${esc(r.title)}</div>
                     <div class="mt-go">open →</div>
@@ -5481,7 +5492,15 @@
                 }).join('')}</div>
                 <div class="enrich-frame">When a course hasn't posted modules or graded items yet, announcements are the live signal — read these to know what's actually happening in class.</div>
               </div>` : ''}
-            <div class="ci-footnote">${esc((intel.footnote && Object.keys(intel.footnote).length) ? `I'm reading from ${intel.footnote.modules || 0} modules, ${intel.footnote.chunks || 0} indexed passages, ${intel.footnote.graded_items || 0} graded items` + ((data.announcements || []).length ? `, ${(data.announcements || []).length} announcements` : '') + '.' : 'Nothing indexed for this course yet.')}</div>
+            <div class="ci-footnote">${esc((function(){
+              const gItems = (intel.footnote && intel.footnote.graded_items) || 0;
+              const anns = (data.announcements || []).length;
+              if (!gItems && !anns) return 'Nothing learning-relevant indexed for this course yet.';
+              const parts = [];
+              if (gItems) parts.push(`${gItems} graded item${gItems === 1 ? '' : 's'} to learn from`);
+              if (anns)   parts.push(`${anns} announcement${anns === 1 ? '' : 's'} from the professor`);
+              return 'I have ' + parts.join(' and ') + '.';
+            })())}</div>
           </div>
           <div class="col-resizer" data-resizer></div>
           <div class="chat-panel" id="cd-chat-panel">
@@ -5582,7 +5601,7 @@
             <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
               <div class="mt-head">
                 <span class="mt-kind">${esc(r.kind || 'doc')}</span>
-                <span class="mt-chunks">${r.chunk_count} chunks</span>
+                <span class="mt-chunks"></span>
               </div>
               <div class="mt-title">${esc(r.title)}</div>
               <div class="mt-go">open →</div>
@@ -5989,13 +6008,13 @@
 
       const code = parseCode(c.course.code) || c.course.title;
       fileLabel.innerHTML = `<b>&#9783;</b> ${esc(c.title || 'syllabus')}`;
-      chunksLabel.textContent = (c.chunk_count || 0) + ' chunk' + (c.chunk_count === 1 ? '' : 's');
-      engageAction.innerHTML = `<b>${esc(c.title)}</b> &middot; ${esc(c.chunk_count)} indexed chunk${c.chunk_count === 1 ? '' : 's'} &middot; ${code.toLowerCase()} · ${esc(c.course.title)}`;
+      chunksLabel.textContent = '';
+      engageAction.innerHTML = `<b>${esc(c.title)}</b> &middot; ${code.toLowerCase()} · ${esc(c.course.title)}`;
       chatCourse.textContent = code.toLowerCase();
       chatSub.textContent = `${c.course.title} · grounded in this syllabus`;
       chatBody.innerHTML = chatBubbleHtml('agent',
         `${code.toLowerCase()} syllabus · just now`,
-        `Hi — I'm grounded in the <b>${esc(c.title)}</b> syllabus (${c.chunk_count} indexed chunk${c.chunk_count === 1 ? '' : 's'}). Ask me about grading, deadlines, books, attendance, or anything on the page.`,
+        `Hi — open the <b>${esc(c.title)}</b> syllabus on the left. Ask me about grading, deadlines, books, attendance, or anything on the page.`,
         []);
       chatInput.value = '';
 
@@ -6078,7 +6097,7 @@
           <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
             <div class="mt-head">
               <span class="mt-kind">${esc(r.kind || 'doc')}</span>
-              <span class="mt-chunks">${r.shared_concepts} shared · ${r.chunk_count} chunks</span>
+              <span class="mt-chunks">${r.shared_concepts} idea${r.shared_concepts === 1 ? '' : 's'} in common</span>
             </div>
             <div class="mt-title">${esc(r.title)}</div>
             <div class="mt-go">open →</div>

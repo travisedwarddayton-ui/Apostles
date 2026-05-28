@@ -265,14 +265,15 @@ async def list_threads(request: Request):
             human_code = _parse_code(code) or ""
             up = (code or "").upper()
             is_active = any(up.startswith(p) for p in active_term_prefixes)
-            chunk_sub = f"{chunks} chunks" if int(chunks or 0) > 0 else "not yet ingested"
+            ready = int(chunks or 0) > 0
             tail = "" if is_active else " · past term"
+            readiness = "" if ready else " · not yet ingested"
             syllabi.append({
                 "id": f"syllabus-{rid}",
                 "syllabus_id": rid,
                 "name": (title or "syllabus").lower(),
-                "sub": (f"{human_code.lower()} · {chunk_sub}{tail}"
-                        if human_code else f"{chunk_sub}{tail}"),
+                "sub": (f"{human_code.lower()}{readiness}{tail}"
+                        if human_code else f"syllabus{readiness}{tail}"),
                 "icon": "☰",
                 "chunk_count": int(chunks or 0),
                 "is_active_term": is_active,
