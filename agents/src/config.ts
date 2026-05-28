@@ -11,4 +11,10 @@ export const config = {
   falkorPort: parseInt(process.env.FALKOR_PORT || '6379', 10),
   falkorPassword: process.env.FALKOR_PASSWORD || '',
   falkorDbPrefix: process.env.FALKOR_DB_PREFIX || 'student_',
+  // Post-FalkorDB-migration: identity + OAuth tokens live in the central Mongo
+  // `students` collection; per-student knowledge graphs (including
+  // PortalSession + ConversationMessage) live in FalkorDB `student_<sanitized>`.
+  mongoUri: process.env.MONGO_URI || 'mongodb://mongodb:27017',
+  mongoDb: process.env.MONGO_DB || 'dio',
+  mongoStudentsCollection: process.env.MONGO_STUDENTS_COLLECTION || 'students',
 } as const
