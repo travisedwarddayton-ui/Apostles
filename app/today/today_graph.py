@@ -276,180 +276,42 @@ async def pick_headline(state: TodayState) -> dict:
             "trace": _trace("pick_headline", "no concepts")}
 
 
-async def load_grade_signals(state: TodayState) -> dict:
-    """Specific graded items where the headline concept appears in the
-    item name — same string-match heuristic as the weak-signal check,
-    now surfaced with their actual pct so the today view can show
-    "you scored 65% on X (which tests this) → mastering it fixes the
-    pattern".
+# ── enrichment delegating to shared helpers ───────────────────────────────
+# Identical data shape in concept_deepdive_graph and any future surface —
+# see app/concepts/enrichment.py for the underlying Cypher.
 
-    No direct :LMSGrade → :LMSConcept edge exists today; we match by
-    seed token. Future iteration: have Qwen extract concept→item
-    edges during synthesis so this becomes a true graph traversal.
-    """
-    hc = state.get("headline_concept")
-    if not hc or not hc.get("course_lms_id"):
-        return {"grade_signals": [], "trace": _trace("load_grade_signals", "skip — no headline/course")}
-    seed = (hc.get("name") or "").split()[0]
-    if not seed:
-        return {"grade_signals": [], "trace": _trace("load_grade_signals", "skip — no seed")}
-    graph = get_student_graph(state["student_email"])
-    out: list[dict] = []
-    try:
-        res = graph.query(
-            """
-            MATCH (c:LMSCourse {lms_id: $cid})-[:HAS_GRADE]->(g:LMSGrade)
-            WHERE toLower(coalesce(g.item_name, "")) CONTAINS toLower($seed)
-            RETURN g.item_name, g.points_earned, g.points_possible, g.letter_grade
-            ORDER BY g.last_crawled_at DESC LIMIT 6
-            """,
-            {"cid": hc["course_lms_id"], "seed": seed},
-        )
-        for row in res.result_set:
-            item, pe, pp, letter = row
-            try:
-                pct = 100.0 * float(pe) / float(pp) if pp else None
-            except Exception:
-                pct = None
-            out.append({
-                "item": item,
-                "earned": pe, "possible": pp, "letter": letter,
-                "pct": round(pct, 1) if pct is not None else None,
-                "weak": (pct is not None and pct < 80),
-                "gap_to_mastery": round(90.0 - pct, 1) if pct is not None else None,
-            })
-    except Exception as e:
-        logger.debug("grade signals: %s", e)
-    return {"grade_signals": out,
-            "trace": _trace("load_grade_signals", f"{len(out)} grades")}
+async def load_grade_signals(state: TodayState) -> dict:
+    from app.concepts.enrichment import grade_signals_for_concept
+    hc = state.get("headline_concept") or {}
+    rows = await grade_signals_for_concept(
+        student_email=state["student_email"],
+        concept_name=hc.get("name") or "",
+        course_lms_id=hc.get("course_lms_id"),
+    )
+    return {"grade_signals": rows,
+            "trace": _trace("load_grade_signals", f"{len(rows)} grades")}
 
 
 async def load_learning_resources(state: TodayState) -> dict:
-    """The actual material the student should open to master the
-    headline concept. LMSResources MENTIONING the concept, ranked
-    by:
-      • material_kind priority (syllabus → lecture → reading → other)
-      • chunk_count (richer = more to learn from)
-      • presence of a usable URL (filters out ghost rows)
-
-    Each row carries enough context for the dashboard to render a
-    clickable tile and route into the syllabus / course-material
-    viewer without another fetch.
-    """
-    hc = state.get("headline_concept")
-    if not hc:
-        return {"learning_resources": [], "trace": _trace("load_learning_resources", "skip")}
-    nk = hc.get("key")
-    if not nk:
-        return {"learning_resources": [], "trace": _trace("load_learning_resources", "skip — no key")}
-    graph = get_student_graph(state["student_email"])
-    KIND_RANK = {
-        "syllabus": 0, "lecture": 1, "reading": 2,
-        "assignment": 3, "reference": 4, "exam": 5,
-        "other": 6, "": 7, None: 7,
-    }
-    out: list[dict] = []
-    try:
-        res = graph.query(
-            """
-            MATCH (r:LMSResource)-[:MENTIONS]->(k:LMSConcept {student_email: $email, name_key: $nk})
-            OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
-            WITH r, count(ch) AS chunks
-            RETURN coalesce(r.resource_id, r.id) AS rid,
-                   r.title, r.url, coalesce(r.material_kind, r.kind) AS kind,
-                   chunks
-            """,
-            {"email": state["student_email"], "nk": nk},
-        )
-        for row in res.result_set:
-            rid, title, url, kind, chunks = row
-            if not rid:
-                continue
-            out.append({
-                "resource_id": rid,
-                "title": title or "(untitled material)",
-                "url": url,
-                "kind": (kind or "").lower(),
-                "chunk_count": int(chunks or 0),
-                "thread_id": f"syllabus-{rid}",  # so the dashboard can data-th-jump
-            })
-    except Exception as e:
-        logger.debug("learning resources: %s", e)
-    out.sort(key=lambda r: (KIND_RANK.get(r["kind"], 7), -r["chunk_count"]))
-    # Cap at 5 — more than that swamps the today surface.
-    return {"learning_resources": out[:5],
-            "trace": _trace("load_learning_resources", f"{len(out[:5])} of {len(out)} resources")}
+    from app.concepts.enrichment import learning_resources_for_concept
+    hc = state.get("headline_concept") or {}
+    rows = await learning_resources_for_concept(
+        student_email=state["student_email"],
+        concept_key=hc.get("key") or "",
+    )
+    return {"learning_resources": rows,
+            "trace": _trace("load_learning_resources", f"{len(rows)} resources")}
 
 
 async def load_related_concepts(state: TodayState) -> dict:
-    """Concepts that co-MENTION the same resources as the headline.
-    These are the ideas that cluster with the headline — mastering
-    one usually shifts the others. Cap at 3.
-
-    Each row is tagged `weak: true` if the student has lost points on
-    a graded item matching the concept's seed token, so the dashboard
-    can render them with the same weakness affordance the dock uses.
-    """
-    hc = state.get("headline_concept")
-    if not hc:
-        return {"related_concepts": [], "trace": _trace("load_related_concepts", "skip")}
-    nk = hc.get("key")
-    if not nk:
-        return {"related_concepts": [], "trace": _trace("load_related_concepts", "skip — no key")}
-    graph = get_student_graph(state["student_email"])
-    out: list[dict] = []
-    try:
-        # Concepts that share a MENTIONING resource with the headline.
-        # Filter out the headline itself.
-        res = graph.query(
-            """
-            MATCH (r:LMSResource)-[:MENTIONS]->(k:LMSConcept {student_email: $email, name_key: $nk})
-            MATCH (r)-[:MENTIONS]->(other:LMSConcept)
-            WHERE other.name_key <> $nk
-              AND other.student_email = $email
-            WITH other, count(DISTINCT r) AS cluster_strength
-            RETURN other.name, other.name_key, other.description, other.course_lms_id,
-                   coalesce(other.mention_count, 0), cluster_strength
-            ORDER BY cluster_strength DESC,
-                     coalesce(other.mention_count, 0) DESC
-            LIMIT 8
-            """,
-            {"email": state["student_email"], "nk": nk},
-        )
-        for row in res.result_set:
-            name, key, desc, course_lms_id, mc, cs = row
-            if not name or not key:
-                continue
-            is_weak = False
-            try:
-                seed = (name or "").split()[0]
-                if seed and course_lms_id:
-                    g = graph.query(
-                        """
-                        MATCH (c:LMSCourse {lms_id: $cid})-[:HAS_GRADE]->(g:LMSGrade)
-                        WHERE toLower(coalesce(g.item_name, "")) CONTAINS toLower($seed)
-                          AND g.points_possible IS NOT NULL
-                          AND toFloat(g.points_earned) / toFloat(g.points_possible) < 0.8
-                        RETURN count(g)
-                        """,
-                        {"cid": course_lms_id, "seed": seed},
-                    )
-                    if g.result_set and int(g.result_set[0][0] or 0) > 0:
-                        is_weak = True
-            except Exception:
-                pass
-            out.append({
-                "key": key, "name": name,
-                "tagline": (desc or "").strip(),
-                "cluster_strength": int(cs or 0),
-                "mention_count": int(mc or 0),
-                "weak": is_weak,
-                "thread_id": f"concept-{key}",
-            })
-    except Exception as e:
-        logger.debug("related concepts: %s", e)
-    return {"related_concepts": out[:3],
-            "trace": _trace("load_related_concepts", f"{len(out[:3])} of {len(out)} related")}
+    from app.concepts.enrichment import related_concepts_of
+    hc = state.get("headline_concept") or {}
+    rows = await related_concepts_of(
+        student_email=state["student_email"],
+        concept_key=hc.get("key") or "",
+    )
+    return {"related_concepts": rows,
+            "trace": _trace("load_related_concepts", f"{len(rows)} related")}
 
 
 async def load_schedule(state: TodayState) -> dict:

@@ -38,6 +38,10 @@ class ConceptState(TypedDict, total=False):
     textbook_quote: Optional[dict]
     nudges: list[dict]
     indexed_chunks: int
+    # Enrichment — same shape today_graph uses, so concept + today
+    # views render the same tiles/chips with the same logic.
+    learning_resources: list[dict]
+    related_concepts: list[dict]
     payload: dict
     trace: list[dict]
 
@@ -165,6 +169,28 @@ async def load_textbook_quote(state: ConceptState) -> dict:
     }
 
 
+async def load_learning_resources(state: ConceptState) -> dict:
+    """Same shared helper today's enrichment calls — keeps the data
+    shape identical across surfaces."""
+    from app.concepts.enrichment import learning_resources_for_concept
+    rows = await learning_resources_for_concept(
+        student_email=state["student_email"],
+        concept_key=state["concept_key"],
+    )
+    return {"learning_resources": rows,
+            "trace": _trace("load_learning_resources", f"{len(rows)} resources")}
+
+
+async def load_related_concepts(state: ConceptState) -> dict:
+    from app.concepts.enrichment import related_concepts_of
+    rows = await related_concepts_of(
+        student_email=state["student_email"],
+        concept_key=state["concept_key"],
+    )
+    return {"related_concepts": rows,
+            "trace": _trace("load_related_concepts", f"{len(rows)} related")}
+
+
 async def build_nudges(state: ConceptState) -> dict:
     """Three canonical nudges — same shape the v5 mockup uses. Chat
     seeds are concrete questions the chat panel can fire."""
@@ -197,6 +223,9 @@ async def compose(state: ConceptState) -> dict:
             "textbook_quote": state.get("textbook_quote"),
             "indexed_chunks": int(state.get("indexed_chunks") or 0),
             "nudges": state.get("nudges") or [],
+            # Enrichment surfaces — same shape today's view consumes
+            "learning_resources": state.get("learning_resources") or [],
+            "related_concepts":   state.get("related_concepts") or [],
         },
         "trace": _trace("compose", "ok"),
     }
@@ -204,17 +233,21 @@ async def compose(state: ConceptState) -> dict:
 
 def build_concept_graph(checkpointer=None):
     g = StateGraph(ConceptState)
-    g.add_node("load_concept",        load_concept)
-    g.add_node("load_pins",           load_pins)
-    g.add_node("load_textbook_quote", load_textbook_quote)
-    g.add_node("build_nudges",        build_nudges)
-    g.add_node("compose",             compose)
+    g.add_node("load_concept",            load_concept)
+    g.add_node("load_pins",               load_pins)
+    g.add_node("load_textbook_quote",     load_textbook_quote)
+    g.add_node("load_learning_resources", load_learning_resources)
+    g.add_node("load_related_concepts",   load_related_concepts)
+    g.add_node("build_nudges",            build_nudges)
+    g.add_node("compose",                 compose)
     g.add_edge(START, "load_concept")
-    g.add_edge("load_concept",        "load_pins")
-    g.add_edge("load_pins",           "load_textbook_quote")
-    g.add_edge("load_textbook_quote", "build_nudges")
-    g.add_edge("build_nudges",        "compose")
-    g.add_edge("compose",             END)
+    g.add_edge("load_concept",            "load_pins")
+    g.add_edge("load_pins",               "load_textbook_quote")
+    g.add_edge("load_textbook_quote",     "load_learning_resources")
+    g.add_edge("load_learning_resources", "load_related_concepts")
+    g.add_edge("load_related_concepts",   "build_nudges")
+    g.add_edge("build_nudges",            "compose")
+    g.add_edge("compose",                 END)
     return g.compile(checkpointer=checkpointer) if checkpointer is not None else g.compile()
 
 

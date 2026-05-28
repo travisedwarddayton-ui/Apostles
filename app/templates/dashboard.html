@@ -4322,6 +4322,28 @@
               <div class="ci-invite-sub">These ${doors.length} ideas are sitting in your indexed material right now.</div>
             </div>
             <div class="doors">${doors.map(renderDoor).join('') || `<div class="em-loading" style="grid-column:1 / -1;">no concepts indexed yet.</div>`}</div>
+            ${(data.weak_grades || []).length ? `
+              <div class="concept-section">
+                <h5>// grades on the line in this course</h5>
+                <div class="grade-pill-row">${(data.weak_grades || []).map(g => `
+                  <span class="grade-pill gp-weak" title="${esc(g.item || '')}">${esc(g.pct + '%')} · ${esc((g.item || '').slice(0, 32))}</span>
+                `).join('')}</div>
+                <div class="enrich-frame">Fixing these is where the biggest grade movement happens — the doors above tell you the concepts behind them.</div>
+              </div>` : ''}
+            ${(data.high_leverage_materials || []).length ? `
+              <div class="concept-section">
+                <h5>// highest-leverage materials</h5>
+                <div class="mat-tile-row">${(data.high_leverage_materials || []).map(r => `
+                  <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
+                    <div class="mt-head">
+                      <span class="mt-kind">${esc(r.kind || 'doc')}</span>
+                      <span class="mt-chunks">${r.doors_covered} doors · ${r.chunk_count} chunks</span>
+                    </div>
+                    <div class="mt-title">${esc(r.title)}</div>
+                    <div class="mt-go">open →</div>
+                  </a>`).join('')}</div>
+                <div class="enrich-frame">These resources cover multiple doors. Opening one teaches several headline ideas at once.</div>
+              </div>` : ''}
             <div class="ci-footnote">${esc((intel.footnote && Object.keys(intel.footnote).length) ? `I'm reading from ${intel.footnote.modules || 0} modules, ${intel.footnote.chunks || 0} indexed passages, ${intel.footnote.graded_items || 0} graded items.` : 'Nothing indexed for this course yet.')}</div>
           </div>
           <div class="chat-panel" id="cd-chat-panel">
@@ -4409,6 +4431,31 @@
           <blockquote>${esc(tq.text)}<footer>${esc(tq.source_title || 'indexed material')}</footer></blockquote>
         </div>` : '';
 
+      // Enrichment — same shape today serves
+      const mats = data.learning_resources || [];
+      const rel  = data.related_concepts   || [];
+      const matsHtml = mats.length ? `
+        <div class="concept-section">
+          <h5>// open these to master it</h5>
+          <div class="mat-tile-row">${mats.map(r => `
+            <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
+              <div class="mt-head">
+                <span class="mt-kind">${esc(r.kind || 'doc')}</span>
+                <span class="mt-chunks">${r.chunk_count} chunks</span>
+              </div>
+              <div class="mt-title">${esc(r.title)}</div>
+              <div class="mt-go">open →</div>
+            </a>`).join('')}</div>
+        </div>` : '';
+      const relHtml = rel.length ? `
+        <div class="concept-section">
+          <h5>// concepts that cluster with it</h5>
+          <div class="cluster-row">${rel.map(x => `
+            <span class="cluster-chip${x.weak ? ' weak' : ''}" data-th-jump="${esc(x.thread_id)}">
+              ${esc(x.name)}<small>cluster ${x.cluster_strength}</small>
+            </span>`).join('')}</div>
+        </div>` : '';
+
       body.innerHTML = `
         <div class="concept-wrap">
           <div class="concept-main">
@@ -4420,6 +4467,8 @@
               <div class="pin-row">${pinsHtml}</div>
             </div>` : ''}
             ${tqHtml}
+            ${matsHtml}
+            ${relHtml}
             <div class="concept-section">
               <h5>// what to do next</h5>
               <div class="nudge-row">${nudgesHtml}</div>

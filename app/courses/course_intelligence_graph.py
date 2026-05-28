@@ -39,6 +39,11 @@ class CourseState(TypedDict, total=False):
     intelligence: dict        # doors + trail + footnote
     chunk_count: int
     concept_count: int
+    # Enrichment — course-scoped versions of today/concept enrichment.
+    # weak_grades = items in THIS course where the student lost points
+    # high_leverage_materials = resources covering the most door-concepts
+    weak_grades: list[dict]
+    high_leverage_materials: list[dict]
     payload: dict
     trace: list[dict]
 
@@ -336,6 +341,113 @@ async def compose_footnote(state: CourseState) -> dict:
     }
 
 
+async def load_weak_grades(state: CourseState) -> dict:
+    """Graded items in THIS course where the student scored below 80% —
+    the items where they're actually bleeding points. Different from
+    `grades` (which is the full list); this surfaces the action-worthy
+    subset.
+
+    Returns the top 5 by gap-to-mastery (worst first), with the same
+    pill-shape the today + concept views consume.
+    """
+    if not state.get("course"):
+        return {"weak_grades": [], "trace": _trace("load_weak_grades", "skip")}
+    email = state["student_email"]
+    lid = state["lms_id"]
+    graph = get_student_graph(email)
+    out: list[dict] = []
+    try:
+        res = graph.query(
+            """
+            MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_GRADE]->(g:LMSGrade)
+            WHERE g.points_possible IS NOT NULL
+              AND toFloat(g.points_possible) > 0
+              AND toFloat(g.points_earned) / toFloat(g.points_possible) < 0.8
+            RETURN g.item_name, g.points_earned, g.points_possible, g.letter_grade,
+                   toFloat(g.points_earned) / toFloat(g.points_possible) AS frac
+            ORDER BY frac ASC LIMIT 5
+            """,
+            {"lid": lid},
+        )
+        for row in res.result_set:
+            item, pe, pp, letter, frac = row
+            pct = round(100.0 * float(frac), 1) if frac is not None else None
+            out.append({
+                "item": item,
+                "earned": pe, "possible": pp, "letter": letter,
+                "pct": pct,
+                "weak": True,
+                "gap_to_mastery": round(90.0 - pct, 1) if pct is not None else None,
+            })
+    except Exception as e:
+        logger.debug("weak grades: %s", e)
+    return {"weak_grades": out,
+            "trace": _trace("load_weak_grades", f"{len(out)} below-80")}
+
+
+async def load_high_leverage_materials(state: CourseState) -> dict:
+    """Resources that MENTION the MOST door-concepts. Opening one of
+    these teaches several headline ideas at once — high yield per click.
+
+    Different from concept-scoped `learning_resources` (which picks
+    materials that mention ONE concept): here we count co-mentions
+    across the door set so the materials are course-wide load-bearing.
+
+    Falls back to the top-chunk materials if the doors list is empty.
+    """
+    if not state.get("course"):
+        return {"high_leverage_materials": [], "trace": _trace("load_high_leverage_materials", "skip")}
+    email = state["student_email"]
+    lid = state["lms_id"]
+    intel = state.get("intelligence") or {}
+    doors = intel.get("doors") or []
+    door_names = [d["name"] for d in doors if d.get("name")]
+    graph = get_student_graph(email)
+
+    # No doors yet → skip. The today view's enrichment + concept view
+    # already cover the per-concept material recommendation.
+    if not door_names:
+        return {"high_leverage_materials": [],
+                "trace": _trace("load_high_leverage_materials", "no doors")}
+
+    out: list[dict] = []
+    try:
+        res = graph.query(
+            """
+            MATCH (r:LMSResource)-[:MENTIONS]->(k:LMSConcept)
+            WHERE k.student_email = $email
+              AND k.course_lms_id = $lid
+              AND k.name IN $names
+            OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+            WITH r, count(DISTINCT k) AS doors_covered, count(ch) AS chunks
+            WHERE doors_covered >= 1
+            RETURN coalesce(r.resource_id, r.id) AS rid,
+                   r.title, r.url, coalesce(r.material_kind, r.kind) AS kind,
+                   chunks, doors_covered
+            ORDER BY doors_covered DESC, chunks DESC LIMIT 5
+            """,
+            {"email": email, "lid": lid, "names": door_names},
+        )
+        for row in res.result_set:
+            rid, title, url, kind, chunks, dc = row
+            if not rid:
+                continue
+            out.append({
+                "resource_id": rid,
+                "title": title or "(untitled material)",
+                "url": url,
+                "kind": (kind or "").lower(),
+                "chunk_count": int(chunks or 0),
+                "doors_covered": int(dc or 0),
+                "thread_id": f"syllabus-{rid}",
+            })
+    except Exception as e:
+        logger.debug("high-leverage materials: %s", e)
+    return {"high_leverage_materials": out,
+            "trace": _trace("load_high_leverage_materials",
+                            f"{len(out)} across {len(door_names)} doors")}
+
+
 async def emit(state: CourseState) -> dict:
     if not state.get("course"):
         return {"payload": None, "trace": _trace("emit", "404 — no course")}
@@ -355,6 +467,10 @@ async def emit(state: CourseState) -> dict:
             "resource_count": sum(1 for m in mods for it in m["items"] if it["kind"] == "LMSResource"),
             "assignment_count": sum(1 for m in mods for it in m["items"] if it["kind"] == "LMSAssignment") + len(sa),
             "intelligence": state.get("intelligence") or {"doors": [], "trail": [], "footnote": {}},
+            # Enrichment surfaces — same data shapes as today / concept,
+            # so .grade-pill + .mat-tile-today CSS renders them identically.
+            "weak_grades": state.get("weak_grades") or [],
+            "high_leverage_materials": state.get("high_leverage_materials") or [],
         },
         "trace": _trace("emit", "ok"),
     }
@@ -362,19 +478,25 @@ async def emit(state: CourseState) -> dict:
 
 def build_course_graph(checkpointer=None):
     g = StateGraph(CourseState)
-    g.add_node("load_course",      load_course)
-    g.add_node("load_modules",     load_modules)
-    g.add_node("load_secondary",   load_secondary)
-    g.add_node("score_doors",      score_doors)
-    g.add_node("compose_footnote", compose_footnote)
-    g.add_node("emit",             emit)
+    g.add_node("load_course",                 load_course)
+    g.add_node("load_modules",                load_modules)
+    g.add_node("load_secondary",              load_secondary)
+    g.add_node("score_doors",                 score_doors)
+    g.add_node("compose_footnote",            compose_footnote)
+    g.add_node("load_weak_grades",            load_weak_grades)
+    g.add_node("load_high_leverage_materials",load_high_leverage_materials)
+    g.add_node("emit",                        emit)
     g.add_edge(START, "load_course")
-    g.add_edge("load_course",      "load_modules")
-    g.add_edge("load_modules",     "load_secondary")
-    g.add_edge("load_secondary",   "score_doors")
-    g.add_edge("score_doors",      "compose_footnote")
-    g.add_edge("compose_footnote", "emit")
-    g.add_edge("emit",             END)
+    g.add_edge("load_course",                  "load_modules")
+    g.add_edge("load_modules",                 "load_secondary")
+    g.add_edge("load_secondary",               "score_doors")
+    g.add_edge("score_doors",                  "compose_footnote")
+    # Enrichment runs AFTER score_doors because high-leverage materials
+    # are ranked by how many doors they cover.
+    g.add_edge("compose_footnote",             "load_weak_grades")
+    g.add_edge("load_weak_grades",             "load_high_leverage_materials")
+    g.add_edge("load_high_leverage_materials", "emit")
+    g.add_edge("emit",                         END)
     return g.compile(checkpointer=checkpointer) if checkpointer is not None else g.compile()
 
 
