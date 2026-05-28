@@ -109,6 +109,29 @@ async def trigger_syllabus_resources(request: Request,
     return {"queued": True, "student_email": email}
 
 
+@router.post("/project-lms-nodes")
+async def trigger_project_lms_nodes(request: Request,
+                                    background_tasks: BackgroundTasks,
+                                    student_email: str | None = None):
+    """Project every LMS-side node (LMSCourse / LMSModule / LMSGrade /
+    LMSCalendarEvent) into :LMSChunk via the universal projection
+    contract.  Idempotent — only un-projected nodes get embedded.
+    Runs automatically as part of post_auth_graph; this endpoint is
+    for backfill / debugging."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.sync.lms_projection import project_lms_nodes
+
+    async def _run():
+        try:
+            await project_lms_nodes(email)
+        except Exception:
+            logger.exception("lms projection sweep failed for %s", email)
+    background_tasks.add_task(_run)
+    return {"queued": True, "student_email": email}
+
+
 @router.post("/syllabus-calendars")
 async def trigger_syllabus_calendars(request: Request,
                                      background_tasks: BackgroundTasks,

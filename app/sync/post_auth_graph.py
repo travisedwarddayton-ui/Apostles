@@ -334,6 +334,17 @@ async def fetch_courses(state: State) -> dict[str, Any]:
             except Exception:
                 logging.getLogger(__name__).exception(
                     "syllabus calendar pipeline failed for %s", email)
+            # LMS projection sweep — project every LMSCourse / LMSModule /
+            # LMSGrade / LMSCalendarEvent (written by the TS agents
+            # service without embeddings) into :LMSChunk via the
+            # universal agent_projection contract.  Idempotent — only
+            # un-projected nodes get embedded.
+            try:
+                from app.sync.lms_projection import project_lms_nodes
+                await project_lms_nodes(email)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "lms projection sweep failed for %s", email)
             await _asyncio.sleep(60)
             await enqueue_study_coach(student_email=email)
 

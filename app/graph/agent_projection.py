@@ -190,3 +190,46 @@ def text_for_syllabus_event(*,
     section_label = f" §{section}" if section else ""
     return (f"{kind_pretty} · {course_code or '(unknown course)'}{section_label} "
             f"· {date_label} · {title or '(untitled)'}")
+
+
+def text_for_lms_course(*, code: str, title: str, term: str | None) -> str:
+    parts = [f"Course · {code or '(unknown code)'}"]
+    if title:
+        parts.append(title)
+    if term:
+        parts.append(term)
+    return " · ".join(parts)
+
+
+def text_for_lms_module(*, course_code: str, title: str) -> str:
+    return f"Module · {course_code or '(unknown course)'} · {title or '(untitled)'}"
+
+
+def text_for_lms_grade(*, course_code: str, item: str,
+                       earned: float | None, possible: float | None,
+                       pct: float | None, when_iso: str | None) -> str:
+    score = ""
+    if earned is not None and possible is not None and possible:
+        score = f" · {earned:g}/{possible:g}"
+    pct_label = ""
+    if pct is not None:
+        pct_label = f" ({pct:g}%)"
+    when_label = f" · {when_iso}" if when_iso else ""
+    return (f"Grade · {course_code or '(unknown course)'} · "
+            f"{item or '(untitled)'}{score}{pct_label}{when_label}")
+
+
+def text_for_lms_calendar_event(*, course_code: str | None,
+                                start_iso: str, end_iso: str | None,
+                                title: str, location: str | None) -> str:
+    when_label = start_iso
+    try:
+        s = datetime.fromisoformat(start_iso.replace("Z", "+00:00"))
+        when_label = s.strftime("%Y-%m-%d %H:%M (%A)")
+    except Exception:
+        pass
+    parts = [f"Calendar · {course_code or '(no course)'}",
+             when_label, title or "(untitled)"]
+    if location:
+        parts.append(location)
+    return " · ".join(parts)
