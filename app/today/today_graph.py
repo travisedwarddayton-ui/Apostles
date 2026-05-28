@@ -540,17 +540,43 @@ async def compose_brief(state: TodayState) -> dict:
 # ─── Graph factory ─────────────────────────────────────────────────────────
 
 
+async def synthesize_engineered_today(state: TodayState) -> dict:
+    """Qwen-synthesised today plan — symmetric to the weekly plan.
+    Reads the same student-specific signals compose_brief just put
+    into state and produces:
+      {headline, why_this_today, three_actions, prep_for_class, summary_md}
+
+    Cached by content hash in Mongo so refreshes cost zero LLM tokens
+    until any input signal drifts (new grade, deadline, announcement,
+    or just a new calendar day)."""
+    from app.today.today_plan_synthesis import synthesize_today_plan
+    brief = state.get("brief") or {}
+    if not brief:
+        return {"trace": _trace("synthesize_engineered_today", "no brief")}
+    try:
+        plan = await synthesize_today_plan(state["student_email"], brief)
+    except Exception as e:
+        logger.warning("engineered today synthesis failed: %s", e)
+        plan = None
+    if plan:
+        brief["engineered_today"] = plan
+    return {"brief": brief,
+            "trace": _trace("synthesize_engineered_today",
+                            "attached" if plan else "skipped")}
+
+
 def build_today_graph(checkpointer=None):
     g = StateGraph(TodayState)
-    g.add_node("load_context",           load_context)
-    g.add_node("score_concepts",         score_concepts)
-    g.add_node("pick_headline",          pick_headline)
-    g.add_node("load_grade_signals",     load_grade_signals)
-    g.add_node("load_learning_resources",load_learning_resources)
-    g.add_node("load_related_concepts",  load_related_concepts)
-    g.add_node("load_schedule",          load_schedule)
-    g.add_node("load_asks",              load_asks)
-    g.add_node("compose_brief",          compose_brief)
+    g.add_node("load_context",                load_context)
+    g.add_node("score_concepts",              score_concepts)
+    g.add_node("pick_headline",               pick_headline)
+    g.add_node("load_grade_signals",          load_grade_signals)
+    g.add_node("load_learning_resources",     load_learning_resources)
+    g.add_node("load_related_concepts",       load_related_concepts)
+    g.add_node("load_schedule",               load_schedule)
+    g.add_node("load_asks",                   load_asks)
+    g.add_node("compose_brief",               compose_brief)
+    g.add_node("synthesize_engineered_today", synthesize_engineered_today)
     g.add_edge(START, "load_context")
     g.add_edge("load_context",            "score_concepts")
     g.add_edge("score_concepts",          "pick_headline")
@@ -564,7 +590,8 @@ def build_today_graph(checkpointer=None):
     g.add_edge("load_related_concepts",   "load_schedule")
     g.add_edge("load_schedule",           "load_asks")
     g.add_edge("load_asks",               "compose_brief")
-    g.add_edge("compose_brief",           END)
+    g.add_edge("compose_brief",           "synthesize_engineered_today")
+    g.add_edge("synthesize_engineered_today", END)
     if checkpointer is not None:
         return g.compile(checkpointer=checkpointer)
     return g.compile()

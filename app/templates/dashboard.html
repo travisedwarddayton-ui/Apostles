@@ -3132,6 +3132,48 @@
   }
   .today-frame b{ color: var(--fg); font-weight: 500; }
 
+  /* Engineered today — Qwen-synthesised plan, sits between the brief
+     and the "one thing" focus card.  Anchored to today's actual data
+     (deadlines, weak grades, recent announcements) so it stays per
+     student per day. */
+  .today-engineered{
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--accent) 8%, var(--panel));
+    max-width: 72ch;
+  }
+  .today-engineered .te-tag{
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--accent);
+  }
+  .today-engineered .te-headline{
+    font-family: var(--serif); font-size: 18px; font-style: italic;
+    color: var(--fg); line-height: 1.4;
+  }
+  .today-engineered .te-why{
+    font-size: 13.5px; line-height: 1.55; color: var(--fg-dim);
+  }
+  .today-engineered .te-actions{
+    margin: 0; padding-left: 22px;
+    font-size: 13.5px; line-height: 1.55; color: var(--fg);
+  }
+  .today-engineered .te-actions li{ margin: 2px 0; }
+  .today-engineered .te-prep{
+    padding: 8px 12px;
+    border-left: 3px solid var(--accent);
+    background: color-mix(in oklab, var(--accent) 12%, transparent);
+    font-size: 13px; line-height: 1.5; color: var(--fg);
+  }
+  .today-engineered .te-prep-tag{
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--muted);
+    margin-right: 8px;
+  }
+
   /* the one thing that matters most today */
   .today-focus{
     border: 1px solid var(--accent);
@@ -4510,6 +4552,36 @@
           .replace(/&lt;\/em&gt;/g, '</em>');
         frame.innerHTML = safe;
       }
+      // Engineered today — Qwen-synthesised, data-driven plan card.
+      // Inserted right after .today-frame so it sits between the
+      // deterministic headline brief and the primary CTA.  Skipped
+      // silently when synthesis was disabled / failed.
+      const todayMain = view.querySelector('.today-main');
+      const focusEl = todayMain && todayMain.querySelector('.today-focus');
+      let etCard = todayMain && todayMain.querySelector('#today-engineered');
+      const et = d.engineered_today || null;
+      if (et && todayMain){
+        if (!etCard){
+          etCard = document.createElement('section');
+          etCard.id = 'today-engineered';
+          etCard.className = 'today-engineered';
+          if (focusEl) focusEl.insertAdjacentElement('beforebegin', etCard);
+          else todayMain.appendChild(etCard);
+        }
+        const actions = (et.three_actions || []).map(a =>
+          `<li>${esc(a)}</li>`).join('');
+        const prep = (et.prep_for_class || '').trim();
+        etCard.innerHTML = `
+          <div class="te-tag">// engineered for today</div>
+          ${et.headline ? `<div class="te-headline">${esc(et.headline)}</div>` : ''}
+          ${et.why_this_today ? `<div class="te-why">${esc(et.why_this_today)}</div>` : ''}
+          ${actions ? `<ol class="te-actions">${actions}</ol>` : ''}
+          ${prep ? `<div class="te-prep"><span class="te-prep-tag">prep for class</span> ${esc(prep)}</div>` : ''}
+        `;
+      } else if (etCard) {
+        etCard.remove();
+      }
+
       // Replace the "one thing" CTA's target so it jumps to the real concept
       const tfBtn = view.querySelector('.today-focus .tf-act.primary[data-th-jump]');
       if (tfBtn && d.headline_concept){
