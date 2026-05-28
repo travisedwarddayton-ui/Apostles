@@ -2116,11 +2116,13 @@
     padding: 14px;
     display: flex; flex-direction: column;
     gap: 14px;
+    min-width: 0;   /* let bubbles shrink when chat panel narrows */
   }
   .chat-msg{
     display: flex; flex-direction: column;
     gap: 5px;
     max-width: 95%;
+    min-width: 0;   /* prevent intrinsic SVG width from forcing overflow */
   }
   .chat-msg.user{ align-self: flex-end; align-items: flex-end; }
   .chat-msg.agent{ align-self: flex-start; }
@@ -2148,7 +2150,17 @@
     font-size: 13px;
     line-height: 1.6;
     font-family: var(--body);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
+  /* Tame default <p> margins inside agent bubbles — wiki-linked quotes
+     wrap each paragraph in <p>, and the default 1em top/bottom margin
+     causes consecutive bubbles to look like they overlap. */
+  .chat-msg.agent .ch-bubble p{
+    margin: 0 0 8px 0;
+  }
+  .chat-msg.agent .ch-bubble p:last-child{ margin-bottom: 0; }
   .chat-msg.agent .ch-bubble b{ color: var(--fg); font-weight: 500; }
   .chat-msg.agent .ch-bubble .pdf-quote{
     display: block;
@@ -2191,10 +2203,16 @@
     margin-top: 10px;
     padding-top: 8px;
     border-top: 1px dashed var(--rule);
+    max-width: 100%; min-width: 0;
+  }
+  .ch-charts svg{
+    display: block;
+    width: 100%; height: auto; max-width: 100%;
   }
   .cs-card{
     display: flex; flex-direction: column; gap: 4px;
     padding: 4px 0;
+    min-width: 0;
   }
   .cs-card + .cs-card{ border-top: 1px dashed var(--rule); padding-top: 6px; }
   .cs-card .cs-title{
