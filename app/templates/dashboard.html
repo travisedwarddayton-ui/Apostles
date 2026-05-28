@@ -3600,42 +3600,19 @@
                 </div>
                 <div class="ch-status">&#9656; live</div>
               </div>
-              <div class="chat-body">
-                <div class="chat-msg agent">
-                  <div class="ch-from">dio &middot; 06:00</div>
-                  <div class="ch-bubble">
-                    Good morning. The most consequential thing you can do today is fix modus tollens before tonight's pset deadline. <b>I built your day around that</b> &mdash; the 14:45 block is sized for it. Everything else is on autopilot.
-                  </div>
-                  <div class="citations">
-                    <span class="cite">pset 01 &middot; phil 70</span>
-                    <span class="cite">pset 02 &middot; due 23:59</span>
-                  </div>
-                </div>
-                <div class="chat-msg user">
-                  <div class="ch-from">you &middot; 07:42</div>
-                  <div class="ch-bubble">what's the difference between today's one thing and a normal todo?</div>
-                </div>
-                <div class="chat-msg agent">
-                  <div class="ch-from">dio &middot; 07:42</div>
-                  <div class="ch-bubble">
-                    A todo is a task to finish. <b>The one thing is a concept to internalize</b> &mdash; once it clicks, it stops costing you points across <i>every</i> future logic exam, not just tonight's pset. That's why it's worth 25 minutes of real attention instead of just powering through pset 02.
-                  </div>
-                  <div class="citations">
-                    <span class="cite">modus tollens &middot; concept</span>
-                  </div>
-                </div>
-              </div>
+              <div class="chat-body" id="today-chat-body"></div>
               <div class="chat-suggest">
                 <span class="cs-label">// or ask</span>
-                <span class="cs">why this concept and not another?</span>
-                <span class="cs">what am i likely to miss?</span>
-                <span class="cs">rebuild today around something else</span>
+                <span class="cs" data-today-cs>why this concept and not another?</span>
+                <span class="cs" data-today-cs>what am i likely to miss this week?</span>
+                <span class="cs" data-today-cs>rebuild today around something else</span>
               </div>
-              <div class="chat-input-bar">
+              <form class="chat-input-bar" id="today-chat-form" style="cursor:text;">
                 <span class="cib-prompt">&gt;</span>
-                <span class="cib-text">ask anything &middot; answers cite your material<span class="cib-caret"></span></span>
+                <input id="today-chat-input" type="text" placeholder="ask anything · answers cite your material" autocomplete="off"
+                       style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
                 <span class="cib-hint">return</span>
-              </div>
+              </form>
             </div>
 
           </div>
@@ -3689,48 +3666,19 @@
                 </div>
                 <div class="ch-status">&#9656; live</div>
               </div>
-              <div class="chat-body">
-                <div class="chat-msg user">
-                  <div class="ch-from">you &middot; 07:50</div>
-                  <div class="ch-bubble">friday afternoon feels too tight. move the mock exam?</div>
-                </div>
-                <div class="chat-msg agent">
-                  <div class="ch-from">calendar &middot; 07:50</div>
-                  <div class="ch-bubble">
-                    Two options. (1) Move the mock to <b>thursday 18:30</b> &mdash; pushes your psych review to thursday morning. (2) Keep friday but cut the mock to 30 min and skip the post-mock review. I recommend (1) &mdash; thursday already has the focus pattern you score best on.
-                  </div>
-                  <div class="citations">
-                    <span class="cite">study coach &middot; focus pattern</span>
-                    <span class="cite">calendar &middot; fri conflicts</span>
-                  </div>
-                </div>
-                <div class="chat-msg user">
-                  <div class="ch-from">you &middot; 07:51</div>
-                  <div class="ch-bubble">option 1</div>
-                </div>
-                <div class="chat-msg agent">
-                  <div class="ch-from">calendar &middot; 07:51</div>
-                  <div class="ch-bubble">
-                    Done. Mock moved to <b>thu 18:30</b>. Psych review pushed earlier to thu 09:00. Friday gym is back on its usual 17:00 slot. <b>3 events updated</b>.
-                  </div>
-                  <div class="citations">
-                    <span class="cite">+ mock psych25 thu 18:30</span>
-                    <span class="cite">~ review psych25 thu 09:00</span>
-                    <span class="cite">+ gym fri 17:00</span>
-                  </div>
-                </div>
-              </div>
+              <div class="chat-body" id="week-chat-body"></div>
               <div class="chat-suggest">
                 <span class="cs-label">// or ask</span>
-                <span class="cs">protect a 2-hour block tomorrow morning</span>
-                <span class="cs">why is wednesday so light?</span>
-                <span class="cs">when do i actually study best?</span>
+                <span class="cs" data-week-cs>protect a 2-hour block tomorrow morning</span>
+                <span class="cs" data-week-cs>why is wednesday so light?</span>
+                <span class="cs" data-week-cs>when do i actually study best?</span>
               </div>
-              <div class="chat-input-bar">
+              <form class="chat-input-bar" id="week-chat-form" style="cursor:text;">
                 <span class="cib-prompt">&gt;</span>
-                <span class="cib-text">ask the calendar to do something<span class="cib-caret"></span></span>
+                <input id="week-chat-input" type="text" placeholder="ask anything about the week" autocomplete="off"
+                       style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
                 <span class="cib-hint">return</span>
-              </div>
+              </form>
             </div>
 
           </div>
@@ -4065,9 +4013,80 @@
       const fn = view.querySelector('.today-footnote');
       if (fn && d.footnote){ fn.textContent = d.footnote; }
       window.dio.todayPayload = d;
+
+      // Seed the today chat with a welcome bubble that reflects the
+      // composed brief (only if the chat-body is currently empty —
+      // don't trample an active conversation on re-loads).
+      const cb = view.querySelector('#today-chat-body');
+      if (cb && cb.children.length === 0){
+        const hc = d.headline_concept;
+        const greeting = hc
+          ? `Good morning. Today's one thing is <b>${esc(hc.name)}</b> — ask me <i>why this</i>, or pull me into any specific course thread.`
+          : `Good morning. Ask me anything across your enrolled courses — I'll read across every indexed material to answer.`;
+        cb.innerHTML = chatBubbleHtml('agent', `dio · ${nowHM()}`, greeting, []);
+      }
     } catch (err){
       console.warn('today load failed:', err);
     }
+  }
+
+  // ─────────── Today + week chat panels (broadest retrieval) ───────────
+  function wireTopLevelChat(){
+    // Today
+    const tForm = document.getElementById('today-chat-form');
+    const tBody = document.getElementById('today-chat-body');
+    if (tForm && !tForm.dataset.wired){
+      tForm.dataset.wired = '1';
+      tForm.addEventListener('submit', e => {
+        e.preventDefault();
+        const inp = document.getElementById('today-chat-input');
+        const q = inp.value.trim(); if (!q) return;
+        inp.value = '';
+        sendChat('today', '', q, tBody);
+      });
+      document.querySelectorAll('[data-today-cs]').forEach(el => {
+        el.addEventListener('click', () => sendChat('today', '', el.textContent.trim(), tBody));
+      });
+    }
+    // Week
+    const wForm = document.getElementById('week-chat-form');
+    const wBody = document.getElementById('week-chat-body');
+    if (wForm && !wForm.dataset.wired){
+      wForm.dataset.wired = '1';
+      // Seed welcome bubble once
+      if (wBody && wBody.children.length === 0){
+        wBody.innerHTML = chatBubbleHtml('agent', 'calendar',
+          `I read across your week. Ask me <i>protect a block</i>, <i>why is wednesday light</i>, or <i>what should I move</i> — I answer from your indexed material, your gradebook, and the schedule.`, []);
+      }
+      wForm.addEventListener('submit', e => {
+        e.preventDefault();
+        const inp = document.getElementById('week-chat-input');
+        const q = inp.value.trim(); if (!q) return;
+        inp.value = '';
+        sendChat('week', '', q, wBody);
+      });
+      document.querySelectorAll('[data-week-cs]').forEach(el => {
+        el.addEventListener('click', () => sendChat('week', '', el.textContent.trim(), wBody));
+      });
+    }
+  }
+
+  // ─────────── "+ new thread · ask anything" dock CTA ───────────
+  function wireNewThreadCta(){
+    const foot = document.querySelector('.th-foot');
+    if (!foot || foot.dataset.wired) return;
+    foot.dataset.wired = '1';
+    foot.addEventListener('click', () => {
+      // Switch to today, focus the chat input — "ask anything" lives there.
+      window.dio.select('today');
+      setTimeout(() => {
+        const inp = document.getElementById('today-chat-input');
+        if (inp){
+          inp.focus();
+          inp.placeholder = 'ask anything · across all your courses';
+        }
+      }, 80);
+    });
   }
 
   // ─────────── Course-detail view loader ───────────
@@ -4265,13 +4284,15 @@
     }
   }
 
-  // ─────────── Generic chat sender. `kind` ∈ {course, concept, syllabus, today} ───────────
+  // ─────────── Generic chat sender. `kind` ∈ {course, concept, syllabus, today, week} ───────────
   async function sendChat(kind, id, question, bodyEl){
     if (!bodyEl) return;
     const url = (
       kind === 'course'   ? `/api/courses/${encodeURIComponent(id)}/chat` :
       kind === 'concept'  ? `/api/concepts/${encodeURIComponent(id)}/chat` :
       kind === 'syllabus' ? `/api/syllabus/${encodeURIComponent(id)}/chat` :
+      kind === 'today'    ? `/api/today/chat` :
+      kind === 'week'     ? `/api/today/chat` :  // broadest retrieval — same backing endpoint
       null
     );
     if (!url){
@@ -4370,6 +4391,11 @@
     // Load the dock and the default view in parallel
     loadThreads();
     loadToday();
+
+    // Wire the static-markup chat panels (today + week) and the
+    // bottom-of-dock "+ new thread" CTA. Idempotent — won't double-wire.
+    wireTopLevelChat();
+    wireNewThreadCta();
 
     // Default landing — already active in markup; just ensure tag is right.
     select('today');

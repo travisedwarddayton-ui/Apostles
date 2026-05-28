@@ -8,15 +8,23 @@ concept frequency in next-N psets / quizzes.
 
 Cache key is per (student, date) so re-loading the page during the day
 gives the same brief — composed once at the first request and reused.
+
+Also hosts the broadest chat endpoint:
+  POST /today/chat — "ask dio anything", retrieves across every
+                     :LMSChunk in the student's graph. Used by the v5
+                     today chat panel, week chat panel, and the
+                     "+ new thread" dock CTA.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from app.auth_utils import get_session_email
 from app.neo4j_driver import get_student_graph
@@ -228,4 +236,133 @@ async def get_today(request: Request):
             "headline-concept pick is based on yield — weakness × "
             "frequency in upcoming work × cross-course relevance."
         ),
+    }
+
+
+# ─── POST /api/today/chat ──────────────────────────────────────────────────
+
+
+class TodayChatRequest(BaseModel):
+    question: str
+    history: list[dict] | None = None
+    top_k: int = 8
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(x * x for x in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+@router.post("/today/chat")
+async def chat_today(body: TodayChatRequest, request: Request):
+    """Cross-graph chat — broadest retrieval. Pulls from every
+    :LMSChunk the student has indexed, regardless of course/concept.
+
+    Mirrors the per-concept and per-syllabus chat plumbing
+    (MiniLM 384-d query embedding, Qwen JSON-mode synthesis with
+    citations) but with no scope filter on the chunk query.
+
+    This is the v5 today + week chat panel's endpoint AND what the
+    "+ new thread · ask anything" dock CTA fires into.
+    """
+    from app.graph.embedder import embed_text
+    from app.qwen import chat_json, QwenError
+
+    email = _student_email(request)
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(400, "Empty question")
+    graph = get_student_graph(email)
+
+    # Single graph scan over every chunk with an embedding. At 10k students
+    # this is per-student-graph so it's bounded — typical student has
+    # a few hundred to a few thousand chunks. Cap returned candidates at
+    # 800 to keep memory predictable even for the heaviest students.
+    chunks_res = graph.query(
+        """
+        MATCH (r:LMSResource)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WHERE ch.embedding IS NOT NULL
+        OPTIONAL MATCH (c:LMSCourse)-[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r)
+        RETURN ch.id, ch.text, ch.embedding, r.title, c.code
+        LIMIT 800
+        """,
+        {},
+    )
+    candidates = [
+        {"id": x[0], "text": x[1] or "", "embedding": x[2] or [],
+         "source_title": x[3], "course_code": x[4]}
+        for x in chunks_res.result_set
+    ]
+
+    if not candidates:
+        return {
+            "answer": (
+                "I don't have any indexed material for you yet. Once "
+                "Brightspace materials are crawled into the semantic "
+                "graph, I can answer across every course at once. "
+                "Try opening a specific course or syllabus thread in "
+                "the meantime."
+            ),
+            "citations": [],
+            "context_used": 0,
+        }
+
+    qvec = embed_text(question)
+    for c in candidates:
+        c["score"] = _cosine(qvec, c["embedding"])
+    candidates.sort(key=lambda x: x["score"], reverse=True)
+    top = candidates[: int(body.top_k)]
+
+    context = "\n\n".join(
+        f"[{(c.get('course_code') or '')} · {c.get('source_title') or 'resource'}]\n{c['text'][:1600]}"
+        for c in top if c["text"]
+    )
+
+    system = (
+        "/no_think\n"
+        "You are Dio, a study assistant that reads across ALL of the "
+        "student's enrolled courses. Answer the question using ONLY "
+        "the retrieved context. Cite course code + source title when "
+        "it adds meaning. If the question requires the student to "
+        "decide between options, be direct. If the context doesn't "
+        "cover the question, say so plainly. Output ONLY a JSON "
+        "object: {\"answer\": \"...\"}. No reasoning, no preamble, "
+        "no code fences."
+    )
+    user_payload = (
+        f"Retrieved context (across the student's whole graph):\n"
+        f"---\n{context}\n---\n\n"
+        f"Student question: {question}\n\n"
+        "Reply with: {\"answer\": \"...\"}"
+    )
+    messages = [{"role": "system", "content": system}]
+    for h in (body.history or [])[-6:]:
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            messages.append({"role": h["role"], "content": h["content"]})
+    messages.append({"role": "user", "content": user_payload})
+
+    try:
+        result = await chat_json(messages, max_tokens=900)
+        answer = (result.get("answer") or "(empty)").strip()
+    except QwenError as e:
+        raise HTTPException(503, f"Qwen error: {e}")
+    except Exception as e:
+        logger.exception("today chat generation failed")
+        raise HTTPException(500, f"Generation failed: {e}")
+
+    return {
+        "answer": answer,
+        "citations": [
+            {"chunk_id": c["id"],
+             "title": (c["course_code"] or "") + " · " + (c["source_title"] or "source")
+                      if c.get("course_code") else c.get("source_title"),
+             "preview": (c["text"] or "")[:240],
+             "score": round(c["score"], 4)}
+            for c in top
+        ],
+        "context_used": len(top),
     }
