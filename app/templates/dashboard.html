@@ -4716,13 +4716,27 @@
     const dl = (w.courses || []).reduce((n,c) => n + (c.deadlines || []).length, 0);
     const gd = (w.courses || []).reduce((n,c) => n + (c.grades || []).length, 0);
     const an = (w.courses || []).reduce((n,c) => n + (c.announcements || []).length, 0);
+    const mt = (w.courses || []).reduce((n,c) => n + (c.meetings || []).length, 0);
     const range = formatRange(w.iso_start, w.iso_end);
     const totals = [
+      mt ? `<b>${mt}</b> class slot${mt === 1 ? '' : 's'}` : '',
       dl ? `<b>${dl}</b> deadline${dl === 1 ? '' : 's'}` : '',
       gd ? `<b>${gd}</b> grade${gd === 1 ? '' : 's'}` : '',
       an ? `<b>${an}</b> announcement${an === 1 ? '' : 's'}` : '',
     ].filter(Boolean).join(' · ');
     const coursesHtml = (w.courses || []).map(c => {
+      const meetingRows = (c.meetings || []).map(m => {
+        const days = (m.weekdays || []).map(d => d.toUpperCase()).join('·') || '—';
+        const time = m.start_time && m.end_time
+          ? `${m.start_time}–${m.end_time}`
+          : (m.start_time || m.end_time || 'tba');
+        const where = [m.room, m.instructor].filter(Boolean).join(' · ');
+        return `<div class="wb-row wb-meeting">
+          <span class="wb-date">${esc(days)}</span>
+          <span class="wb-title">${esc(time)}${where ? ' · ' + esc(where) : ''}</span>
+          <span class="wb-tag">class</span>
+        </div>`;
+      }).join('');
       const dlRows = (c.deadlines || []).map(d => {
         const dt = new Date(d.date);
         const mm = String(dt.getMonth() + 1).padStart(2, '0');
@@ -4761,7 +4775,7 @@
       const headCode = (c.code || '').toString();
       return `<div class="wb-course">
         <div class="wb-course-head"><b>${esc(c.title || 'course')}</b> · ${esc(headCode)}</div>
-        ${dlRows}${gradeRows}${annRows}
+        ${meetingRows}${dlRows}${gradeRows}${annRows}
       </div>`;
     }).join('');
     const body = w.has_content

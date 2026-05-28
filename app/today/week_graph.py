@@ -143,6 +143,64 @@ async def load_week_events(state: WeekState) -> dict:
             })
     except Exception as e:
         logger.debug("week events lookup failed: %s", e)
+
+    # SyllabusClassMeeting — recurring meetings extracted from syllabi by
+    # the syllabus_calendar_pipeline. The LMS calendar feed only carries
+    # meetings the institution has published as discrete events; many
+    # syllabi describe the meeting pattern in prose only ("Mon and Wed
+    # 11:00AM-12:15PM"), and those rows never reach the LMS calendar.
+    # We project the weekly pattern onto every weekday column for this
+    # week so the grid paints them alongside the LMS-fed events.
+    _WD_IDX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3,
+               "fri": 4, "sat": 5, "sun": 6}
+
+    def _hh(t: str | None) -> float | None:
+        if not t or ":" not in t:
+            return None
+        try:
+            h, m = t.split(":", 1)
+            return int(h) + int(m) / 60.0
+        except Exception:
+            return None
+
+    try:
+        res = graph.query(
+            "MATCH (c:LMSCourse {student_email: $email})"
+            "  -[:MEETS_AT]->(m:SyllabusClassMeeting) "
+            "RETURN c.code, c.title, m.weekdays, m.start_time, m.end_time, "
+            "       m.room, m.instructor",
+            {"email": email},
+        )
+        seen_slots: set[tuple[int, float, str]] = set()
+        # Dedup against the LMS rows already in `rows` so a course whose
+        # meeting comes from both sources doesn't double-paint.
+        for r in rows:
+            seen_slots.add((r["day"], r["start_h"],
+                            (r["label"] or "").lower()))
+        for code, ctitle, weekdays, start, end, room, instr in res.result_set:
+            sh = _hh(start)
+            eh = _hh(end)
+            if sh is None or eh is None or eh <= sh:
+                continue
+            for d in weekdays or []:
+                idx = _WD_IDX.get((d or "").lower()[:3])
+                if idx is None:
+                    continue
+                lbl = (code or ctitle or "").strip()
+                if (idx, round(sh, 2), lbl.lower()) in seen_slots:
+                    continue
+                seen_slots.add((idx, round(sh, 2), lbl.lower()))
+                rows.append({
+                    "day": idx,
+                    "start_h": round(sh, 2),
+                    "end_h": round(eh, 2),
+                    "label": lbl,
+                    "sub": (room or "").strip(),
+                    "kind": "cls",
+                })
+    except Exception as e:
+        logger.debug("week syllabus meetings lookup failed: %s", e)
+
     return {"events": rows, "trace": _trace("load_week_events", f"{len(rows)} class meetings")}
 
 
@@ -225,6 +283,36 @@ async def load_week_assessments(state: WeekState) -> dict:
             _push(etitle, code, str(when) if when else None)
     except Exception as e:
         logger.debug("week calendar-deadline lookup failed: %s", e)
+
+    # SyllabusEvent — structured dated entries from syllabi (exams,
+    # reading_due, performance, etc.). Only events with a wall-clock
+    # date inside this week's window are surfaced; without a time of day
+    # we project to noon so the grid renders them as deadline-style
+    # bars and the deadlines strip lists them by date.
+    try:
+        res = graph.query(
+            """
+            MATCH (c:LMSCourse)-[:HAS_EVENT]->(e:SyllabusEvent)
+            WHERE e.date >= $start AND e.date < $end
+            RETURN e.title, c.code, e.date, e.kind
+            ORDER BY e.date ASC
+            """,
+            {"start": start, "end": end_excl},
+        )
+        for etitle, code, when, kind in res.result_set:
+            if not when:
+                continue
+            # Treat as end-of-day-shaped; _push expects ISO timestamp,
+            # so synthesise a noon stamp from the bare date.
+            iso_stamp = f"{when}T12:00:00"
+            label = f"{(kind or 'event')} · {(code or '').lower()}"
+            _push(f"{etitle}", code, iso_stamp)
+            # Re-label the last row with the SyllabusEvent kind so the
+            # UI can colour-code (exam vs lecture vs break vs …).
+            if rows:
+                rows[-1]["label"] = label
+    except Exception as e:
+        logger.debug("week syllabus-event lookup failed: %s", e)
 
     return {"assessments": rows,
             "trace": _trace("load_week_assessments", f"{len(rows)} unique deadlines")}
