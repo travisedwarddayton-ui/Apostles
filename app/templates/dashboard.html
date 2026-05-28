@@ -3049,6 +3049,93 @@
     color: var(--accent-ink); font-weight: 700;
   }
 
+  /* enrichment — grades on the line + materials + cluster concepts */
+  .today-enrich{ display: flex; flex-direction: column; gap: 22px; }
+  .enrich-block{ display: flex; flex-direction: column; gap: 8px; }
+  .enrich-block h5{
+    margin: 0; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
+    font-weight: 500;
+  }
+  .enrich-frame{
+    font-family: var(--serif); font-style: italic; font-size: 13.5px;
+    color: var(--fg-dim); line-height: 1.55; margin-top: 2px;
+  }
+  .enrich-frame em{ font-style: normal; color: var(--accent); font-weight: 500; }
+
+  /* grade pill row */
+  .grade-pill-row{ display: flex; flex-wrap: wrap; gap: 6px; }
+  .grade-pill{
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line-2); background: var(--panel);
+    padding: 5px 10px;
+    font-family: var(--mono); font-size: 10.5px;
+    color: var(--fg-dim); letter-spacing: 0.04em;
+    max-width: 280px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .grade-pill.gp-strong{ border-color: var(--accent); color: var(--accent); }
+  .grade-pill.gp-mid{ color: var(--fg-dim); }
+  .grade-pill.gp-weak{ border-color: var(--red); color: var(--red); }
+
+  /* material tiles for today */
+  .mat-tile-row{
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  .mat-tile-today{
+    display: flex; flex-direction: column; gap: 6px;
+    border: 1px solid var(--line); background: var(--panel);
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: border-color .15s, background .15s, transform .15s;
+    min-height: 90px;
+    text-decoration: none; color: inherit;
+  }
+  .mat-tile-today:hover{
+    border-color: var(--accent);
+    background: color-mix(in oklab, var(--accent) 4%, var(--panel));
+    transform: translateY(-1px);
+  }
+  .mt-head{
+    display: flex; justify-content: space-between; align-items: center;
+    font-family: var(--mono); font-size: 9px;
+    letter-spacing: 0.14em; text-transform: uppercase;
+  }
+  .mt-kind{ color: var(--muted); }
+  .mt-chunks{ color: var(--accent); font-weight: 600; }
+  .mt-title{
+    font-size: 13px; color: var(--fg); font-weight: 500;
+    line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .mt-go{
+    font-family: var(--mono); font-size: 9px; letter-spacing: 0.14em;
+    color: var(--muted-2); text-transform: uppercase; margin-top: auto;
+  }
+  .mat-tile-today:hover .mt-go{ color: var(--accent); }
+
+  /* cluster chips */
+  .cluster-row{ display: flex; flex-wrap: wrap; gap: 8px; }
+  .cluster-chip{
+    display: inline-flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line); background: var(--panel);
+    padding: 7px 12px;
+    font-family: var(--serif); font-style: italic; font-size: 13.5px;
+    color: var(--fg-dim); cursor: pointer;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .cluster-chip:hover{
+    border-color: var(--accent); color: var(--accent); background: var(--violet-tint);
+  }
+  .cluster-chip.weak{ border-color: color-mix(in oklab, var(--red) 40%, var(--line)); }
+  .cluster-chip.weak:hover{ color: var(--red); border-color: var(--red); }
+  .cluster-chip small{
+    font-family: var(--mono); font-style: normal; font-size: 9.5px;
+    color: var(--muted-2); letter-spacing: 0.08em; text-transform: uppercase;
+  }
+
   /* the rest of the day */
   .today-rest h5{
     font-family: var(--mono);
@@ -3988,6 +4075,72 @@
       if (tfName && d.headline_concept){
         tfName.innerHTML = `spend 25 minutes inside <em>${esc(d.headline_concept.name)}</em>`;
       }
+      // ───────── Enrichment: grades + materials + related concepts ─────────
+      // Surfaced after the "one thing" focus card so the student sees
+      // WHAT to open, WHY (their actual grades), and WHAT ELSE clusters.
+      const main = view.querySelector('.today-main');
+      const focus = main.querySelector('.today-focus');
+      let enrich = main.querySelector('#today-enrich');
+      if (!enrich){
+        enrich = document.createElement('section');
+        enrich.id = 'today-enrich';
+        enrich.className = 'today-enrich';
+        focus.insertAdjacentElement('afterend', enrich);
+      }
+      const grades = d.grade_signals || [];
+      const mats   = d.learning_resources || [];
+      const rel    = d.related_concepts || [];
+      const hcName = (d.headline_concept || {}).name || 'this concept';
+      const partsHtml = [];
+      if (grades.length){
+        const gradesH = grades.map(g => {
+          const pct = g.pct == null ? '—' : g.pct + '%';
+          const cls = g.weak ? 'gp-weak' : (g.pct != null && g.pct >= 90 ? 'gp-strong' : 'gp-mid');
+          return `<span class="grade-pill ${cls}" title="${esc(g.item || '')}">${esc(pct)} · ${esc((g.item || '').slice(0, 32))}</span>`;
+        }).join('');
+        const verdict = grades.every(g => g.pct != null && g.pct >= 90)
+          ? `You've mastered the assessments tied to <em>${esc(hcName)}</em>. Deepen, don't repeat.`
+          : grades.some(g => g.weak)
+          ? `<em>${esc(hcName)}</em> is where you've been bleeding points. Fix the pattern, not the symptom.`
+          : `<em>${esc(hcName)}</em> shows up in graded work. Stay sharp.`;
+        partsHtml.push(`
+          <div class="enrich-block">
+            <h5>// grades on the line</h5>
+            <div class="grade-pill-row">${gradesH}</div>
+            <div class="enrich-frame">${verdict}</div>
+          </div>`);
+      }
+      if (mats.length){
+        const matsH = mats.map(r => `
+          <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
+            <div class="mt-head">
+              <span class="mt-kind">${esc(r.kind || 'doc')}</span>
+              <span class="mt-chunks">${r.chunk_count} chunks</span>
+            </div>
+            <div class="mt-title">${esc(r.title)}</div>
+            <div class="mt-go">open →</div>
+          </a>`).join('');
+        partsHtml.push(`
+          <div class="enrich-block">
+            <h5>// open these to master it</h5>
+            <div class="mat-tile-row">${matsH}</div>
+          </div>`);
+      }
+      if (rel.length){
+        const relH = rel.map(c => `
+          <span class="cluster-chip${c.weak ? ' weak' : ''}" data-th-jump="${esc(c.thread_id)}">
+            ${esc(c.name)}
+            <small>cluster ${c.cluster_strength}</small>
+          </span>`).join('');
+        partsHtml.push(`
+          <div class="enrich-block">
+            <h5>// concepts that cluster with it</h5>
+            <div class="cluster-row">${relH}</div>
+            <div class="enrich-frame">Mastering <em>${esc(hcName)}</em> usually shifts these too — they share the same indexed material.</div>
+          </div>`);
+      }
+      enrich.innerHTML = partsHtml.join('');
+
       // Schedule rows — ALWAYS clear the v5-mockup's hardcoded demo rows
       // so stale fake schedules (PSYCH 25, DS-UA 112 etc.) never linger
       // after a real fetch. When the student has nothing scheduled for
