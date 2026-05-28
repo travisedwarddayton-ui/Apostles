@@ -2170,25 +2170,64 @@
   }
   .chat-msg.agent .ch-bubble{
     background: var(--bg-2);
-    color: var(--fg-dim);
+    color: var(--fg);
     border: 1px solid var(--line);
-    padding: 11px 13px;
-    font-size: 13px;
-    line-height: 1.6;
+    padding: 14px 16px;
+    font-size: 14px;
+    line-height: 1.65;
     font-family: var(--body);
-    max-width: 100%;
+    /* Comfortable line length (~70ch) so long answers don't stretch
+       across the whole chat panel and become impossible to scan. */
+    max-width: min(70ch, 100%);
     min-width: 0;
     overflow-wrap: anywhere;
-    word-break: break-word;
+    word-break: normal;
   }
-  /* Tame default <p> margins inside agent bubbles — wiki-linked quotes
-     wrap each paragraph in <p>, and the default 1em top/bottom margin
-     causes consecutive bubbles to look like they overlap. */
+  /* Paragraphs — generous spacing so blocks of prose breathe like a
+     GPT / Claude.ai reply, not a wall of <br/>s.  First/last p strip
+     their margin so the bubble padding owns the boundary. */
   .chat-msg.agent .ch-bubble p{
-    margin: 0 0 8px 0;
+    margin: 0 0 12px 0;
   }
+  .chat-msg.agent .ch-bubble p:first-child{ margin-top: 0; }
   .chat-msg.agent .ch-bubble p:last-child{ margin-bottom: 0; }
-  .chat-msg.agent .ch-bubble b{ color: var(--fg); font-weight: 500; }
+  .chat-msg.agent .ch-bubble b,
+  .chat-msg.agent .ch-bubble strong{ color: var(--fg); font-weight: 600; }
+  .chat-msg.agent .ch-bubble em{ font-style: italic; color: var(--fg); }
+  /* Lists — match GPT's indented list look. */
+  .chat-msg.agent .ch-bubble .ch-list{
+    margin: 4px 0 12px 0;
+    padding-left: 22px;
+  }
+  .chat-msg.agent .ch-bubble .ch-list:last-child{ margin-bottom: 0; }
+  .chat-msg.agent .ch-bubble .ch-list li{
+    margin: 4px 0;
+    padding-left: 2px;
+  }
+  /* Inline code + fenced code blocks. */
+  .chat-msg.agent .ch-bubble code{
+    font-family: var(--mono);
+    font-size: 0.92em;
+    padding: 1px 5px;
+    background: color-mix(in oklab, var(--bg-2) 70%, var(--muted));
+    border-radius: 3px;
+    color: var(--fg);
+  }
+  .chat-msg.agent .ch-bubble .ch-code{
+    margin: 8px 0 12px 0;
+    padding: 10px 12px;
+    background: color-mix(in oklab, var(--bg-2) 60%, var(--muted));
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .chat-msg.agent .ch-bubble .ch-code code{
+    background: transparent;
+    padding: 0;
+    font-size: inherit;
+  }
   .chat-msg.agent .ch-bubble .pdf-quote{
     display: block;
     border-left: 2px solid var(--accent);
@@ -4356,6 +4395,49 @@
     const d = new Date();
     return d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(' ', '').toLowerCase();
   }
+  // ─────────── Markdown-lite renderer for agent replies ───────────
+  // The LLM emits markdown with \n\n paragraph breaks, "- " / "* "
+  // bullet lists, "1. " ordered lists, **bold**, `code`, and triple-
+  // backtick code blocks.  We render those into real HTML so chat
+  // bubbles read like ChatGPT / Claude.ai, not a wall of <br/>s.
+  // Everything is escaped first; then a small, fixed set of safe
+  // markdown→HTML substitutions runs.  No external libraries, no
+  // arbitrary HTML injection.
+  function renderAgentMarkdown(raw){
+    if (!raw) return '';
+    let s = String(raw).replace(/\r\n?/g, '\n').trim();
+    const codeBlocks = [];
+    s = s.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, body) => {
+      const idx = codeBlocks.push(
+        `<pre class="ch-code"><code>${esc(body.replace(/\n+$/, ''))}</code></pre>`
+      ) - 1;
+      return ` CB${idx} `;
+    });
+    s = esc(s);
+    s = s.replace(/ CB(\d+) /g, (_, i) => codeBlocks[Number(i)]);
+    s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+         .replace(/(^|[^*])\*([^*\s][^*]*?)\*/g, '$1<em>$2</em>')
+         .replace(/`([^`]+?)`/g, '<code>$1</code>');
+    const blocks = s.split(/\n{2,}/);
+    const out = blocks.map(block => {
+      const trimmed = block.trim();
+      if (!trimmed) return '';
+      if (trimmed.startsWith('<pre')) return trimmed;
+      const lines = trimmed.split('\n');
+      if (lines.every(l => /^\d+\.\s+/.test(l))) {
+        const items = lines.map(l =>
+          `<li>${l.replace(/^\d+\.\s+/, '')}</li>`).join('');
+        return `<ol class="ch-list">${items}</ol>`;
+      }
+      if (lines.every(l => /^[-*]\s+/.test(l))) {
+        const items = lines.map(l =>
+          `<li>${l.replace(/^[-*]\s+/, '')}</li>`).join('');
+        return `<ul class="ch-list">${items}</ul>`;
+      }
+      return `<p>${trimmed.replace(/\n/g, ' ')}</p>`;
+    }).filter(Boolean).join('');
+    return out;
+  }
   function chatBubbleHtml(role, fromLabel, html, citations, charts){
     const cites = (citations || []).slice(0, 4).map(c => {
       const preview = (c.preview || '').slice(0, 240);
@@ -5908,7 +5990,7 @@
       const d = await r.json();
       const pending = bodyEl.querySelector('#' + pendingId);
       if (pending){
-        const ansHtml = esc(d.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
+        const ansHtml = renderAgentMarkdown(d.answer || '');
         // Informative replies (those grounded in retrieval citations)
         // also carry the surface's contextual charts so every grounded
         // answer lands with visual data context, not just text.
@@ -6272,7 +6354,7 @@
         activeHistory.push({role:'assistant', content:data.answer});
         const pending = view.querySelector('#' + pendingId);
         if (pending){
-          const ansHtml = esc(data.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
+          const ansHtml = renderAgentMarkdown(data.answer || '');
           const fromLabel = `${code.toLowerCase()} syllabus · ${data.retrieval_mode || 'reply'}`;
           pending.outerHTML = chatBubbleHtml('agent', fromLabel, ansHtml, data.citations || []);
         }
