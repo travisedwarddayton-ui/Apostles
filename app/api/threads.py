@@ -86,12 +86,6 @@ async def list_threads(request: Request):
          "icon": "▦"},
     ]
     try:
-        nc = _next_class_meeting(graph, today)
-        if nc:
-            orient.append(nc)
-    except Exception as e:
-        logger.debug("next class lookup failed: %s", e)
-    try:
         ne = _next_syllabus_event(graph, today, kinds=("exam",))
         if ne:
             orient.append({**ne, "id": "next-exam", "icon": "✎"})
