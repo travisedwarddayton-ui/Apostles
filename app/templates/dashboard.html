@@ -3771,12 +3771,12 @@
               <div class="ci-invite-sub" id="ci-invite-sub">Pulling the concepts most worth opening from your indexed materials…</div>
             </div>
             <div class="doors" id="ci-doors"><div class="em-loading" style="grid-column:1 / -1;">surfacing concepts…</div></div>
-            <div class="ci-materials" id="ci-materials" hidden>
+            <div class="ci-materials" id="ci-materials">
               <div class="mat-head">
                 <h5 id="mat-head-title">// course materials</h5>
                 <div class="mat-filter" id="mat-filter"></div>
               </div>
-              <div class="mat-grid" id="mat-grid"></div>
+              <div class="mat-grid" id="mat-grid"><div class="em-loading" style="grid-column:1 / -1;">loading course materials…</div></div>
             </div>
             <div class="ci-footnote" id="ci-footnote"></div>
           </div>
@@ -3838,17 +3838,35 @@
       view.querySelector('#ci-chat-body').innerHTML = chatBubbleHtml('agent', `${code.toLowerCase()} · just now`, greeting, []);
 
       // Fetch real detail + intelligence
+      let data = null;
+      let fetchErr = null;
       try {
         const r = await fetch('/api/courses/' + encodeURIComponent(courseRow.lms_id) + '/detail',
                               {credentials:'same-origin'});
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        const data = await r.json();
+        data = await r.json();
+      } catch (err){
+        fetchErr = err;
+      }
 
+      if (fetchErr || !data){
+        view.querySelector('#ci-doors').innerHTML =
+          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed: ${esc((fetchErr && (fetchErr.message || fetchErr)) || 'no data')}</div>`;
+        view.querySelector('#mat-grid').innerHTML =
+          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed</div>`;
+        return;
+      }
+
+      // ── header / instructor line ────────────────────────────────────────
+      try {
         const profParts = [];
         if (courseRow.instructor) profParts.push(courseRow.instructor);
         if (data.modules && data.modules[0]) profParts.push(`${data.modules.length} modules captured`);
         view.querySelector('#ci-prof').textContent = profParts.join(' · ') || `${courseRow.grade_count} grades on record`;
+      } catch (e){ console.warn('course-detail header render failed:', e); }
 
+      // ── concept doors ───────────────────────────────────────────────────
+      try {
         const intel = data.intelligence || {};
         const doors = intel.doors || [];
         const doorsHost = view.querySelector('#ci-doors');
@@ -3862,14 +3880,26 @@
             el.addEventListener('click', () => sendCourseChat(`Help me understand ${doors[i].name}.`));
           });
         }
-
-        renderMaterialTiles(view, data, courseRow);
-
-        view.querySelector('#ci-footnote').innerHTML = footnoteText(intel.footnote || {});
-      } catch (err){
+      } catch (e){
+        console.warn('course-detail doors render failed:', e);
         view.querySelector('#ci-doors').innerHTML =
-          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">load failed: ${esc(err.message || err)}</div>`;
+          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">doors render error: ${esc(e.message || e)}</div>`;
       }
+
+      // ── course-materials tile grid ─ isolated so a door-side error
+      // doesn't take this down. ───────────────────────────────────────────
+      try {
+        renderMaterialTiles(view, data, courseRow);
+      } catch (e){
+        console.warn('course-detail materials render failed:', e);
+        view.querySelector('#mat-grid').innerHTML =
+          `<div class="em-loading" style="grid-column:1 / -1;color:var(--red);">materials render error: ${esc(e.message || e)}</div>`;
+      }
+
+      // ── footnote ────────────────────────────────────────────────────────
+      try {
+        view.querySelector('#ci-footnote').innerHTML = footnoteText((data.intelligence || {}).footnote || {});
+      } catch (e){ console.warn('course-detail footnote render failed:', e); }
     }
 
     async function sendCourseChat(question){
