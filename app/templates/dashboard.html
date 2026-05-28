@@ -1881,7 +1881,7 @@
   .pdf-chat,
   .syl-wrap{
     display: grid;
-    grid-template-columns: 1fr 6px var(--chat-w, 380px);
+    grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--chat-w, 380px));
     grid-template-rows: minmax(0, 1fr);
     gap: 0;
     flex: 1;
@@ -2070,7 +2070,8 @@
     border: 1px solid var(--line);
     background: var(--panel);
     display: flex; flex-direction: column;
-    min-height: 0;
+    min-height: 0; min-width: 0;
+    overflow: hidden;
   }
   .chat-head{
     padding: 12px 14px;
@@ -2512,7 +2513,7 @@
 
   .ci-wrap{
     display: grid;
-    grid-template-columns: 1fr 6px var(--chat-w, 380px);
+    grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--chat-w, 380px));
     grid-template-rows: minmax(0, 1fr);
     flex: 1;
     min-height: 0;
@@ -3063,7 +3064,7 @@
   }
   .today-wrap{
     display: grid;
-    grid-template-columns: 1fr 6px var(--chat-w, 380px);
+    grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--chat-w, 380px));
     grid-template-rows: minmax(0, 1fr);
     flex: 1;
     min-height: 0;
@@ -3395,7 +3396,7 @@
   .week-wrap,
   .reports-wrap{
     display: grid;
-    grid-template-columns: 1fr 6px var(--chat-w, 380px);
+    grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--chat-w, 380px));
     grid-template-rows: minmax(0, 1fr);
     flex: 1; min-height: 0;
   }
@@ -3557,7 +3558,7 @@
   .view[data-view^="concept-"] > .view-body{ padding: 0; gap: 0; }
   .concept-wrap{
     display: grid;
-    grid-template-columns: 1fr 6px var(--chat-w, 380px);
+    grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--chat-w, 380px));
     grid-template-rows: minmax(0, 1fr);
     flex: 1; min-height: 0;
   }
