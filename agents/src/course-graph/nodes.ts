@@ -38,8 +38,12 @@ function err(node: string, code: string, message: string, course_lms_id?: string
  */
 export function toAbsoluteUrl(base: string, u: string | undefined | null): string | undefined {
   if (!u) return undefined
-  // Already absolute → trust it.
-  if (/^https?:\/\//i.test(u)) return u
+  // Already absolute (any scheme): http, https, mailto, d2l:, ... — leave
+  // alone. The earlier version only matched http(s) and produced
+  // `https://brightspace.nyu.edud2l:brightspace:content:...` for D2L
+  // resource locators (a real shape D2L returns for video streams).
+  // RFC 3986: a URI scheme is `[a-z][a-z0-9+.-]*:`.
+  if (/^[a-z][a-z0-9+.\-]*:/i.test(u)) return u
   // Protocol-relative (rare on D2L but possible).
   if (u.startsWith('//')) return `https:${u}`
   const trimmedBase = base.replace(/\/+$/, '')

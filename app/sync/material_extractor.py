@@ -118,9 +118,38 @@ def _canvas_rewrite_url(url: str) -> str:
     return url
 
 
+def _encode_lms_url(url: str) -> str:
+    """URL-encode special chars in the LMS file path that fetchers
+    routinely misinterpret. Most-cited offender: `#` in filenames
+    (e.g. "/content/enforced/…/#Vocal Health.pdf") — httpx parses
+    unencoded `#` as the URL fragment delimiter and only requests
+    the part BEFORE it, getting back the directory listing instead
+    of the file.
+
+    Idempotent: a URL that already has `%23` is unchanged.
+
+    Scope: only re-encodes the PATH portion. Query string and any
+    pre-existing fragment are left alone (LMS file URLs don't use
+    real fragments — the dashboard's #view=FitH PDF-viewer hint is
+    added to a separate URL that doesn't pass through here).
+    """
+    from urllib.parse import urlsplit, urlunsplit, quote
+    parts = urlsplit(url)
+    # If urlsplit pulled `#X` off as fragment, restore it INTO the path.
+    # LMS file URLs use `#` as a literal filename char, never as a real
+    # SPA fragment. Quote-encode it as part of the path.
+    path = parts.path
+    if parts.fragment:
+        path = path + "#" + parts.fragment
+    # Re-encode the path. safe='/' keeps slashes, '%' avoids double-
+    # encoding any %XX sequences already present.
+    safe_path = quote(path, safe='/%')
+    return urlunsplit((parts.scheme, parts.netloc, safe_path, parts.query, ''))
+
+
 async def _fetch(url: str, cookies: dict[str, str]) -> tuple[bytes, str]:
     """Fetch the URL with the given cookies. Returns (body_bytes, content_type)."""
-    download_url = _canvas_rewrite_url(url)
+    download_url = _encode_lms_url(_canvas_rewrite_url(url))
     async with httpx.AsyncClient(
         cookies=cookies,
         follow_redirects=True,
@@ -371,17 +400,57 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
             """, {"email": student_email, "course_lms_id": course_lms_id, "material_id": material_id, "name": name, "description": c.get("description") or "", "now": datetime.now(timezone.utc).isoformat()})
 
 
-def _mark_failed(material_id: str, reason: str, *, student_email: str) -> None:
-    """Set processed_at + process_error on the material so the sweeper
-    doesn't pick it again.  student_email is mandatory — previously the
-    function used material_id as the graph key, which routed writes to
-    a brand-new orphan graph the student's reads never touch."""
+def _mark_failed(material_id: str, reason: str, *, student_email: str,
+                 status: str = "failed") -> None:
+    """Set processed_at + process_error + extraction_status on the
+    material so the sweeper doesn't pick it again AND so future audits
+    can SELECT instead of guess.
+
+    `status` is a structured enum so the dashboard / coverage reports
+    can filter without parsing free-text reasons:
+      fetch_failed        — HTTP error, redirect to login, DNS, etc.
+      no_content          — fetched ok but bytes → <100 chars
+      qwen_failed         — text extracted but Qwen rejected
+      missing_metadata    — url/email/course missing on the node
+      crash               — uncaught exception in process_resource
+      auth_required       — fetched but landed on login wall (heuristic)
+      unsupported_format  — kind we don't yet have a parser for
+
+    student_email is mandatory — previously the function used material_id
+    as the graph key, which routed writes to a brand-new orphan graph
+    the student's reads never touch."""
     graph = get_student_graph(student_email)
     graph.query(
         "MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) "
         "WITH m LIMIT 1 "
-        "SET m.processed_at = $now, m.process_error = $reason",
-        {"material_id": material_id, "reason": reason[:500], "now": datetime.now(timezone.utc).isoformat()},
+        "SET m.processed_at = $now, "
+        "    m.process_error = $reason, "
+        "    m.extraction_status = $status",
+        {
+            "material_id": material_id,
+            "reason": reason[:500],
+            "status": status,
+            "now": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+
+
+def _mark_ok(material_id: str, *, student_email: str, chunks: int, chars: int) -> None:
+    """Set extraction_status='ok' on a material that finished cleanly,
+    so coverage reports can distinguish "indexed" from "tried but empty"."""
+    graph = get_student_graph(student_email)
+    graph.query(
+        "MATCH (m) WHERE (m.resource_id = $material_id OR m.lms_id = $material_id) AND (m:LMSResource OR m:LMSAssignment) "
+        "WITH m LIMIT 1 "
+        "SET m.extraction_status = 'ok', "
+        "    m.extraction_chunks = $chunks, "
+        "    m.extraction_chars = $chars, "
+        "    m.process_error = NULL",
+        {
+            "material_id": material_id,
+            "chunks": int(chunks),
+            "chars": int(chars),
+        },
     )
 
 
@@ -403,20 +472,39 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
     course_lms_id = material.get("course_lms_id") or ""
     student_email = material.get("student_email") or ""
     if not url or not student_email or not course_lms_id:
-        _mark_failed(material_id, "missing_url_or_metadata", student_email=student_email)
+        _mark_failed(material_id, "missing_url_or_metadata",
+                     student_email=student_email, status="missing_metadata")
         return {"id": material_id, "status": "skipped", "reason": "missing_metadata"}
 
     cookies = _cookies_for(student_email, _resource_host(url))
     try:
         body, ct = await _fetch(url, cookies)
     except httpx.HTTPError as e:
-        _mark_failed(material_id, f"fetch_failed: {e}", student_email=student_email)
+        _mark_failed(material_id, f"fetch_failed: {e}",
+                     student_email=student_email, status="fetch_failed")
         return {"id": material_id, "status": "fetch_failed", "reason": str(e)[:200]}
 
     text = _bytes_to_text(body, ct, url)
-    if len(text.strip()) < 100:
-        _mark_failed(material_id, f"empty_or_too_short ({len(text)} chars)", student_email=student_email)
-        return {"id": material_id, "status": "no_content", "chars": len(text)}
+    # Auth-wall heuristic: HTML responses that mention common SSO markers
+    # are login redirects, not the actual page. Flagging these specifically
+    # so the coverage report can route them to the right ingestor (Google
+    # Workspace OAuth, NYU SSO via openclaw, etc.) rather than treating
+    # them as "no content" alongside genuinely-empty resources.
+    text_stripped = text.strip()
+    if len(text_stripped) < 100:
+        body_head = body[:2000].decode("utf-8", errors="ignore").lower()
+        looks_like_login = (
+            "shibboleth" in body_head
+            or "sso.nyu.edu" in body_head
+            or "login.microsoftonline" in body_head
+            or "accounts.google.com" in body_head
+            or "sign in to continue" in text_stripped.lower()
+        )
+        status = "auth_required" if looks_like_login else "no_content"
+        _mark_failed(material_id,
+                     f"{status} ({len(text_stripped)} chars)",
+                     student_email=student_email, status=status)
+        return {"id": material_id, "status": status, "chars": len(text_stripped)}
 
     # Chunk + embed for retrieval
     chunks = _chunk(text)
@@ -434,7 +522,8 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
             course_title=course_title, material_title=title, content=text,
         )
     except QwenError as e:
-        _mark_failed(material_id, f"qwen_failed: {e}", student_email=student_email)
+        _mark_failed(material_id, f"qwen_failed: {e}",
+                     student_email=student_email, status="qwen_failed")
         return {"id": material_id, "status": "qwen_failed", "reason": str(e)[:200]}
 
     _write_concepts(
@@ -446,6 +535,8 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
         learning_objectives=bundle.get("learning_objectives") or [],
         material_kind=bundle.get("material_kind") or "other",
     )
+    _mark_ok(material_id, student_email=student_email,
+             chunks=len(chunks), chars=len(text))
     return {
         "id": material_id, "status": "ok",
         "chars": len(text), "chunks": len(chunks),
@@ -574,7 +665,9 @@ async def run_sweep(*, student_email: str | None = None,
                 return await process_resource(material=material, fastapi_url=fastapi_url)
             except Exception as e:
                 logger.exception("extractor crashed on %s", material.get("id"))
-                _mark_failed(material["id"], f"crash: {e}", student_email=material.get("student_email") or "")
+                _mark_failed(material["id"], f"crash: {e}",
+                             student_email=material.get("student_email") or "",
+                             status="crash")
                 return {"id": material["id"], "status": "crash", "reason": str(e)[:200]}
 
     results = await asyncio.gather(*(_go(m) for m in pending))

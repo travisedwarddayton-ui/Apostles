@@ -76,4 +76,19 @@ describe('toAbsoluteUrl', () => {
     expect(toAbsoluteUrl(base, 'HTTPS://example.com/x')).toBe('HTTPS://example.com/x')
     expect(toAbsoluteUrl(base, 'Http://example.com/x')).toBe('Http://example.com/x')
   })
+
+  it('REGRESSION: leaves d2l: scheme URLs alone (no double-prefix)', () => {
+    // D2L returns its own resource locator scheme for video streams etc.
+    // The old code prepended https://brightspace.nyu.edu → produced
+    // "https://brightspace.nyu.edud2l:brightspace:content:..." which is
+    // unfetchable. Should pass through unchanged.
+    const d2l = 'd2l:brightspace:content:us-east-1:4c829df9-d432-4ae3-bf08-363f82e8793c:video:22d38f72'
+    expect(toAbsoluteUrl(base, d2l)).toBe(d2l)
+  })
+
+  it('leaves any RFC-3986 scheme alone (mailto, file, custom)', () => {
+    expect(toAbsoluteUrl(base, 'mailto:prof@nyu.edu')).toBe('mailto:prof@nyu.edu')
+    expect(toAbsoluteUrl(base, 'file:///etc/hosts')).toBe('file:///etc/hosts')
+    expect(toAbsoluteUrl(base, 'ms-teams://chat')).toBe('ms-teams://chat')
+  })
 })

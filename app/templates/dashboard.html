@@ -4198,28 +4198,46 @@
       // grey margins around the page → the small-PDF complaint).
       const pdfSrc = `/api/syllabus/${encodeURIComponent(mid)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
 
-      // Renders an "external resource" fallback card. Used whenever we
-      // can't reliably embed the material in an iframe — Google Sites,
-      // Google Docs/Forms, off-LMS pages, or any other URL where the
-      // browser would just hit a third-party login wall when iframed.
-      // The chat keeps working because it reads indexed chunks.
-      function externalCardHtml(url, title){
+      // INGESTION-PENDING card. Dio's contract is that every piece of
+      // course content lives in our semantic graph as :LMSChunk +
+      // :LMSConcept — we never punt the student out to NYU SSO or a
+      // third-party host. When a material exists in the LMS as a record
+      // but our ingestor hasn't built chunks for it yet, this card is
+      // shown: titled honestly, hostname surfaced so the team knows
+      // which ingestor needs more work, NO outbound link.
+      // The chat panel keeps working — answers fall back to whatever
+      // chunks exist for the course or to a summary-only mode.
+      function pendingIngestionCardHtml(url, title){
         let host = '';
         try { host = new URL(url).hostname; } catch { /* keep '' */ }
-        const titleLine = title ? `<div style="font-size:14px;color:var(--fg);font-weight:600;margin-bottom:10px;">${esc(title)}</div>` : '';
+        const titleLine = title ? `<div style="font-family:var(--serif);font-size:22px;font-weight:500;color:var(--fg);margin:4px 0 14px;line-height:1.3;letter-spacing:-0.012em;">${esc(title)}</div>` : '';
+        // Friendly source labels — students don't care about Cypher node labels.
+        const sourceLabel = host ? (
+          host.includes('docs.google.com')   ? 'Google Doc'    :
+          host.includes('sites.google.com')  ? 'Google Site'   :
+          host.includes('drive.google.com')  ? 'Google Drive'  :
+          host.includes('forms.google.com')  ? 'Google Form'   :
+          host.includes('youtube.com')       ? 'YouTube video' :
+          host.includes('brightspace')       ? 'Brightspace page' :
+          host.includes('nyu.edu')           ? 'NYU page'      :
+          host
+        ) : 'external source';
         return `
-          <div style="padding:48px 32px;text-align:center;max-width:540px;margin:auto;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;height:100%;">
-            <div style="font-family:var(--mono);font-size:10px;letter-spacing:0.16em;color:var(--muted);text-transform:uppercase;">external resource${host ? ' &middot; ' + esc(host) : ''}</div>
-            ${titleLine}
-            <div style="font-size:13.5px;color:var(--fg-dim);max-width:46ch;line-height:1.55;">
-              This material lives off the LMS and would force a login if we embedded it.
-              Open it in a new tab — the coach chat on the right still works against any
-              indexed content we have for it.
+          <div style="padding:56px 36px;text-align:center;max-width:580px;margin:auto;display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;height:100%;">
+            <div style="font-family:var(--mono);font-size:9.5px;letter-spacing:0.18em;color:var(--amber);text-transform:uppercase;display:inline-flex;align-items:center;gap:8px;">
+              <span style="width:7px;height:7px;background:var(--amber);border-radius:50%;animation:blink 1.6s steps(2) infinite;"></span>
+              ingestion pending
             </div>
-            <a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener"
-               style="margin-top:14px;display:inline-flex;align-items:center;gap:10px;">
-              <span>open in new tab</span><span class="k">↗</span>
-            </a>
+            ${titleLine}
+            <div style="font-family:var(--mono);font-size:10px;letter-spacing:0.14em;color:var(--muted);text-transform:uppercase;margin-bottom:14px;">${esc(sourceLabel)}</div>
+            <div style="font-size:13.5px;color:var(--fg-dim);max-width:46ch;line-height:1.6;">
+              We haven't ingested this material into Dio's semantic graph yet.
+              The ${esc(sourceLabel.toLowerCase())} ingestor will pick it up on the next pass —
+              your coach on the right can still answer using the chunks we already have for this course.
+            </div>
+            <div style="font-family:var(--mono);font-size:9.5px;letter-spacing:0.12em;color:var(--muted-2);text-transform:uppercase;margin-top:18px;">
+              ask the coach instead &middot; nothing leaves dio
+            </div>
           </div>`;
       }
 
@@ -4256,7 +4274,7 @@
                               {credentials:'same-origin'});
         if (!r.ok){
           stage.innerHTML = itemUrl
-            ? externalCardHtml(itemUrl, item.title)
+            ? pendingIngestionCardHtml(itemUrl, item.title)
             : `<div class="em-loading" style="color:var(--red);">load failed (HTTP ${r.status})</div>`;
           return;
         }
@@ -4271,7 +4289,7 @@
               style="width:100%;height:100%;border:0;background:#fff;display:block;"
               title="${esc(item.title || 'document')}"></iframe>`;
           } else {
-            stage.innerHTML = externalCardHtml(ext, item.title);
+            stage.innerHTML = pendingIngestionCardHtml(ext, item.title);
           }
         } else if (d.text){
           stage.innerHTML = renderTextAsPages(d.text);
@@ -4279,13 +4297,13 @@
           // gdoc, external, or LMS-page-with-no-extracted-text — all
           // would either show a login wall or render blank in an
           // iframe. Send the student to a new tab instead.
-          stage.innerHTML = externalCardHtml(ext, item.title);
+          stage.innerHTML = pendingIngestionCardHtml(ext, item.title);
         } else {
           stage.innerHTML = `<div class="em-loading">no inline preview available — try the chat anyway, we'll parse on the fly if there's a URL.</div>`;
         }
       } catch (err){
         stage.innerHTML = itemUrl
-          ? externalCardHtml(itemUrl, item.title)
+          ? pendingIngestionCardHtml(itemUrl, item.title)
           : `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
       }
     }
