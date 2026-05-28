@@ -8,6 +8,15 @@ services:
     depends_on:
       mongodb:
         condition: service_started
+    environment:
+      DIO_EMBED_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
   worker:
     depends_on:
       mongodb:
