@@ -24,7 +24,7 @@ services:
       # Shim translates Anthropic /v1/messages → OpenAI-compatible → local
       # vllm-coder serving qwen3-coder-30b on the host's :8000.
       QWEN_URL: http://172.17.0.1:8000/v1
-      QWEN_MODEL: qwen3-coder-30b
+      QWEN_MODEL: qwen3-30b
       # Hard-clear so any code that bypasses the shim and tries
       # api.anthropic.com fails fast instead of burning credits.
       ANTHROPIC_API_KEY: ''
@@ -52,7 +52,7 @@ services:
       # and is unreachable from this compose project. If the bridge recreates
       # with a new IP, this is the line to update.
       QWEN_URL: http://172.18.0.1:8000/v1
-      QWEN_MODEL: qwen3-coder-30b
+      QWEN_MODEL: qwen3-30b
       ANTHROPIC_API_KEY: ''
   agents:
     build:

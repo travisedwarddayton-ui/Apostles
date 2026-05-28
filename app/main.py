@@ -56,6 +56,29 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Mongo index ensure warning: {e}")
 
+    # Pre-warm the embedder + reranker so the first user chat doesn't
+    # eat the 10-30 s model-load tax. Both are sentence-transformers /
+    # transformers models that lazy-load via @lru_cache on first call —
+    # we just trigger that call here. Run off the event loop so a slow
+    # GPU init doesn't block startup probes.
+    async def _warm_models():
+        import asyncio
+        def _do():
+            try:
+                from app.graph.embedder import get_model
+                get_model()
+                log.info("embedder warmed")
+            except Exception as e:
+                log.warning(f"embedder warmup failed: {e}")
+            try:
+                from app.graph import reranker
+                reranker.warmup()
+                log.info("reranker warmed")
+            except Exception as e:
+                log.warning(f"reranker warmup failed: {e}")
+        await asyncio.to_thread(_do)
+    asyncio.create_task(_warm_models())
+
     # Material-extractor daemon — keeps sweeping LMS resources/assignments
     # Retired: material_extractor.run_daemon (was crash-looping). Replaced
     # by ContentExtractor LangGraph, triggered on-demand via

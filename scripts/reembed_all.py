@@ -61,6 +61,13 @@ NODE_SPECS = [
                       "coalesce(n.body_plain, '')"),
         "key_expr": "n.lms_id",
     },
+    {
+        "label": "LMSResource",
+        # Resources span syllabi, slide decks, PDFs — title + summary is
+        # the canonical embed body. resource_id (or id) is the stable key.
+        "text_expr": "coalesce(n.title, '') + ' | ' + coalesce(n.summary, '')",
+        "key_expr": "coalesce(n.resource_id, n.id)",
+    },
 ]
 
 
@@ -106,29 +113,46 @@ def reembed_label(graph, spec: dict, batch_size: int = 32,
         f"LIMIT $lim"
     )
     written = 0
+    batch_n = 0
     while True:
         rows = graph.query(fetch_cypher, {"lim": batch_size}).result_set
         if not rows:
+            print(f"[{label}] fetch empty — done", flush=True)
             break
         keys = [r[0] for r in rows if r[0] is not None]
         texts = [(r[1] or "").strip() for r in rows if r[0] is not None]
-        keys, texts = zip(*[(k, t) for k, t in zip(keys, texts) if t])
-        if not keys:
+        pairs = [(k, t) for k, t in zip(keys, texts) if t]
+        if not pairs:
+            print(f"[{label}] all texts empty — done", flush=True)
             break
+        keys, texts = zip(*pairs)
+        batch_n += 1
+        print(f"[{label}] batch {batch_n}: fetched {len(rows)} rows, "
+              f"{len(keys)} non-empty, embedding…", flush=True)
         vecs = embed_texts(list(texts))
         # Write back one at a time (FalkorDB doesn't UNWIND well with vectors)
         for k, v in zip(keys, vecs):
             try:
-                graph.query(
+                res = graph.query(
                     f"MATCH (n:{label}) WHERE {key_expr} = $k "
-                    f"SET n.embedding = $v, n.embedding_model = $m",
+                    f"SET n.embedding = $v, n.embedding_model = $m "
+                    f"RETURN count(n) AS hit",
                     {"k": k, "v": v, "m": MODEL_NAME},
                 )
-                written += 1
+                hit = res.result_set[0][0] if res.result_set else 0
+                if hit > 0:
+                    written += 1
+                else:
+                    logger.warning("write MISSED (no match) for %s key=%r",
+                                   label, str(k)[:80])
             except Exception as e:
-                logger.debug("write embedding failed for %s/%s: %s", label, k, e)
+                logger.warning("write FAILED for %s/%s: %s",
+                               label, str(k)[:60], e)
+        print(f"[{label}] batch {batch_n}: wrote {written} cumulative",
+              flush=True)
         # If we got fewer than batch_size, we're done.
         if len(rows) < batch_size:
+            print(f"[{label}] last batch — done", flush=True)
             break
     return written
 

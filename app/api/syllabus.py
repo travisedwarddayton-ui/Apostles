@@ -447,7 +447,9 @@ async def _embed_question(text: str) -> list[float]:
     Direct local call (no HTTP round-trip) — embedder is process-local
     and lru_cached, so this is also faster than the previous shape."""
     from app.graph.embedder import embed_text as _local_embed
-    return _local_embed(text)
+    # input_type='query' applies Voyage's query-side normalisation —
+    # ~3-5 NDCG points over using 'document' for both sides.
+    return _local_embed(text, input_type="query")
 
 
 async def _on_the_fly_pdf_text(
@@ -579,22 +581,45 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
     citations: list[dict] = []
     retrieval_mode: str
     if chunk_rows.result_set:
-        retrieval_mode = "chunks"
+        retrieval_mode = "chunks+rerank"
         try:
             qvec = await _embed_question(question)
         except (httpx.HTTPError, KeyError) as e:
             raise HTTPException(503, f"Embed service unavailable: {e}")
+        # Stage 1 — cosine pool the top 50 candidates (cheap, ~1800 chunks
+        # max so this is bounded). The reranker decides the final order.
         scored = [
             {**dict(zip(["id", "text", "embedding"], row)),
              "score": _cosine(qvec, row[2] or [])}
             for row in chunk_rows.result_set
         ]
         scored.sort(key=lambda x: x["score"], reverse=True)
-        top = scored[: int(body.top_k)]
+        pool = scored[:50]
+        # Stage 2 — cross-encoder rerank, take final top_k. Embedding-first
+        # architecture: this is what lets a small LLM read the right
+        # chunks instead of a big LLM compensating for noisy retrieval.
+        from app.graph import reranker
+        top = reranker.rerank(question, pool, text_key="text",
+                              top_k=int(body.top_k))
+        # Debug trace — shows which chunks won cosine and reranker so we
+        # can diagnose retrieval misses. Tag with the resource_id so we
+        # can grep by syllabus.
+        try:
+            cos_top = [(c["id"][-15:], round(c["score"], 4),
+                        (c["text"] or "")[:100].replace("\n", " "))
+                       for c in pool[:5]]
+            rr_top = [(c["id"][-15:], round(c.get("rerank_score", 0), 4),
+                       round(c.get("score", 0), 4),
+                       (c["text"] or "")[:100].replace("\n", " "))
+                      for c in top]
+            logger.info("[syllabus-chat] rid=%s q=%r cos_top5=%s rr_top=%s",
+                        resource_id[:30], question[:60], cos_top, rr_top)
+        except Exception:
+            pass
         citations = [
             {
                 "chunk_id": c["id"],
-                "score": round(c["score"], 4),
+                "score": round(c.get("rerank_score", c["score"]), 4),
                 "preview": (c["text"] or "")[:200],
             }
             for c in top
@@ -633,9 +658,20 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         "/no_think\n"
         "You are a syllabus assistant helping a college student understand a "
         "specific course's syllabus.  Answer using ONLY the retrieved context "
-        "below.  Be concrete: when asked about books, grading, attendance, "
-        "deadlines, or instructor policy, quote or paraphrase the syllabus "
-        "directly.  If the context doesn't cover the question, say so plainly.\n\n"
+        "below.\n\n"
+        "RULES FOR LABELED FIELDS — read carefully:\n"
+        "When the syllabus labels a field (Email:, Phone:, Office:, "
+        "Instructor:, Room:, Schedule:, etc.), surface the value VERBATIM "
+        "as written in the document.  Do NOT apply external knowledge to "
+        "validate, correct, or reject the value — even if a domain, format, "
+        "or spelling looks unusual.  The syllabus is the source of truth, "
+        "not your priors.  If you suspect the text was mangled by PDF "
+        "extraction (missing letters, broken spacing), surface it verbatim "
+        "AND flag the suspected corruption so the student can verify.  "
+        "Never silently drop a labeled field.\n\n"
+        "For other content (books, grading, attendance, deadlines, policy), "
+        "quote or paraphrase the syllabus directly.  If the context doesn't "
+        "cover the question, say so plainly.\n\n"
         "Output ONLY a JSON object with key \"answer\" (string).  No reasoning, "
         "no preamble, no code fences."
     )

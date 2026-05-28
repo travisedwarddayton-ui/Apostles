@@ -9,14 +9,11 @@ services:
       mongodb:
         condition: service_started
     environment:
-      DIO_EMBED_DEVICE: cuda
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+      QWEN_MODEL: qwen3-30b
+      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      DIO_EMBED_MODEL: voyage-3-large
+      DIO_EMBED_DIM: '2048'
+      DIO_RERANK_MODEL: rerank-2.5
   worker:
     depends_on:
       mongodb:

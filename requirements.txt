@@ -8,7 +8,9 @@ python-multipart==0.0.9
 # FalkorDB (per-student knowledge graphs)
 falkordb==1.6.1
 
-# Embeddings (local, free, no API key)
+# Embeddings — Voyage AI cloud (voyage-3-large @ 2048d, rerank-2.5).
+# sentence-transformers kept for the legacy embed_email helper paths
+# that may still get hit during ingestion; the GPU model is gone.
 sentence-transformers==3.3.0
 numpy>=1.26.0
 
