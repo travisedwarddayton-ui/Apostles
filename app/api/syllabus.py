@@ -165,8 +165,26 @@ the material extractor adds between consecutive chunks."""
 
 @router.get("/syllabus/{resource_id}/text")
 async def syllabus_text(resource_id: str, request: Request):
-    """Return the reassembled extracted text + metadata so the frontend
-can render the syllabus inline (no auth-walled iframe).
+    """Reassembled text + metadata via the SyllabusReader LangGraph.
+
+    Idempotent: keyed by (student_email, resource_id). Read-only against
+    the student's graph. The procedural composer is parked at
+    /api/syllabus/{rid}/text/_legacy for rollback.
+    """
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    from app.syllabus.syllabus_reader_graph import run_syllabus_reader
+    payload = await run_syllabus_reader(email, resource_id)
+    if payload is None:
+        raise HTTPException(404, "Syllabus not found")
+    return payload
+
+
+@router.get("/syllabus/{resource_id}/text/_legacy")
+async def syllabus_text_legacy(resource_id: str, request: Request):
+    """LEGACY procedural composer — kept ONLY as one-step rollback.
+    Same response shape as /text. Don't call from the dashboard.
 
     Payload also includes render_mode = 'text' | 'pdf' | 'gdoc' | 'external'
     so the UI can decide between extracted-text and a /file iframe."""

@@ -329,6 +329,27 @@ async def workbench_courses(request: Request):
 
 @router.get("/courses/{lms_id}/detail")
 async def workbench_course_detail(lms_id: str, request: Request):
+    """Course-detail payload via the CourseIntelligence LangGraph.
+
+    Idempotent: keyed by (student_email, lms_id) — re-opening the same
+    course returns the same composed payload via Mongo checkpointing.
+    Read-only against the student's FalkorDB graph.
+
+    The procedural composer is parked at
+    /api/courses/{lms_id}/detail/_legacy for rollback.
+    """
+    student_email = _require_student(request)
+    from app.courses.course_intelligence_graph import run_course_graph
+    payload = await run_course_graph(student_email, lms_id)
+    if payload is None:
+        raise HTTPException(404, "Course not found or not enrolled")
+    return payload
+
+
+@router.get("/courses/{lms_id}/detail/_legacy")
+async def workbench_course_detail_legacy(lms_id: str, request: Request):
+    """LEGACY procedural composer — kept ONLY as one-step rollback.
+    Same response shape as /detail. Don't call from the dashboard."""
     student_email = _require_student(request)
     graph = get_student_graph(student_email)
 

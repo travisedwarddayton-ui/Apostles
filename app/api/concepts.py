@@ -159,18 +159,36 @@ async def list_concepts(request: Request, limit: int = 12):
 
 @router.get("/concepts/{name_key:path}")
 async def get_concept(name_key: str, request: Request):
-    """Full concept page payload — name, course, tagline, "where it
-    lives in your work" pins, textbook quote, "what to do next" nudges.
+    """Concept page payload via the ConceptDeepDive LangGraph.
 
-    Identity is the `name_key` slug (lowercase, spaces allowed — the
-    frontend URL-encodes; FastAPI :path matches without splitting on /).
+    Idempotent: keyed by (student_email, concept_key). Re-opening the
+    same concept hits the Mongo checkpoint and returns the same payload
+    without re-querying. Read-only against the student's FalkorDB graph.
+
+    The procedural composer that used to live here is parked at
+    /api/concepts/{name_key}/_legacy as a rollback. Don't call from
+    the dashboard.
     """
     email = _student_email(request)
-    graph = get_student_graph(email)
-
     nk = (name_key or "").strip()
     if not nk:
         raise HTTPException(400, "Empty concept key")
+    # /_legacy carved off below — anything with a `/_legacy` suffix
+    # falls through to the inline composer for rollback testing.
+    if nk.endswith("/_legacy"):
+        nk = nk[: -len("/_legacy")]
+        return await _get_concept_legacy(nk, email)
+    from app.concepts.concept_deepdive_graph import run_concept_graph
+    payload = await run_concept_graph(email, nk)
+    if not payload:
+        raise HTTPException(404, "Concept not found")
+    return payload
+
+
+async def _get_concept_legacy(name_key: str, email: str) -> dict:
+    """LEGACY inline composer — kept ONLY as one-step rollback."""
+    nk = name_key
+    graph = get_student_graph(email)
 
     # Resolve the concept node + its course.
     res = graph.query(

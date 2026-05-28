@@ -185,6 +185,19 @@ def _asks_waiting(graph) -> list[dict]:
     return out
 
 
+@router.get("/week")
+async def get_week(request: Request):
+    """Compose the current week's brief via the WeekBrief LangGraph.
+
+    Idempotent: keyed by (student_email, iso_week). Two opens within
+    the same ISO week return the same composed brief — reads only from
+    the student's FalkorDB graph, no writes back.
+    """
+    email = _student_email(request)
+    from app.today.week_graph import run_week_graph
+    return await run_week_graph(email)
+
+
 @router.get("/today")
 async def get_today(request: Request):
     """Compose today's brief via the TodayBrief LangGraph.
