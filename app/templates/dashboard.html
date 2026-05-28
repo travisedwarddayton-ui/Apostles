@@ -3988,21 +3988,47 @@
       if (tfName && d.headline_concept){
         tfName.innerHTML = `spend 25 minutes inside <em>${esc(d.headline_concept.name)}</em>`;
       }
-      // Schedule rows
+      // Schedule rows — ALWAYS clear the v5-mockup's hardcoded demo rows
+      // so stale fake schedules (PSYCH 25, DS-UA 112 etc.) never linger
+      // after a real fetch. When the student has nothing scheduled for
+      // today AND nothing upcoming, render an explicit empty-state
+      // message rather than a header-and-nothing-else.
       const rest = view.querySelector('.today-rest');
-      if (rest && d.schedule && d.schedule.length){
-        const existingRows = rest.querySelectorAll('.today-row');
-        existingRows.forEach(r => r.remove());
+      if (rest){
+        rest.querySelectorAll('.today-row, .today-empty-row').forEach(r => r.remove());
         const h5 = rest.querySelector('h5');
-        d.schedule.forEach(row => {
-          const div = document.createElement('div');
-          div.className = 'today-row';
-          div.innerHTML = `
-            <div class="tr-time">${esc(row.time)}</div>
-            <div class="tr-name">${esc(row.name)}<small>${esc(row.sub || '')}</small></div>
-            <div class="tr-kind ${esc(row.kind || '')}">${esc(row.kind || '')}</div>`;
-          rest.appendChild(div);
-        });
+        const today = d.schedule || [];
+        const upcoming = d.upcoming || [];
+        if (today.length > 0){
+          if (h5) h5.innerHTML = `// the rest of today`;
+          today.forEach(row => {
+            const div = document.createElement('div');
+            div.className = 'today-row';
+            div.innerHTML = `
+              <div class="tr-time">${esc(row.time)}</div>
+              <div class="tr-name">${esc(row.name)}<small>${esc(row.sub || '')}</small></div>
+              <div class="tr-kind ${esc(row.kind || '')}">${esc(row.kind || '')}</div>`;
+            rest.appendChild(div);
+          });
+        } else if (upcoming.length > 0){
+          if (h5) h5.innerHTML = `// next up · nothing scheduled today`;
+          upcoming.forEach(row => {
+            const div = document.createElement('div');
+            div.className = 'today-row';
+            div.innerHTML = `
+              <div class="tr-time">${esc(row.time)}</div>
+              <div class="tr-name">${esc(row.name)}<small>${esc(row.sub || '')}</small></div>
+              <div class="tr-kind ${esc(row.kind || '')}">${esc(row.kind || '')}</div>`;
+            rest.appendChild(div);
+          });
+        } else {
+          if (h5) h5.innerHTML = `// nothing on the schedule`;
+          const empty = document.createElement('div');
+          empty.className = 'today-empty-row';
+          empty.style.cssText = 'padding:18px 4px;color:var(--muted);font-family:var(--mono);font-size:11px;letter-spacing:0.06em;line-height:1.6;';
+          empty.innerHTML = `No classes, due dates, or scheduled blocks for today.<br/>Open a concept or course thread on the left — that's where the work is.`;
+          rest.appendChild(empty);
+        }
       }
       // Asks waiting
       const asksHost = view.querySelector('.today-asks');

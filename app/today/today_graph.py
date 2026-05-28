@@ -68,6 +68,7 @@ class TodayState(TypedDict, total=False):
     headline_concept: Optional[dict]
     fallback_reason: Optional[str]      # why we fell back, if we did
     schedule: list[dict]
+    upcoming: list[dict]
     asks_waiting: list[dict]
     # Output
     brief: dict
@@ -271,32 +272,45 @@ async def pick_headline(state: TodayState) -> dict:
 
 
 async def load_schedule(state: TodayState) -> dict:
-    """Today's class meetings + assignment due dates. Pure read."""
+    """Today's class meetings + assignment due dates, with a fall-back
+    to the next-7-day window if today is empty (between-terms case).
+
+    Property names track LMSCalendarEvent's real schema: `start` and
+    `end` (NOT `start_at` — older query had this wrong and silently
+    returned zero rows for every student).
+    """
     email = state["student_email"]
     iso = state["today_iso"]
     graph = get_student_graph(email)
 
-    rows: list[dict] = []
+    today_rows: list[dict] = []
+    upcoming_rows: list[dict] = []
+    today_date = datetime.fromisoformat(iso).date()
+    horizon_iso = (today_date + timedelta(days=14)).isoformat()
+
+    # Today's class meetings
     try:
         cal = graph.query(
             """
             MATCH (c:LMSCourse)-[:HAS_CALENDAR_EVENT|HAS_MODULE*0..1]->(e:LMSCalendarEvent)
-            WHERE e.start_at STARTS WITH $iso
-            RETURN e.start_at, e.title, c.code, c.title, e.location
-            ORDER BY e.start_at ASC
+            WHERE e.start STARTS WITH $iso
+            RETURN e.start, e.title, c.code, c.title, e.location
+            ORDER BY e.start ASC
             """,
             {"iso": iso},
         )
         for row in cal.result_set:
             start, title, code, course_title, loc = row
-            rows.append({
+            today_rows.append({
                 "time": (str(start) or "")[11:16] or "00:00",
                 "name": f"{(code or '').lower()} · {(course_title or '').lower()}",
                 "sub": (loc or title or ""),
                 "kind": "class",
             })
     except Exception as e:
-        logger.debug("schedule class lookup failed: %s", e)
+        logger.debug("today class lookup failed: %s", e)
+
+    # Today's assignment due dates
     try:
         asg = graph.query(
             """
@@ -309,18 +323,71 @@ async def load_schedule(state: TodayState) -> dict:
         )
         for row in asg.result_set:
             atitle, code, due = row
-            rows.append({
+            today_rows.append({
                 "time": (str(due) or "")[11:16] or "23:59",
                 "name": f"submit {atitle}" + (f" · {(code or '').lower()}" if code else ""),
                 "sub": "due tonight",
                 "kind": "submit",
             })
     except Exception as e:
-        logger.debug("schedule asg lookup failed: %s", e)
+        logger.debug("today asg lookup failed: %s", e)
 
-    rows.sort(key=lambda r: r["time"])
-    return {"schedule": rows,
-            "trace": _trace("load_schedule", f"{len(rows)} rows")}
+    today_rows.sort(key=lambda r: r["time"])
+
+    # When today has no scheduled work, pivot the section to "next up"
+    # so the surface stays useful even between terms. Bound to a
+    # 14-day horizon so we don't surface stale events from past terms.
+    if not today_rows:
+        try:
+            up_cal = graph.query(
+                """
+                MATCH (c:LMSCourse)-[:HAS_CALENDAR_EVENT|HAS_MODULE*0..1]->(e:LMSCalendarEvent)
+                WHERE e.start > $iso AND e.start < $horizon
+                RETURN e.start, e.title, c.code, c.title, e.location
+                ORDER BY e.start ASC LIMIT 6
+                """,
+                {"iso": iso, "horizon": horizon_iso},
+            )
+            for row in up_cal.result_set:
+                start, title, code, course_title, loc = row
+                s = str(start) or ""
+                upcoming_rows.append({
+                    "time": s[:10] + " " + s[11:16],
+                    "name": f"{(code or '').lower()} · {(course_title or '').lower()}",
+                    "sub": (loc or title or ""),
+                    "kind": "class",
+                })
+        except Exception as e:
+            logger.debug("upcoming class lookup failed: %s", e)
+        try:
+            up_asg = graph.query(
+                """
+                MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+                WHERE a.due_date > $iso AND a.due_date < $horizon
+                RETURN a.title, c.code, a.due_date
+                ORDER BY a.due_date ASC LIMIT 6
+                """,
+                {"iso": iso, "horizon": horizon_iso},
+            )
+            for row in up_asg.result_set:
+                atitle, code, due = row
+                d = str(due) or ""
+                upcoming_rows.append({
+                    "time": d[:10] + " " + d[11:16],
+                    "name": f"submit {atitle}" + (f" · {(code or '').lower()}" if code else ""),
+                    "sub": "upcoming",
+                    "kind": "submit",
+                })
+        except Exception as e:
+            logger.debug("upcoming asg lookup failed: %s", e)
+        upcoming_rows.sort(key=lambda r: r["time"])
+
+    return {
+        "schedule": today_rows,
+        "upcoming": upcoming_rows,
+        "trace": _trace("load_schedule",
+                        f"today={len(today_rows)} upcoming={len(upcoming_rows)}"),
+    }
 
 
 async def load_asks(state: TodayState) -> dict:
@@ -357,6 +424,7 @@ async def compose_brief(state: TodayState) -> dict:
     reason = state.get("fallback_reason")
     prefixes = state.get("active_term_prefixes") or []
     schedule = state.get("schedule") or []
+    upcoming = state.get("upcoming") or []
     asks = state.get("asks_waiting") or []
 
     if hc is None:
@@ -411,6 +479,7 @@ async def compose_brief(state: TodayState) -> dict:
             "headline_concept": hc,
             "brief": brief_text,
             "schedule": schedule,
+            "upcoming": upcoming,
             "asks_waiting": asks,
             "footnote": footnote,
             "fallback_reason": reason,
