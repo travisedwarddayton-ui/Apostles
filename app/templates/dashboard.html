@@ -1878,7 +1878,8 @@
 
 
   /* ============ PDF VIEWER + CHAT (syllabus view) ============ */
-  .pdf-chat{
+  .pdf-chat,
+  .syl-wrap{
     display: grid;
     grid-template-columns: 1fr 6px var(--chat-w, 380px);
     gap: 0;
@@ -1886,7 +1887,26 @@
     min-height: 0;
   }
   @media (max-width: 980px){
-    .pdf-chat{ grid-template-columns: 1fr; }
+    .pdf-chat,
+    .syl-wrap{ grid-template-columns: 1fr; }
+  }
+  .syl-main{
+    display: flex; flex-direction: column;
+    min-width: 0; min-height: 0;
+    background: var(--panel);
+  }
+  .syl-main .pdf-chrome{
+    flex: 0 0 auto;
+    border-bottom: 1px solid var(--rule);
+  }
+  .syl-main .pdf-stage{
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+  .syl-main .syl-enrich{
+    flex: 0 0 auto;
+    border-top: 1px solid var(--rule);
   }
 
   /* full-bleed body for syllabus: PDF uses the whole viewport, chat is a right rail */
@@ -3567,6 +3587,31 @@
     text-transform: uppercase;
     margin-top: 6px;
   }
+  /* Wiki-style inline concept links inside the textbook quote.
+     Italics inherit from blockquote; we only touch colour + underline
+     so the prose stays readable. The .self variant marks occurrences
+     of the concept the student is already viewing (no-op on click but
+     visible so they can see the term anchoring the paragraph). */
+  .wiki-link{
+    color: var(--accent);
+    border-bottom: 1px solid color-mix(in oklab, var(--accent) 35%, transparent);
+    text-decoration: none;
+    cursor: pointer;
+    transition: background .12s, border-color .12s, color .12s;
+    padding: 0 1px;
+    border-radius: 2px;
+  }
+  .wiki-link:hover{
+    background: color-mix(in oklab, var(--accent) 12%, transparent);
+    border-bottom-color: var(--accent);
+  }
+  .wiki-link.self{
+    color: var(--fg);
+    border-bottom-color: color-mix(in oklab, var(--fg) 30%, transparent);
+    cursor: default;
+    font-weight: 500;
+  }
+  .wiki-link.self:hover{ background: transparent; }
   .concept-section .pin-row{
     display: flex; flex-direction: column;
     gap: 0;
@@ -3670,14 +3715,11 @@
 <div class="app">
 
   <header class="topbar">
-    <div class="brand"><span class="dot"></span>DIO<span class="brand-tag">· FOR NYU · BETA</span></div>
-    <div class="top-sep">/</div>
-    <div>semantic layer</div>
-    <div class="top-sep">/</div>
-    <div id="screen-tag">today</div>
+    <div class="brand"><span class="dot"></span>DIO</div>
+    <div id="screen-tag" style="display:none;"></div>
     <div class="top-meta">
-      <div class="pill hide-sm">{{ (student.name or student.email).lower() }}</div>
-      <div class="pill red hide-sm">{{ (student.domain or 'nyu').lower() }} · beta</div>
+      <div class="pill hide-sm" id="dock-name-pill" title="click to set your name"
+           style="cursor:pointer;">{{ (student.name or student.email).lower() }}</div>
       <a class="pill" href="/logout" style="text-decoration:none;color:inherit;">sign out</a>
       <div class="theme-toggle" id="themeToggle" role="button" tabindex="0" aria-label="Toggle theme">
         <span class="th-opt th-dark">DARK</span>
@@ -4013,7 +4055,7 @@
         <div class="engage" id="cd-engage">
           <div class="engage-glyph">▣</div>
           <div class="engage-meta">
-            <div class="engage-name" id="cd-engage-name">course<span class="engage-status">▸ semantic layer</span></div>
+            <div class="engage-name" id="cd-engage-name">course</div>
             <div class="engage-action" id="cd-engage-action">your readings, notes, psets, and lectures · all in the conversation · ask anything</div>
           </div>
         </div>
@@ -4027,21 +4069,15 @@
         <div class="engage" id="syl-engage">
           <div class="engage-glyph">&#9776;</div>
           <div class="engage-meta">
-            <div class="engage-name" id="syl-engage-name">syllabus<span class="engage-status">&#9656; reading</span></div>
+            <div class="engage-name" id="syl-engage-name">syllabus</div>
             <div class="engage-action" id="syl-engage-action">grounded chat against your real syllabi · loading…</div>
           </div>
         </div>
         <div class="view-body">
-          <div class="view-head">
-            <h2>syllabus<em>.</em></h2>
-            <div class="vh-sub" id="syl-vh-sub">choose a course</div>
-          </div>
-          <div class="syl-tabs" id="syl-tabs">
-            <span class="em-loading" style="padding:0; font-size:11px;">loading syllabi…</span>
-          </div>
-          <div id="syl-enrich" class="syl-enrich" hidden></div>
-          <div class="pdf-chat" id="syl-pdf-chat" hidden>
-            <div class="pdf-viewer">
+          <!-- Same pattern as ci-wrap / today-wrap / reports-wrap:
+               full-width main column + col-resizer + chat-panel. -->
+          <div class="syl-wrap" id="syl-pdf-chat" hidden>
+            <div class="syl-main">
               <div class="pdf-chrome">
                 <span class="pdf-file" id="syl-pdf-file"><b>&#9783;</b> …</span>
                 <div class="pdf-pages" id="syl-pdf-pages"><span id="syl-chunks">…</span></div>
@@ -4049,6 +4085,7 @@
               <div class="pdf-stage" id="syl-pdf-stage">
                 <div class="em-loading">loading syllabus text…</div>
               </div>
+              <section id="syl-enrich" class="syl-enrich" hidden></section>
             </div>
             <div class="col-resizer" data-resizer></div>
             <div class="chat-panel">
@@ -4820,6 +4857,121 @@
     }
   }
 
+  // ─────────── Wiki-style concept linking in textbook quote ───────────
+  // Scan the quote text for occurrences of the current concept name +
+  // any related concept names. Wrap matches in clickable spans that
+  // route via the existing data-th-jump delegate to the concept thread.
+  // Longest-name-first matching prevents "Dramatic" from shadowing
+  // "Dramatic Circumstances". Case-insensitive but preserves the
+  // original casing of the matched substring.
+  function renderWikiLinkedQuote(text, currentConcept, related){
+    if (!text) return '';
+    const dict = new Map();   // normalized lowercase name → { threadId }
+    function _add(name, key){
+      if (!name || !key) return;
+      const k = name.trim().toLowerCase();
+      if (!k || dict.has(k)) return;
+      dict.set(k, { threadId: `concept-${key}` });
+    }
+    if (currentConcept){ _add(currentConcept.name, currentConcept.key); }
+    (related || []).forEach(r => _add(r.name, r.key));
+    if (dict.size === 0) return esc(text);
+
+    // Build a single alternation regex, longest first so multi-word
+    // names beat their single-word prefixes.
+    const names = Array.from(dict.keys())
+      .sort((a, b) => b.length - a.length)
+      .map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = new RegExp(`\\b(${names.join('|')})\\b`, 'gi');
+
+    let out = '', last = 0, m;
+    while ((m = re.exec(text)) !== null){
+      if (m.index > last) out += esc(text.slice(last, m.index));
+      const entry = dict.get(m[0].toLowerCase());
+      if (entry){
+        const isSelf = currentConcept && entry.threadId === `concept-${currentConcept.key}`;
+        const cls = isSelf ? 'wiki-link self' : 'wiki-link';
+        out += `<a class="${cls}" data-th-jump="${esc(entry.threadId)}" title="${esc(m[0])}">${esc(m[0])}</a>`;
+      } else {
+        out += esc(m[0]);
+      }
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out += esc(text.slice(last));
+    return out;
+  }
+
+  // ─────────── Name pill: click to set your name ───────────
+  // The CourseAgent doesn't currently persist the LMS profile name
+  // onto Student.profile_full_name, so portal-login students see their
+  // email prefix (e.g. 'ksm6079') in the dock pill. This lets them
+  // override with a friendly name; the value is written to
+  // Student.profile_preferred_name so the LMS-supplied profile_full_name
+  // still wins if it lands later via re-sync.
+  function wireNamePill(){
+    const pill = document.getElementById('dock-name-pill');
+    if (!pill || pill.dataset.wired) return;
+    pill.dataset.wired = '1';
+    pill.addEventListener('click', async () => {
+      const current = (pill.textContent || '').trim();
+      const next = window.prompt('Display name (shown in the dock):', current);
+      if (next == null) return;  // cancelled
+      const name = next.trim();
+      if (!name || name === current) return;
+      try {
+        const r = await fetch('/api/me/name', {
+          method: 'PATCH', credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({name}),
+        });
+        if (!r.ok){
+          const t = await r.text();
+          alert('Could not save name (HTTP ' + r.status + '): ' + t.slice(0, 200));
+          return;
+        }
+        const data = await r.json();
+        pill.textContent = (data.name || name).toLowerCase();
+      } catch (err){
+        alert('Could not save name: ' + (err.message || err));
+      }
+    });
+  }
+
+  // ─────────── Course-detail chat seed (inventory-aware) ───────────
+  // Honest greeting that reflects EVERY data type we have in the
+  // database for the course — not just chunks/modules. A course can
+  // have zero chunks but 8 announcements; "0 indexed passages and 0
+  // modules" is technically true but misleading because it implies
+  // we have nothing. This builder counts what's there and frames the
+  // appropriate next step (open a door / ask about announcements /
+  // trigger re-sync).
+  function buildCourseChatSeed(data, c){
+    const chunks   = Number(data.chunk_count || 0);
+    const modules  = Number(data.module_count || 0);
+    const assigns  = Number(data.assignment_count || 0);
+    const grades   = (data.grades || []).length;
+    const anns     = (data.announcements || []).length;
+    const concepts = Number(data.concept_count || 0);
+    const title    = '<b>' + esc(c.title || 'this course') + '</b>';
+    const have = [];
+    if (chunks)   have.push(`<b>${chunks}</b> indexed passage${chunks === 1 ? '' : 's'}`);
+    if (modules)  have.push(`<b>${modules}</b> module${modules === 1 ? '' : 's'}`);
+    if (assigns)  have.push(`<b>${assigns}</b> assignment${assigns === 1 ? '' : 's'}`);
+    if (grades)   have.push(`<b>${grades}</b> grade${grades === 1 ? '' : 's'}`);
+    if (anns)     have.push(`<b>${anns}</b> announcement${anns === 1 ? '' : 's'}`);
+    if (have.length === 0){
+      return `I don't have anything indexed for ${title} yet — no chunks, no announcements, no graded items. Trigger a re-sync from the dock to ingest, or ask me anyway and I'll be honest about what I'm missing.`;
+    }
+    const list = have.length === 1 ? have[0]
+               : have.slice(0, -1).join(', ') + ' and ' + have[have.length - 1];
+    if (concepts > 0){
+      return `I have ${list} for ${title}. Open a door on the left, or ask me anything grounded in what's indexed.`;
+    }
+    // Have SOMETHING but no concepts yet — don't suggest "open a door"
+    // because there are none. Suggest engaging with what we do have.
+    return `I have ${list} for ${title}. Nothing chunked into concepts yet, so the doors on the left are empty — ask me about an announcement or trigger a re-sync to extract the chunks.`;
+  }
+
   // ─────────── Chat-panel resize (drag the divider between content and chat) ───────────
   // One CSS variable (--chat-w on :root) drives every layout's chat-
   // panel width, so resizing in one view applies in all views and
@@ -5002,7 +5154,7 @@
       const code = parseCode(c.code) || '';
       const intel = data.intelligence || {};
       const doors = intel.doors || [];
-      engageName.innerHTML = `${esc(code.toLowerCase())} <span style="color:var(--muted); margin:0 6px;">·</span> <span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(c.title)}</span><span class="engage-status">&#9656; semantic layer</span>`;
+      engageName.innerHTML = `${esc(code.toLowerCase())} <span style="color:var(--muted); margin:0 6px;">·</span> <span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(c.title)}</span>`;
       engageAction.innerHTML = `<b>${data.module_count} modules</b> · ${data.chunk_count} chunks indexed · ${data.assignment_count} assignments`;
 
       const renderDoor = d => {
@@ -5077,7 +5229,7 @@
             </div>
             <div class="chat-body" id="cd-chat-body">
               ${chatBubbleHtml('agent', `${code.toLowerCase()} · just now`,
-                `I have ${data.chunk_count} indexed passages and ${data.module_count} modules of <b>${esc(c.title)}</b>. Open a door on the left, or ask me anything.`,
+                buildCourseChatSeed(data, c),
                 [])}
             </div>
             <div class="chat-suggest">
@@ -5147,16 +5299,17 @@
           <div class="n-go">start →</div>
         </div>`).join('');
 
+      // Enrichment lists — used both by the wiki-linker below and by
+      // the materials / cluster blocks further down.
+      const mats = data.learning_resources || [];
+      const rel  = data.related_concepts   || [];
+
       const tq = data.textbook_quote;
       const tqHtml = tq ? `
         <div class="concept-section">
           <h5>// from your material</h5>
-          <blockquote>${esc(tq.text)}<footer>${esc(tq.source_title || 'indexed material')}</footer></blockquote>
+          <blockquote>${renderWikiLinkedQuote(tq.text || '', c, rel)}<footer>${esc(tq.source_title || 'indexed material')}</footer></blockquote>
         </div>` : '';
-
-      // Enrichment — same shape today serves
-      const mats = data.learning_resources || [];
-      const rel  = data.related_concepts   || [];
       const matsHtml = mats.length ? `
         <div class="concept-section">
           <h5>// open these to master it</h5>
@@ -5366,6 +5519,7 @@
     wireNewThreadCta();
     wireResyncCta();
     wireChatResizers();
+    wireNamePill();
 
     // Default landing — already active in markup; just ensure tag is right.
     select('today');
@@ -5374,14 +5528,12 @@
     const view = document.querySelector('.view[data-view="syllabus"]');
     if (!view) return;
 
-    const tabsHost      = view.querySelector('#syl-tabs');
     const pdfChat       = view.querySelector('#syl-pdf-chat');
     const emptyEl       = view.querySelector('#syl-empty');
     const stage         = view.querySelector('#syl-pdf-stage');
     const fileLabel     = view.querySelector('#syl-pdf-file');
     const chunksLabel   = view.querySelector('#syl-chunks');
     const engageAction  = view.querySelector('#syl-engage-action');
-    const vhSub         = view.querySelector('#syl-vh-sub');
     const chatBody      = view.querySelector('#syl-chat-body');
     const chatCourse    = view.querySelector('#syl-chat-course');
     const chatSub       = view.querySelector('#syl-chat-sub');
@@ -5390,7 +5542,7 @@
 
     let loaded = false;
     let cards = [];
-    let active = null;          // active card
+    let active = null;          // currently-open syllabus card
     let activeHistory = [];
 
     function esc(s){
@@ -5405,58 +5557,31 @@
       return raw;
     }
 
-    function tabHtml(c, isOn){
-      const code = parseCode(c.course.code) || c.course.title || '';
-      const hasContent = (c.chunk_count || 0) > 0;
-      const cls = `syl-tab${isOn ? ' on' : ''}${hasContent ? '' : ' missing'}`;
-      return `<span class="${cls}" data-rid="${esc(c.resource_id || '')}">
-        <b>${esc(code)}</b>
-        <small>${hasContent ? esc(c.chunk_count) + ' chunks' : 'no extract yet'}</small>
-      </span>`;
-    }
-
     async function load(){
+      // The viewer no longer has tabs — the student picks a syllabus
+      // from the dock's // syllabi list (which sets window.dio.preselectSyllabus).
+      // We still load the catalog once so we can resolve that preselect
+      // ID to a full card object (title, course, chunk_count, url).
       if (loaded) return;
       loaded = true;
-      tabsHost.innerHTML = '<span class="em-loading" style="padding:0;font-size:11px;">loading syllabi…</span>';
       try {
         const r = await fetch('/api/syllabus/list', {credentials:'same-origin'});
         if (r.status === 401){ window.location.href = '/'; return; }
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const data = await r.json();
-        cards = (data.cards || []).filter(c => c.resource_id && (c.chunk_count > 0 || c.kind === 'syllabus'));
+        cards = (data.cards || []).filter(c => c.resource_id);
         if (cards.length === 0){
-          tabsHost.innerHTML = '';
           pdfChat.hidden = true;
           emptyEl.hidden = false;
           engageAction.textContent = 'no syllabi ingested yet — run a brightspace sync';
           return;
         }
-        // Prefer current-semester syllabi: SP26/J26 first
-        cards.sort((a, b) => {
-          const aCur = /^(SP26|J26)/.test((a.course.code || '').toUpperCase());
-          const bCur = /^(SP26|J26)/.test((b.course.code || '').toUpperCase());
-          if (aCur !== bCur) return aCur ? -1 : 1;
-          return (b.chunk_count || 0) - (a.chunk_count || 0);
-        });
-        renderTabs();
         const pre = (window.dio && window.dio.preselectSyllabus);
         const target = (pre && cards.find(c => c.resource_id === pre)) || cards[0];
         await openSyllabus(target);
       } catch (err){
-        tabsHost.innerHTML = `<span style="color:var(--red);font-family:var(--mono);font-size:11px;">load failed: ${esc(err.message || err)}</span>`;
+        engageAction.textContent = `load failed: ${err.message || err}`;
       }
-    }
-
-    function renderTabs(){
-      tabsHost.innerHTML = cards.map(c => tabHtml(c, active && active.resource_id === c.resource_id)).join('');
-      tabsHost.querySelectorAll('.syl-tab').forEach(el => {
-        el.addEventListener('click', () => {
-          const rid = el.dataset.rid;
-          const c = cards.find(x => x.resource_id === rid);
-          if (c) openSyllabus(c);
-        });
-      });
     }
 
     function isPdfResource(c){
@@ -5538,13 +5663,11 @@
       activeHistory = [];
       pdfChat.hidden = false;
       emptyEl.hidden = true;
-      renderTabs();   // refresh active state on tabs
 
       const code = parseCode(c.course.code) || c.course.title;
       fileLabel.innerHTML = `<b>&#9783;</b> ${esc(c.title || 'syllabus')}`;
       chunksLabel.textContent = (c.chunk_count || 0) + ' chunk' + (c.chunk_count === 1 ? '' : 's');
-      vhSub.textContent = `${code.toLowerCase()} · ${c.course.title}`;
-      engageAction.innerHTML = `<b>${esc(c.title)}</b> &middot; ${esc(c.chunk_count)} indexed chunk${c.chunk_count === 1 ? '' : 's'} &middot; ask anything`;
+      engageAction.innerHTML = `<b>${esc(c.title)}</b> &middot; ${esc(c.chunk_count)} indexed chunk${c.chunk_count === 1 ? '' : 's'} &middot; ${code.toLowerCase()} · ${esc(c.course.title)}`;
       chatCourse.textContent = code.toLowerCase();
       chatSub.textContent = `${c.course.title} · grounded in this syllabus`;
       chatBody.innerHTML = chatBubbleHtml('agent',

@@ -195,6 +195,42 @@ async def trigger_sync(request: Request, background_tasks: BackgroundTasks):
     }
 
 
+@router.patch("/me/name")
+async def set_my_name(request: Request):
+    """Idempotent self-service name setter. Until the CourseAgent's
+    profile-fetch lands the real LMS name onto Student.profile_full_name,
+    students whose name we couldn't resolve see their email prefix
+    ('ksm6079') in the dock pill. This endpoint lets them set their own.
+
+    Writes `s.profile_preferred_name = $name` so it slots into the same
+    precedence chain `app/main.py:dashboard` uses — the LMS-supplied
+    `profile_full_name` still wins if it lands later.
+    """
+    email = _student_email(request)
+    body = await request.json()
+    name = (body.get("name") or "").strip()
+    if not name or len(name) > 80:
+        raise HTTPException(400, "name required, ≤ 80 chars")
+    try:
+        graph = get_student_graph(email)
+        graph.query(
+            """
+            MERGE (s:Student {email: $email})
+            SET s.profile_preferred_name = $name,
+                s.profile_preferred_name_set_at = $now
+            """,
+            {
+                "email": email,
+                "name": name,
+                "now": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    except Exception:
+        logger.exception("set_my_name: graph write failed")
+        raise HTTPException(500, "failed to save name")
+    return {"ok": True, "name": name, "email": email}
+
+
 @router.get("/sync/courses")
 async def sync_status(request: Request):
     """Return the latest sync status for this student. Idempotent —

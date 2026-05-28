@@ -236,60 +236,52 @@ async def list_threads(request: Request):
     except Exception as e:
         logger.debug("threads concepts skipped: %s", e)
 
-    # ── syllabi (active-term courses only) ───────────────────────────────
-    # Same active-term scoping as // concepts. Past-term syllabi
-    # (FA25 left over from last fall) used to outrank current-term ones
-    # purely on chunk count. The dock has to mirror the courses list:
-    # if a course is in the dock, its syllabus is eligible; otherwise
-    # it isn't.
-    #
-    # Fall back to "most recently chunked" across the whole graph only
-    # when no active-term syllabi exist (between-terms / fresh account).
+    # ── syllabi (every indexed syllabus, active-term first) ──────────────
+    # Show ALL indexed syllabi the student has, regardless of term — they
+    # may want to reference last semester's syllabus for prerequisites or
+    # repeat material. Active-term ones are listed FIRST (rank 0); past-
+    # term ones still appear below (rank 1). Idempotent — deterministic
+    # (rank, -chunks, title) ordering.
+    active_term_prefixes = _current_term_prefixes()
     syllabi: list[dict] = []
     try:
-        if active_course_ids:
-            rows = graph.query(
-                """
-                MATCH (c:LMSCourse {student_email: $email})
-                      -[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r:LMSResource)
-                WHERE c.lms_id IN $cids
-                  AND (toLower(coalesce(r.title, "")) CONTAINS "syllabus"
-                       OR toLower(coalesce(r.material_kind, "")) = "syllabus")
-                OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
-                WITH c, r, count(ch) AS chunks
-                RETURN coalesce(r.resource_id, r.id), r.title, c.code, chunks
-                ORDER BY chunks DESC, r.title ASC LIMIT 6
-                """,
-                {"email": email, "cids": active_course_ids},
-            )
-        else:
-            rows = graph.query(
-                """
-                MATCH (c:LMSCourse {student_email: $email})
-                      -[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r:LMSResource)
-                WHERE (toLower(coalesce(r.title, "")) CONTAINS "syllabus"
-                       OR toLower(coalesce(r.material_kind, "")) = "syllabus")
-                OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
-                WITH c, r, count(ch) AS chunks
-                RETURN coalesce(r.resource_id, r.id), r.title, c.code, chunks
-                ORDER BY chunks DESC, r.title ASC LIMIT 6
-                """,
-                {"email": email},
-            )
+        rows = graph.query(
+            """
+            MATCH (c:LMSCourse {student_email: $email})
+                  -[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r:LMSResource)
+            WHERE (toLower(coalesce(r.title, "")) CONTAINS "syllabus"
+                   OR toLower(coalesce(r.material_kind, "")) = "syllabus")
+            OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+            WITH c, r, count(ch) AS chunks
+            RETURN coalesce(r.resource_id, r.id), r.title, c.code, chunks
+            ORDER BY chunks DESC, r.title ASC
+            """,
+            {"email": email},
+        )
         for r in rows.result_set:
             rid, title, code, chunks = r
             if not rid:
                 continue
             human_code = _parse_code(code) or ""
+            up = (code or "").upper()
+            is_active = any(up.startswith(p) for p in active_term_prefixes)
             chunk_sub = f"{chunks} chunks" if int(chunks or 0) > 0 else "not yet ingested"
+            tail = "" if is_active else " · past term"
             syllabi.append({
                 "id": f"syllabus-{rid}",
                 "syllabus_id": rid,
                 "name": (title or "syllabus").lower(),
-                "sub": f"{human_code.lower()} · {chunk_sub}" if human_code else chunk_sub,
+                "sub": (f"{human_code.lower()} · {chunk_sub}{tail}"
+                        if human_code else f"{chunk_sub}{tail}"),
                 "icon": "☰",
                 "chunk_count": int(chunks or 0),
+                "is_active_term": is_active,
             })
+        # Stable: active-term first (False sorts after True in DESC), then
+        # by chunk count, then title.
+        syllabi.sort(key=lambda s: (not s["is_active_term"],
+                                     -s["chunk_count"],
+                                     s["name"]))
     except Exception as e:
         logger.debug("threads syllabi skipped: %s", e)
 

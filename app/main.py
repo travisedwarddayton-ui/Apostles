@@ -274,8 +274,36 @@ async def dashboard(request: Request):
         request.session.clear()
         return RedirectResponse("/")
 
-    # Defensive: portal_sms_code path upserts to Mongo without a name; some
-    # legacy rows also lack one. Ensure the template always has a usable name.
+    # Name resolution: prefer a real name from the LMS profile (when the
+    # CourseAgent's profile-fetch has landed it on the Student node) over
+    # the email-prefix fallback. Order of preference:
+    #   1. Mongo students.name           (set by OAuth flows that captured it)
+    #   2. Student.profile_full_name     (LMS profile, when ingested)
+    #   3. Student.profile_preferred_name
+    #   4. Student.profile_first_name
+    #   5. Student.name                  (legacy)
+    #   6. email.split('@')[0]           (final, ugly but truthful)
+    if not student.get("name"):
+        try:
+            g = get_student_graph(email)
+            r = g.query(
+                """
+                MATCH (s:Student {email: $email})
+                RETURN coalesce(s.profile_full_name, '')      AS full,
+                       coalesce(s.profile_preferred_name, '') AS preferred,
+                       coalesce(s.profile_first_name, '')     AS first,
+                       coalesce(s.name, '')                   AS legacy
+                """,
+                {"email": email},
+            )
+            if r.result_set:
+                full, preferred, first, legacy = r.result_set[0]
+                resolved = (full or preferred or first or legacy or "").strip()
+                if resolved:
+                    student["name"] = resolved
+        except Exception:
+            # Non-fatal: fall through to email-prefix fallback below.
+            pass
     if not student.get("name"):
         student["name"] = email.split("@")[0]
 
