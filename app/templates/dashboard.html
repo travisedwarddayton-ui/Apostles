@@ -3838,9 +3838,11 @@
     }
 
     function chatBubbleHtml(role, fromLabel, html, citations){
-      const cites = (citations || []).slice(0, 4).map(c =>
-        `<span class="cite" title="${esc((c.preview || '').slice(0, 140))}">${esc((c.title || 'source').slice(0,38))}</span>`
-      ).join('');
+      const cites = (citations || []).slice(0, 4).map(c => {
+        const title = (c.title || 'source');
+        const preview = (c.preview || '').slice(0, 240);
+        return `<span class="cite" data-cite-title="${esc(title)}" data-cite-preview="${esc(preview)}" title="${esc(preview)}">${esc(title.slice(0, 38))}</span>`;
+      }).join('');
       return `
         <div class="chat-msg ${role}">
           <div class="ch-from">${esc(fromLabel)}</div>
@@ -3925,6 +3927,14 @@
       });
       view.querySelectorAll('[data-cs]').forEach(el => {
         el.addEventListener('click', () => sendCourseChat(el.textContent.trim()));
+      });
+      // Event delegation: clicking any citation pill (added dynamically per
+      // answer) asks the coach to expand on that specific source.
+      view.querySelector('#ci-chat-body').addEventListener('click', (e) => {
+        const cite = e.target.closest('.cite');
+        if (!cite) return;
+        const title = cite.dataset.citeTitle || cite.textContent.trim();
+        sendCourseChat(`Tell me more about "${title}" — what do my materials specifically say?`);
       });
       setTimeout(() => view.querySelector('#ci-chat-input').focus(), 60);
 
