@@ -2152,6 +2152,7 @@
     line-height: 1.6;
     font-family: var(--body);
     max-width: 100%;
+    min-width: 0;
     overflow-wrap: anywhere;
     word-break: break-word;
   }
@@ -2198,22 +2199,30 @@
 
   /* Inline chart cards inside chat bubbles — graphics + illustrations
      are what make a reply "informative". The charts live in the agent's
-     bubble alongside the text, not in a separate sidebar. */
+     bubble alongside the text, not in a separate sidebar.
+
+     min-width: 0 cascades through every wrapper because SVG with a
+     viewBox contributes its viewBox width (360px) as min-content; if
+     even one ancestor has the default min-width:auto, that floor
+     bubbles up and stretches the chat-msg past its max-width:95%,
+     overlapping the next message. */
   .ch-charts{
     display: flex; flex-direction: column; gap: 8px;
     margin-top: 10px;
     padding-top: 8px;
     border-top: 1px dashed var(--rule);
     max-width: 100%; min-width: 0;
+    width: 100%;
   }
   .ch-charts svg{
     display: block;
     width: 100%; height: auto; max-width: 100%;
+    min-width: 0;
   }
   .cs-card{
     display: flex; flex-direction: column; gap: 4px;
     padding: 4px 0;
-    min-width: 0;
+    min-width: 0; max-width: 100%;
   }
   .cs-card + .cs-card{ border-top: 1px dashed var(--rule); padding-top: 6px; }
   .cs-card .cs-title{
