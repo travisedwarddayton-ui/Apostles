@@ -686,7 +686,11 @@ async def run_course_graph(student_email: str, lms_id: str) -> dict | None:
     async with AsyncMongoDBSaver.from_conn_string(settings.mongo_uri, db_name="dio") as cp:
         graph = build_course_graph(cp)
         config = {
-            "configurable": {"thread_id": f"course-{student_email}-{lms_id}"},
+            # Versioned thread_id — bump v2 → v3 etc. when the course
+            # state shape changes (new loader nodes, new payload fields).
+            # Old checkpoints under previous versions get orphaned but
+            # harmless; new requests run the full graph.
+            "configurable": {"thread_id": f"course-v2-{student_email}-{lms_id}"},
             "recursion_limit": 30,
         }
         out = await graph.ainvoke({
