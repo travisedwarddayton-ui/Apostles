@@ -4198,41 +4198,95 @@
       // grey margins around the page → the small-PDF complaint).
       const pdfSrc = `/api/syllabus/${encodeURIComponent(mid)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
 
-      // Pick the right viewer: real PDF iframe when possible, otherwise text
-      if (isPdfResource(item)){
+      // Renders an "external resource" fallback card. Used whenever we
+      // can't reliably embed the material in an iframe — Google Sites,
+      // Google Docs/Forms, off-LMS pages, or any other URL where the
+      // browser would just hit a third-party login wall when iframed.
+      // The chat keeps working because it reads indexed chunks.
+      function externalCardHtml(url, title){
+        let host = '';
+        try { host = new URL(url).hostname; } catch { /* keep '' */ }
+        const titleLine = title ? `<div style="font-size:14px;color:var(--fg);font-weight:600;margin-bottom:10px;">${esc(title)}</div>` : '';
+        return `
+          <div style="padding:48px 32px;text-align:center;max-width:540px;margin:auto;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;height:100%;">
+            <div style="font-family:var(--mono);font-size:10px;letter-spacing:0.16em;color:var(--muted);text-transform:uppercase;">external resource${host ? ' &middot; ' + esc(host) : ''}</div>
+            ${titleLine}
+            <div style="font-size:13.5px;color:var(--fg-dim);max-width:46ch;line-height:1.55;">
+              This material lives off the LMS and would force a login if we embedded it.
+              Open it in a new tab — the coach chat on the right still works against any
+              indexed content we have for it.
+            </div>
+            <a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener"
+               style="margin-top:14px;display:inline-flex;align-items:center;gap:10px;">
+              <span>open in new tab</span><span class="k">↗</span>
+            </a>
+          </div>`;
+      }
+
+      // The /api/syllabus/{rid}/file proxy uses portal cookies, but only
+      // ever returns useful bytes for files actually hosted on the LMS
+      // (Brightspace's /content/enforced paths). For everything else we
+      // show the external card so the student isn't punched into NYU's
+      // SSO inside an iframe.
+      function isLmsHostedUrl(url){
+        if (!url) return false;
+        try {
+          const h = new URL(url).hostname;
+          return /(^|\.)brightspace\./i.test(h)
+              || /(^|\.)canvas\./i.test(h)
+              || /(^|\.)blackboard\./i.test(h)
+              || /(^|\.)d2l\./i.test(h);
+        } catch { return false; }
+      }
+
+      // Decide what to render. Priority:
+      //   1. real PDF on the LMS → proxy iframe (FitH)
+      //   2. extracted text available → render the text card
+      //   3. any URL we can't safely iframe → external card
+      const itemUrl = item.url || item.html_url || item.file_url || '';
+      if (isPdfResource(item) && isLmsHostedUrl(itemUrl)){
         stage.innerHTML = `<iframe src="${pdfSrc}"
           style="width:100%;height:100%;border:0;background:#fff;display:block;"
           title="${esc(item.title || 'document')}"></iframe>`;
-      } else {
-        try {
-          const r = await fetch('/api/syllabus/' + encodeURIComponent(mid) + '/text',
-                                {credentials:'same-origin'});
-          if (r.ok){
-            const d = await r.json();
-            if (d.render_mode === 'pdf' || d.file_url){
-              stage.innerHTML = `<iframe src="${pdfSrc}"
-                style="width:100%;height:100%;border:0;background:#fff;display:block;"
-                title="${esc(item.title || 'document')}"></iframe>`;
-            } else if (d.render_mode === 'gdoc' || d.render_mode === 'external'){
-              const ext = d.external_url || item.html_url || item.url || '';
-              // Only iframe REAL absolute URLs — otherwise the browser
-              // resolves the string against the dashboard origin and you
-              // get phantom requests like "invalid/" hitting the server.
-              const validExt = /^https?:\/\//i.test(ext) ? ext : '';
-              stage.innerHTML = validExt
-                ? `<iframe src="${esc(validExt)}" style="width:100%;height:100%;border:0;background:#fff;" title="material"></iframe>`
-                : `<div class="em-loading">no inline preview available — chat still works against the indexed chunks.</div>`;
-            } else if (d.text){
-              stage.innerHTML = renderTextAsPages(d.text);
-            } else {
-              stage.innerHTML = `<div class="em-loading">no extracted text yet — try asking via chat anyway, the backend will parse on the fly.</div>`;
-            }
-          } else {
-            stage.innerHTML = `<div class="em-loading" style="color:var(--red);">load failed (HTTP ${r.status})</div>`;
-          }
-        } catch (err){
-          stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+        return;
+      }
+
+      try {
+        const r = await fetch('/api/syllabus/' + encodeURIComponent(mid) + '/text',
+                              {credentials:'same-origin'});
+        if (!r.ok){
+          stage.innerHTML = itemUrl
+            ? externalCardHtml(itemUrl, item.title)
+            : `<div class="em-loading" style="color:var(--red);">load failed (HTTP ${r.status})</div>`;
+          return;
         }
+        const d = await r.json();
+        const ext = d.external_url || itemUrl;
+
+        if (d.render_mode === 'pdf' || d.file_url){
+          // /file proxy can serve it (LMS PDF, even when listed as
+          // render_mode=pdf without explicit isPdfResource match).
+          if (isLmsHostedUrl(ext)){
+            stage.innerHTML = `<iframe src="${pdfSrc}"
+              style="width:100%;height:100%;border:0;background:#fff;display:block;"
+              title="${esc(item.title || 'document')}"></iframe>`;
+          } else {
+            stage.innerHTML = externalCardHtml(ext, item.title);
+          }
+        } else if (d.text){
+          stage.innerHTML = renderTextAsPages(d.text);
+        } else if (ext){
+          // gdoc, external, or LMS-page-with-no-extracted-text — all
+          // would either show a login wall or render blank in an
+          // iframe. Send the student to a new tab instead.
+          stage.innerHTML = externalCardHtml(ext, item.title);
+        } else {
+          stage.innerHTML = `<div class="em-loading">no inline preview available — try the chat anyway, we'll parse on the fly if there's a URL.</div>`;
+        }
+      } catch (err){
+        stage.innerHTML = itemUrl
+          ? externalCardHtml(itemUrl, item.title)
+          : `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
       }
     }
 
