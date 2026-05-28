@@ -374,10 +374,38 @@ async def syllabus_file(resource_id: str, request: Request):
     if body[:4] == b"%PDF":
         content_type = "application/pdf"
 
+    # Defense against the "session expired → LMS redirects to SSO →
+    # endpoint returns the SSO login HTML in the body" pattern. If we
+    # asked for a syllabus PDF but got HTML back, that's not a viewable
+    # file — it's authentication failure. Refuse rather than serve the
+    # login page inside our iframe (which would visually look like the
+    # student left Dio). The frontend's renderIngestionPending kicks in
+    # on this 502, prompting a re-sync / re-auth instead.
+    head = (body[:512] or b"").lstrip().lower()
+    looks_html = (
+        content_type.startswith("text/html")
+        or head.startswith(b"<!doctype html")
+        or head.startswith(b"<html")
+    )
+    if looks_html and not body[:4] == b"%PDF":
+        # Bust the cache — we don't want to keep serving the SSO page.
+        try:
+            os.remove(cache_path); os.remove(cache_meta)
+        except Exception:
+            pass
+        raise HTTPException(
+            502,
+            "LMS session expired or this resource isn't a viewable file. "
+            "Re-authenticate and re-sync to ingest a usable copy.",
+        )
+
     safe_name = (row.get("title") or "syllabus").replace('"', "")
     headers = {
         "Content-Disposition": f'inline; filename="{safe_name}"',
         "Cache-Control": "private, max-age=3600",
+        # Belt-and-braces against any iframe-busting redirect logic the
+        # original PDF might try via Content-Security-Policy.
+        "X-Frame-Options": "SAMEORIGIN",
     }
     return Response(content=body, media_type=content_type, headers=headers)
 

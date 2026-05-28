@@ -4857,15 +4857,42 @@
     }
   }
 
+  // ─────────── Quote text cleanup (pypdf token-noise → readable prose) ───────────
+  // pypdf / pdfplumber emit PDF text as per-glyph runs separated by
+  // whitespace/newlines: "Section\n \n1\n \n:\n". The raw text is unreadable
+  // unless we collapse those runs back into words and paragraphs.
+  function cleanQuoteText(text){
+    if (!text) return '';
+    return text
+      // Normalize PDF ligatures so they search/match against concept names.
+      .replace(/ﬀ/g, 'ff').replace(/ﬁ/g, 'fi').replace(/ﬂ/g, 'fl')
+      .replace(/ﬃ/g, 'ffi').replace(/ﬄ/g, 'ffl')
+      // Strip stray non-printable control characters except \n.
+      .replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '')
+      // Strip the leading "\ " junk pypdf occasionally emits.
+      .replace(/^[\s\\]+/, '')
+      // Per-token whitespace pattern: a non-space, a run of whitespace
+      // including newlines, another non-space — collapse to one space
+      // (or paragraph break after sentence-ending punctuation).
+      .replace(/(\S)[\s]+(\S)/g, (_, a, b) =>
+        /[.!?]/.test(a) && /[A-Z(\["]/.test(b) ? a + '\n\n' + b : a + ' ' + b)
+      // Collapse 3+ blank lines.
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   // ─────────── Wiki-style concept linking in textbook quote ───────────
   // Scan the quote text for occurrences of the current concept name +
   // any related concept names. Wrap matches in clickable spans that
   // route via the existing data-th-jump delegate to the concept thread.
   // Longest-name-first matching prevents "Dramatic" from shadowing
   // "Dramatic Circumstances". Case-insensitive but preserves the
-  // original casing of the matched substring.
+  // original casing of the matched substring. Cleans pypdf token-noise
+  // BEFORE matching so wiki-linking works on readable prose.
   function renderWikiLinkedQuote(text, currentConcept, related){
     if (!text) return '';
+    const clean = cleanQuoteText(text);
+    if (!clean) return '';
     const dict = new Map();   // normalized lowercase name → { threadId }
     function _add(name, key){
       if (!name || !key) return;
@@ -4875,30 +4902,33 @@
     }
     if (currentConcept){ _add(currentConcept.name, currentConcept.key); }
     (related || []).forEach(r => _add(r.name, r.key));
-    if (dict.size === 0) return esc(text);
 
-    // Build a single alternation regex, longest first so multi-word
-    // names beat their single-word prefixes.
-    const names = Array.from(dict.keys())
-      .sort((a, b) => b.length - a.length)
-      .map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const re = new RegExp(`\\b(${names.join('|')})\\b`, 'gi');
-
-    let out = '', last = 0, m;
-    while ((m = re.exec(text)) !== null){
-      if (m.index > last) out += esc(text.slice(last, m.index));
-      const entry = dict.get(m[0].toLowerCase());
-      if (entry){
-        const isSelf = currentConcept && entry.threadId === `concept-${currentConcept.key}`;
-        const cls = isSelf ? 'wiki-link self' : 'wiki-link';
-        out += `<a class="${cls}" data-th-jump="${esc(entry.threadId)}" title="${esc(m[0])}">${esc(m[0])}</a>`;
-      } else {
-        out += esc(m[0]);
+    function linkOneParagraph(p){
+      if (dict.size === 0) return esc(p);
+      const names = Array.from(dict.keys())
+        .sort((a, b) => b.length - a.length)
+        .map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const re = new RegExp(`\\b(${names.join('|')})\\b`, 'gi');
+      let out = '', last = 0, m;
+      while ((m = re.exec(p)) !== null){
+        if (m.index > last) out += esc(p.slice(last, m.index));
+        const entry = dict.get(m[0].toLowerCase());
+        if (entry){
+          const isSelf = currentConcept && entry.threadId === `concept-${currentConcept.key}`;
+          const cls = isSelf ? 'wiki-link self' : 'wiki-link';
+          out += `<a class="${cls}" data-th-jump="${esc(entry.threadId)}" title="${esc(m[0])}">${esc(m[0])}</a>`;
+        } else {
+          out += esc(m[0]);
+        }
+        last = m.index + m[0].length;
       }
-      last = m.index + m[0].length;
+      if (last < p.length) out += esc(p.slice(last));
+      return out;
     }
-    if (last < text.length) out += esc(text.slice(last));
-    return out;
+
+    // Split on blank-line boundaries from the cleaner; wrap each as <p>.
+    const paragraphs = clean.split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
+    return paragraphs.map(p => `<p>${linkOneParagraph(p)}</p>`).join('');
   }
 
   // ─────────── Name pill: click to set your name ───────────
@@ -5605,8 +5635,53 @@
       // authenticated via the student's PortalSession cookies. The browser
       // renders the actual PDF — page nav, text selection, zoom, search —
       // instead of the broken per-token text reassembly.
-      return `<iframe src="${pdfViewerSrc(resourceId)}"
+      //
+      // sandbox: forbid top-level navigation so an embedded PDF hyperlink
+      // (professor's website, brightspace.nyu.edu/d2l/...) can't replace
+      // the parent frame and "take the student out of Dio". allow-scripts
+      // is required for PDF.js; allow-same-origin is required for the
+      // toolbar/zoom controls to work against /api/syllabus/{rid}/file.
+      // referrerpolicy=no-referrer keeps internal Dio paths out of any
+      // request the iframe makes.
+      //
+      // Pre-flight HEAD/GET check: if the /file endpoint can't serve a
+      // PDF right now (LMS session expired → 502, resource missing →
+      // 404), surface the ingestion-pending panel instead of an iframe
+      // showing the SSO login page or a browser error glyph.
+      const probeId = 'pdf-probe-' + Math.random().toString(36).slice(2);
+      // Pre-flight the file endpoint; if it returns 502 (LMS session
+      // expired → SSO HTML) or 404 (no cached bytes + no URL), swap
+      // the iframe for the ingestion-pending panel rather than letting
+      // the iframe render an SSO login page.
+      setTimeout(async () => {
+        try {
+          const r = await fetch('/api/syllabus/' + encodeURIComponent(resourceId) + '/file',
+                                {credentials: 'same-origin'});
+          // 200 + non-PDF content-type is also bad (HTML smuggled past
+          // the backend sniff). Reject anything that isn't application/pdf.
+          const ct = (r.headers.get('content-type') || '').toLowerCase();
+          const bad = !r.ok || !ct.includes('pdf');
+          if (bad){
+            const host = document.getElementById(probeId);
+            if (host && host.parentElement){
+              host.parentElement.innerHTML = renderIngestionPending(
+                {resource_id: resourceId, title: 'this syllabus'},
+                {kind: 'PDF', render_mode: 'ingestion_pending'},
+              );
+              const btn = host.parentElement.querySelector('#ingest-pending-resync');
+              if (btn) btn.addEventListener('click', () => {
+                triggerResync({source: 'syllabus-pdf-fail'});
+                btn.disabled = true;
+                btn.textContent = 're-sync queued';
+              });
+            }
+          }
+        } catch {}
+      }, 0);
+      return `<iframe id="${probeId}" src="${pdfViewerSrc(resourceId)}"
                 style="width:100%;height:100%;border:0;background:#fff;display:block;"
+                sandbox="allow-scripts allow-same-origin allow-forms"
+                referrerpolicy="no-referrer"
                 title="syllabus pdf"></iframe>`;
     }
 
