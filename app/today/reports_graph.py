@@ -374,6 +374,30 @@ async def load_deadlines(state: ReportsState) -> dict:
     except Exception as e:
         logger.debug("reports syllabus events: %s", e)
 
+    # G2 — personal calendar (Google / Microsoft), written by
+    # app.graph.builder._process_calendar_event from app.sync.run.  No
+    # link to LMSCourse since these are personal events; we bucket
+    # them under a synthetic "personal" course slot so they surface in
+    # the week view alongside academic deadlines.  No-op for students
+    # without a Microsoft/Google token.
+    try:
+        res = graph.query(
+            """
+            MATCH (ev:CalendarEvent {student_email: $email})
+            WHERE ev.start >= $start AND ev.start < $end
+            RETURN ev.title, ev.start, coalesce(ev.location, '') AS location
+            ORDER BY ev.start ASC
+            """,
+            {"email": email, "start": ts, "end": te_excl},
+        )
+        for title, when, location in res.result_set:
+            extra = f" ({location})" if location else ""
+            _push("__personal__", "personal",
+                  (title or "") + extra,
+                  str(when) if when else None, "personal")
+    except Exception as e:
+        logger.debug("reports personal calendar events: %s", e)
+
     return {"deadlines": rows,
             "trace": _trace("load_deadlines", f"{len(rows)} unique deadlines")}
 
@@ -674,12 +698,44 @@ async def bucket_into_weeks(state: ReportsState) -> dict:
             "date": a["date"],
         })
 
+    # G9 — break-week awareness.  For each week, if any deadline rows
+    # in that week are kind='break' or 'holiday', mark the week's
+    # weekdays covered and suppress recurring meetings on those days.
+    # Phantom-class painted on Spring Break weeks is the bug this fixes.
     weeks = []
     for ws in sorted(weeks_by_start.keys()):
         blk = weeks_by_start[ws]
+        broken_weekdays: set[int] = set()
+        break_titles: list[str] = []
+        for c in blk["courses"].values():
+            for d in c.get("deadlines") or []:
+                if d.get("kind") in ("break", "holiday"):
+                    when = _parse_iso_date(d.get("date"))
+                    if when is not None:
+                        broken_weekdays.add(when.weekday())
+                        break_titles.append(d.get("title", "break"))
+        if broken_weekdays:
+            _wd_to_code = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+            broken_codes = {_wd_to_code[i] for i in broken_weekdays}
+            for c in blk["courses"].values():
+                kept = []
+                for m in c.get("meetings") or []:
+                    wks = {w.lower() for w in (m.get("weekdays") or [])}
+                    # Drop the meeting iff EVERY weekday it lands on is
+                    # broken; if it partially overlaps, keep it so a
+                    # Mon+Wed meeting still shows on Wed if Mon is the
+                    # only broken day.
+                    if wks and wks.issubset(broken_codes):
+                        continue
+                    kept.append(m)
+                c["meetings"] = kept
+            blk["on_break"] = {
+                "weekdays": sorted(broken_weekdays),
+                "titles": list(dict.fromkeys(break_titles)),
+            }
+
         blk["courses"] = sorted(blk["courses"].values(),
                                  key=lambda x: (x["title"] or "").lower())
-        # Convenience flag for UI: was there anything in this week?
         blk["has_content"] = any(
             (c.get("deadlines") or c.get("grades")
              or c.get("announcements") or c.get("meetings"))
@@ -715,6 +771,58 @@ async def compose(state: ReportsState) -> dict:
 # ─── Graph + runner ────────────────────────────────────────────────────────
 
 
+async def synthesize_plans(state: ReportsState) -> dict:
+    """G10 — engineered weekly plan synthesis.  Calls Qwen3-30B to write
+    an actionable plan for the current week and the next 2 upcoming
+    weeks with content.  Past weeks stay as data tables (no plan).
+    Cached by content hash so re-renders are free."""
+    from app.today.week_plan_synthesis import synthesize_week_plan
+    weeks = state.get("weeks") or []
+    if not weeks:
+        return {"weeks": weeks,
+                "trace": _trace("synthesize_plans", "no weeks")}
+
+    weak_grades = [g for g in (state.get("grades") or []) if g.get("weak")]
+    weak_grades = sorted(weak_grades, key=lambda g: g.get("date", ""),
+                         reverse=True)[:8]
+
+    cur_idx = next((i for i, w in enumerate(weeks)
+                    if w.get("is_current")), -1)
+    if cur_idx < 0:
+        # Between terms — synthesise the LATEST week with content so the
+        # student gets *something* helpful instead of a blank.
+        cur_idx = max((i for i, w in enumerate(weeks)
+                       if w.get("has_content")), default=0)
+
+    target_indices = [cur_idx]
+    # Look ahead up to 2 weeks with content for upcoming-deadline planning.
+    look_ahead_count = 0
+    for j in range(cur_idx + 1, len(weeks)):
+        if weeks[j].get("has_content"):
+            target_indices.append(j)
+            look_ahead_count += 1
+            if look_ahead_count >= 2:
+                break
+
+    plans_attached = 0
+    for i in target_indices:
+        try:
+            plan = await synthesize_week_plan(
+                state["student_email"], weeks[i], weak_grades,
+            )
+            if plan:
+                weeks[i]["engineered_plan"] = plan
+                plans_attached += 1
+        except Exception as e:
+            logger.warning("synthesize_week_plan failed for week %d: %s",
+                           i, e)
+
+    return {"weeks": weeks,
+            "trace": _trace("synthesize_plans",
+                            f"attached {plans_attached} plans "
+                            f"to weeks {target_indices}")}
+
+
 def build_reports_graph(checkpointer=None):
     g = StateGraph(ReportsState)
     g.add_node("load_context",         load_context)
@@ -724,6 +832,7 @@ def build_reports_graph(checkpointer=None):
     g.add_node("load_grades",          load_grades)
     g.add_node("load_announcements",   load_announcements)
     g.add_node("bucket_into_weeks",    bucket_into_weeks)
+    g.add_node("synthesize_plans",     synthesize_plans)
     g.add_node("compose",              compose)
     g.add_edge(START, "load_context")
     g.add_edge("load_context",        "load_active_courses")
@@ -732,7 +841,8 @@ def build_reports_graph(checkpointer=None):
     g.add_edge("load_class_meetings", "load_grades")
     g.add_edge("load_grades",         "load_announcements")
     g.add_edge("load_announcements",  "bucket_into_weeks")
-    g.add_edge("bucket_into_weeks",   "compose")
+    g.add_edge("bucket_into_weeks",   "synthesize_plans")
+    g.add_edge("synthesize_plans",    "compose")
     g.add_edge("compose",             END)
     return g.compile(checkpointer=checkpointer) if checkpointer is not None else g.compile()
 

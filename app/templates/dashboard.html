@@ -3493,6 +3493,66 @@
     border-color: var(--accent);
     box-shadow: 0 0 0 1px var(--accent) inset;
   }
+  /* G9 — break week: diagonal stripes overlay so the student instantly
+     sees this is a break / no-class week.  Works in light + dark
+     themes; uses the panel colour so it stays subtle. */
+  .week-block.on-break{
+    background:
+      repeating-linear-gradient(135deg,
+        var(--panel) 0 14px,
+        color-mix(in oklab, var(--panel) 86%, var(--muted)) 14px 16px);
+    border-style: dashed;
+  }
+  .wb-break{
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--muted); padding: 2px 8px;
+    border: 1px solid var(--rule); border-radius: 4px;
+  }
+  /* G10 — engineered plan block.  Sits between the wb-head and the
+     per-course data table.  Visually distinct (subtle accent border)
+     so the student sees the synthesis at a glance vs the raw data. */
+  .week-plan{
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--accent) 8%, var(--panel));
+  }
+  .week-plan .wp-tag{
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--accent);
+  }
+  .week-plan .wp-headline{
+    font-family: var(--serif); font-size: 17px; font-style: italic;
+    color: var(--fg); line-height: 1.4;
+  }
+  .week-plan .wp-priorities{
+    margin: 0; padding-left: 22px;
+    font-size: 13.5px; line-height: 1.55; color: var(--fg);
+  }
+  .week-plan .wp-priorities li{ margin: 2px 0; }
+  .week-plan .wp-per-day{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 6px 14px;
+    padding-top: 4px;
+    border-top: 1px dashed var(--rule);
+  }
+  .week-plan .wp-day{ display: flex; gap: 8px; align-items: baseline; }
+  .week-plan .wp-day-label{
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.1em; color: var(--muted);
+    text-transform: uppercase; min-width: 38px;
+  }
+  .week-plan .wp-day-body{ font-size: 13px; color: var(--fg); }
+  .week-plan .wp-lever{
+    margin-top: 4px; padding: 8px 12px;
+    border-left: 3px solid var(--accent);
+    background: color-mix(in oklab, var(--accent) 12%, transparent);
+    font-size: 13px; line-height: 1.5; color: var(--fg);
+  }
   .week-block .wb-head{
     display: flex; justify-content: space-between; align-items: baseline;
     gap: 12px; flex-wrap: wrap;
@@ -4712,12 +4772,42 @@
     });
   }
 
+  function renderEngineeredPlan(plan){
+    if (!plan) return '';
+    const headline = plan.headline || '';
+    const priorities = (plan.priority_items || []).map(p =>
+      `<li>${esc(p)}</li>`).join('');
+    const perDay = plan.per_day || {};
+    const days = [['mon','Mon'], ['tue','Tue'], ['wed','Wed'], ['thu','Thu'],
+                  ['fri','Fri'], ['sat_sun','Sat/Sun']];
+    const dayRows = days.map(([k, label]) => {
+      const v = (perDay[k] || '').trim();
+      if (!v) return '';
+      return `<div class="wp-day"><span class="wp-day-label">${label}</span>
+                <span class="wp-day-body">${esc(v)}</span></div>`;
+    }).join('');
+    const lever = plan.highest_leverage
+      ? `<div class="wp-lever">⚡ ${esc(plan.highest_leverage)}</div>`
+      : '';
+    return `<section class="week-plan">
+      <div class="wp-tag">// engineered plan</div>
+      ${headline ? `<div class="wp-headline">${esc(headline)}</div>` : ''}
+      ${priorities ? `<ol class="wp-priorities">${priorities}</ol>` : ''}
+      ${dayRows ? `<div class="wp-per-day">${dayRows}</div>` : ''}
+      ${lever}
+    </section>`;
+  }
+
   function renderWeekBlock(w){
     const dl = (w.courses || []).reduce((n,c) => n + (c.deadlines || []).length, 0);
     const gd = (w.courses || []).reduce((n,c) => n + (c.grades || []).length, 0);
     const an = (w.courses || []).reduce((n,c) => n + (c.announcements || []).length, 0);
     const mt = (w.courses || []).reduce((n,c) => n + (c.meetings || []).length, 0);
     const range = formatRange(w.iso_start, w.iso_end);
+    const onBreak = w.on_break || null;
+    const breakBadge = onBreak
+      ? `<span class="wb-break">⛺ ${esc((onBreak.titles || []).slice(0,2).join(' · ') || 'break')}</span>`
+      : '';
     const totals = [
       mt ? `<b>${mt}</b> class slot${mt === 1 ? '' : 's'}` : '',
       dl ? `<b>${dl}</b> deadline${dl === 1 ? '' : 's'}` : '',
@@ -4781,12 +4871,15 @@
     const body = w.has_content
       ? coursesHtml
       : `<div class="em-loading" style="padding:18px 4px;">nothing on the books this week — no deadlines, no grades posted.</div>`;
-    return `<section class="week-block${w.is_current ? ' current' : ''}">
+    const planHtml = renderEngineeredPlan(w.engineered_plan);
+    return `<section class="week-block${w.is_current ? ' current' : ''}${onBreak ? ' on-break' : ''}">
       <div class="wb-head">
         <span class="wb-week">week ${w.week_index}${w.is_current ? ' · now' : ''}</span>
         <span class="wb-range">${esc(range)}</span>
+        ${breakBadge}
         <span class="wb-totals">${totals}</span>
       </div>
+      ${planHtml}
       ${body}
     </section>`;
   }
