@@ -349,14 +349,20 @@ JINA_MODEL = os.environ.get("JINA_MODEL", "jina-embeddings-v2-base-code")
 
 
 async def _embed_question(text: str) -> list[float]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            f"{JINA_URL.rstrip('/')}/embeddings",
-            json={"model": JINA_MODEL, "input": text},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    return data["data"][0]["embedding"]
+    """Embed the user's question with the SAME model used to embed the
+    chunks at write time, so cosine scoring is meaningful.
+
+    ContentExtractor in material_extractor.py emits chunks via local
+    MiniLM-L6-v2 (384-dim) — Jina (768-dim) is configured but the
+    service isn't running on this box so it falls back to local for
+    every chunk. The legacy `_embed_question` here was hitting Jina,
+    producing a 768-dim query vector that mis-matched every 384-dim
+    chunk → cosine returned 0 → top-k was effectively random.
+
+    Direct local call (no HTTP round-trip) — embedder is process-local
+    and lru_cached, so this is also faster than the previous shape."""
+    from app.graph.embedder import embed_text as _local_embed
+    return _local_embed(text)
 
 
 async def _on_the_fly_pdf_text(

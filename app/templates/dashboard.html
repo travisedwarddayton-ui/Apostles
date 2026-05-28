@@ -2781,178 +2781,70 @@
 
       <!-- ============== SYLLABUS ============== -->
       <div class="view" data-view="syllabus" data-screen-label="syllabus">
-        <div class="engage">
+        <div class="engage" id="syl-engage">
           <div class="engage-glyph">&#9776;</div>
           <div class="engage-meta">
-            <div class="engage-name">syllabus<span class="engage-status">&#9656; reading</span></div>
-            <div class="engage-action"><b>phil-ua 70 syllabus.pdf</b> &middot; 18 pages &middot; <span class="h">4,182 concepts</span> indexed &middot; ask anything</div>
+            <div class="engage-name" id="syl-engage-name">syllabus<span class="engage-status">&#9656; reading</span></div>
+            <div class="engage-action" id="syl-engage-action">grounded chat against your real syllabi &middot; loading…</div>
           </div>
         </div>
         <div class="view-body">
           <div class="view-head">
             <h2>syllabus<em>.</em></h2>
-            <div class="vh-sub">phil-ua 70 &middot; logic &middot; field, fa26</div>
+            <div class="vh-sub" id="syl-vh-sub">choose a course</div>
           </div>
-          <div class="pdf-chat">
+          <!-- Syllabus picker — one tab per ingested syllabus -->
+          <div class="syl-tabs" id="syl-tabs">
+            <span class="em-loading" style="padding:0; font-size:11px;">loading syllabi…</span>
+          </div>
+          <div class="pdf-chat" id="syl-pdf-chat" hidden>
 
-            <!-- PDF viewer -->
+            <!-- PDF / extracted-text viewer (populated dynamically) -->
             <div class="pdf-viewer">
               <div class="pdf-chrome">
-                <span class="pdf-file"><b>&#9783;</b> phil-ua-70-syllabus-fa26.pdf</span>
-                <div class="pdf-pages">
-                  <span class="pdf-btn">&minus;</span>
-                  <span class="pdf-btn">+</span>
-                  <span style="margin: 0 6px;">page 1 / 18</span>
-                  <span class="pdf-btn">&larr;</span>
-                  <span class="pdf-btn">&rarr;</span>
+                <span class="pdf-file" id="syl-pdf-file"><b>&#9783;</b> …</span>
+                <div class="pdf-pages" id="syl-pdf-pages">
+                  <span id="syl-chunks">…</span>
                 </div>
               </div>
-              <div class="pdf-stage">
-                <div class="pdf-page">
-                  <div class="pdf-meta">
-                    <span>new york university &middot; college of arts &amp; science</span>
-                    <span>fall 2026</span>
-                  </div>
-                  <h1>PHIL-UA 70 &middot; Logic</h1>
-                  <div class="pdf-subtitle">Professor Hartry Field &middot; Tuesdays &amp; Thursdays 12:30&ndash;13:45 &middot; Silver Center 207</div>
-
-                  <h2>Course Description</h2>
-                  <p>This course is an introduction to formal logic, with emphasis on the construction and evaluation of deductive arguments. We will study propositional and predicate calculus, develop facility with natural deduction in both, and consider the metalogical questions of soundness and completeness.</p>
-
-                  <h2>Learning Objectives</h2>
-                  <p>By the end of the course, students will be able to:</p>
-                  <ol>
-                    <li>Construct and evaluate proofs in propositional and first-order logic.</li>
-                    <li>Translate natural-language arguments into formal notation.</li>
-                    <li>Apply truth-table methods to determine validity and satisfiability.</li>
-                    <li>Recognize and name common logical fallacies and inference rules.</li>
-                  </ol>
-
-                  <h2>Required Texts</h2>
-                  <ul>
-                    <li>Bergmann, Moor &amp; Nelson, <em>The Logic Book</em> (6th edition).</li>
-                    <li>Course reader, available on Brightspace.</li>
-                  </ul>
-
-                  <h2>Grading</h2>
-                  <table>
-                    <thead>
-                      <tr><th>Component</th><th>Weight</th></tr>
-                    </thead>
-                    <tbody>
-                      <tr><td>Problem sets (6 total)</td><td>40%</td></tr>
-                      <tr><td>Midterm exam</td><td>25%</td></tr>
-                      <tr><td>Final exam</td><td>30%</td></tr>
-                      <tr><td>Participation</td><td>5%</td></tr>
-                    </tbody>
-                  </table>
-
-                  <h2>Late Policy</h2>
-                  <p style="position: relative;"><span class="anno">1</span><span class="hl">Problem sets submitted within 24 hours of the deadline incur a 10% penalty. After 24 hours, no credit will be given except in cases of documented emergency.</span> All late requests must be sent to the GSI before the original deadline.</p>
-
-                  <h2>Schedule (abridged)</h2>
-                  <table>
-                    <thead><tr><th>Wk</th><th>Topic</th><th>Reading</th></tr></thead>
-                    <tbody>
-                      <tr><td>1&ndash;2</td><td>Propositional logic &middot; syntax, truth tables</td><td>BMN ch 1&ndash;3</td></tr>
-                      <tr><td>3&ndash;4</td><td>Inference rules &middot; natural deduction</td><td>BMN ch 4&ndash;5</td></tr>
-                      <tr><td>5&ndash;6</td><td>First-order logic &middot; quantifiers</td><td>BMN ch 7&ndash;8</td></tr>
-                      <tr><td>7</td><td style="position: relative;"><span class="anno">2</span><span class="hl">Midterm exam &middot; Fri Oct 23 &middot; closed book</span></td><td>&mdash;</td></tr>
-                      <tr><td>8&ndash;10</td><td>Identity, definite descriptions</td><td>BMN ch 9</td></tr>
-                      <tr><td>11&ndash;13</td><td>Soundness &amp; completeness</td><td>reader</td></tr>
-                      <tr><td>14</td><td>Final review &amp; advanced topics</td><td>&mdash;</td></tr>
-                    </tbody>
-                  </table>
-
-                  <div class="pdf-pagenum">&mdash; 1 &mdash;</div>
-                </div>
+              <div class="pdf-stage" id="syl-pdf-stage">
+                <div class="em-loading">loading syllabus text…</div>
               </div>
             </div>
 
-            <!-- Chat panel -->
+            <!-- Chat panel (populated dynamically) -->
             <div class="chat-panel">
               <div class="chat-head">
                 <div class="ch-glyph">&#9776;</div>
                 <div class="ch-name">
-                  syllabus
-                  <small>phil-ua 70 &middot; grounded in pdf</small>
+                  <span id="syl-chat-course">syllabus</span>
+                  <small id="syl-chat-sub">grounded in your document</small>
                 </div>
                 <div class="ch-status">&#9656; live</div>
               </div>
-              <div class="chat-body">
-
-                <div class="chat-msg user">
-                  <div class="ch-from">you &middot; 09:41</div>
-                  <div class="ch-bubble">when is the midterm and what does it cover?</div>
-                </div>
-
-                <div class="chat-msg agent">
-                  <div class="ch-from">syllabus &middot; 09:41</div>
-                  <div class="ch-bubble">
-                    The midterm is <b>Friday, October 23</b>, during the regular class slot. It's closed-book and runs 75 minutes. Based on the schedule it covers weeks 1&ndash;6:
-                    <ul style="margin: 6px 0 4px 18px; padding: 0;">
-                      <li>propositional logic &mdash; syntax, truth tables, validity</li>
-                      <li>natural deduction in propositional logic</li>
-                      <li>introduction to first-order logic &mdash; quantifier rules</li>
-                    </ul>
-                    <span class="pdf-quote">Midterm exam &middot; Fri Oct 23 &middot; closed book.</span>
-                  </div>
-                  <div class="citations">
-                    <span class="cite">p.1 &middot; schedule wk 7</span>
-                    <span class="cite">p.4 &middot; exam format</span>
-                  </div>
-                </div>
-
-                <div class="chat-msg user">
-                  <div class="ch-from">you &middot; 09:42</div>
-                  <div class="ch-bubble">and what's the late policy on problem sets?</div>
-                </div>
-
-                <div class="chat-msg agent">
-                  <div class="ch-from">syllabus &middot; 09:42</div>
-                  <div class="ch-bubble">
-                    Within 24 hours: <b>10% penalty</b>. After 24 hours: no credit, unless it's a documented emergency. You also have to email the GSI <b>before</b> the original deadline &mdash; not after.
-                    <span class="pdf-quote">Problem sets submitted within 24 hours of the deadline incur a 10% penalty. After 24 hours, no credit will be given except in cases of documented emergency.</span>
-                  </div>
-                  <div class="citations">
-                    <span class="cite">p.1 &middot; late policy</span>
-                  </div>
-                </div>
-
-                <div class="chat-msg user">
-                  <div class="ch-from">you &middot; 09:43</div>
-                  <div class="ch-bubble">how does the late policy interact with grading? if i lose 10% on a pset, does that come off the 40% block?</div>
-                </div>
-
-                <div class="chat-msg agent">
-                  <div class="ch-from">syllabus &middot; just now</div>
-                  <div class="ch-bubble">
-                    Yes &mdash; the 10% penalty is applied to <b>your raw pset score</b>, then that score counts toward the 40% problem-set block. So a 90/100 pset submitted within 24 hours becomes <b>81/100</b> in the gradebook, and that 81 is averaged with your other 5 psets to form 40% of the final.
-                    <span class="pdf-quote">Problem sets (6 total) &middot; 40% &nbsp; &nbsp; Late: within 24h = 10% penalty.</span>
-                    The syllabus doesn't spell out the interaction explicitly &mdash; this is an inference from the grading table on p.1 and the late policy directly above it.
-                  </div>
-                  <div class="citations">
-                    <span class="cite">p.1 &middot; grading table</span>
-                    <span class="cite">p.1 &middot; late policy</span>
-                    <span class="cite">inferred</span>
-                  </div>
-                </div>
-
-              </div>
-              <div class="chat-suggest">
+              <div class="chat-body" id="syl-chat-body"></div>
+              <div class="chat-suggest" id="syl-chat-suggest">
                 <span class="cs-label">// suggested follow-ups</span>
-                <span class="cs">how is participation graded?</span>
-                <span class="cs">what topics are on the final?</span>
-                <span class="cs">show me the proof rules covered</span>
+                <span class="cs" data-syl-cs>what's the grading breakdown?</span>
+                <span class="cs" data-syl-cs>when are the exams?</span>
+                <span class="cs" data-syl-cs>what books or readings are required?</span>
+                <span class="cs" data-syl-cs>what's the attendance / late policy?</span>
               </div>
-              <div class="chat-input-bar">
+              <form class="chat-input-bar" id="syl-chat-form" style="cursor:text;">
                 <span class="cib-prompt">&gt;</span>
-                <span class="cib-text">ask anything about the syllabus &middot; answers cite the pdf<span class="cib-caret"></span></span>
+                <input id="syl-chat-input" type="text" placeholder="ask anything about this syllabus · answers cite the document" autocomplete="off"
+                       style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
                 <span class="cib-hint">return</span>
-              </div>
+              </form>
             </div>
 
           </div>
+
+          <!-- Empty / no-syllabus-available message -->
+          <div class="em-loading" id="syl-empty" hidden style="padding:32px 18px;">
+            No syllabi have been ingested for your enrolled courses yet.
+          </div>
+
         </div>
       </div>
 
@@ -4028,6 +3920,228 @@
       return d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(' ', '').toLowerCase();
     }
   })();
+
+  // ============= Syllabus agent: per-course grounded chat =============
+  (function syllabusAgent(){
+    const view = document.querySelector('.view[data-view="syllabus"]');
+    if (!view) return;
+
+    const tabsHost      = view.querySelector('#syl-tabs');
+    const pdfChat       = view.querySelector('#syl-pdf-chat');
+    const emptyEl       = view.querySelector('#syl-empty');
+    const stage         = view.querySelector('#syl-pdf-stage');
+    const fileLabel     = view.querySelector('#syl-pdf-file');
+    const chunksLabel   = view.querySelector('#syl-chunks');
+    const engageAction  = view.querySelector('#syl-engage-action');
+    const vhSub         = view.querySelector('#syl-vh-sub');
+    const chatBody      = view.querySelector('#syl-chat-body');
+    const chatCourse    = view.querySelector('#syl-chat-course');
+    const chatSub       = view.querySelector('#syl-chat-sub');
+    const chatForm      = view.querySelector('#syl-chat-form');
+    const chatInput     = view.querySelector('#syl-chat-input');
+
+    let loaded = false;
+    let cards = [];
+    let active = null;          // active card
+    let activeHistory = [];
+
+    function esc(s){
+      return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+        ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function parseCode(raw){
+      if (!raw) return '';
+      const m = raw.match(/([A-Z]{2,6}-[A-Z]{2})_(\d+)/);
+      if (m) return `${m[1]} ${m[2]}`;
+      return raw;
+    }
+
+    function tabHtml(c, isOn){
+      const code = parseCode(c.course.code) || c.course.title || '';
+      const hasContent = (c.chunk_count || 0) > 0;
+      const cls = `syl-tab${isOn ? ' on' : ''}${hasContent ? '' : ' missing'}`;
+      return `<span class="${cls}" data-rid="${esc(c.resource_id || '')}">
+        <b>${esc(code)}</b>
+        <small>${hasContent ? esc(c.chunk_count) + ' chunks' : 'no extract yet'}</small>
+      </span>`;
+    }
+
+    async function load(){
+      if (loaded) return;
+      loaded = true;
+      tabsHost.innerHTML = '<span class="em-loading" style="padding:0;font-size:11px;">loading syllabi…</span>';
+      try {
+        const r = await fetch('/api/syllabus/list', {credentials:'same-origin'});
+        if (r.status === 401){ window.location.href = '/'; return; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const data = await r.json();
+        cards = (data.cards || []).filter(c => c.resource_id && (c.chunk_count > 0 || c.kind === 'syllabus'));
+        if (cards.length === 0){
+          tabsHost.innerHTML = '';
+          pdfChat.hidden = true;
+          emptyEl.hidden = false;
+          engageAction.textContent = 'no syllabi ingested yet — run a brightspace sync';
+          return;
+        }
+        // Prefer current-semester syllabi: SP26/J26 first
+        cards.sort((a, b) => {
+          const aCur = /^(SP26|J26)/.test((a.course.code || '').toUpperCase());
+          const bCur = /^(SP26|J26)/.test((b.course.code || '').toUpperCase());
+          if (aCur !== bCur) return aCur ? -1 : 1;
+          return (b.chunk_count || 0) - (a.chunk_count || 0);
+        });
+        renderTabs();
+        await openSyllabus(cards[0]);
+      } catch (err){
+        tabsHost.innerHTML = `<span style="color:var(--red);font-family:var(--mono);font-size:11px;">load failed: ${esc(err.message || err)}</span>`;
+      }
+    }
+
+    function renderTabs(){
+      tabsHost.innerHTML = cards.map(c => tabHtml(c, active && active.resource_id === c.resource_id)).join('');
+      tabsHost.querySelectorAll('.syl-tab').forEach(el => {
+        el.addEventListener('click', () => {
+          const rid = el.dataset.rid;
+          const c = cards.find(x => x.resource_id === rid);
+          if (c) openSyllabus(c);
+        });
+      });
+    }
+
+    function renderTextAsPages(text){
+      if (!text) return `<div class="em-loading" style="padding:48px 12px;">no extracted text yet — the chat falls back to on-the-fly PDF parse</div>`;
+      // Split into paragraph blocks on double-newline; trim each.
+      const blocks = text.split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
+      // Heuristic: short ALL-CAPS-or-titley single-line blocks become h2,
+      // everything else becomes <p>. Tables/lists not detected — that's OK
+      // for a v1, the chat is where the rich Q&A happens.
+      const parts = blocks.map(b => {
+        const oneLine = !b.includes('\n');
+        const looksHead = oneLine && b.length < 80 && /^[A-Z0-9][A-Z0-9 \-:&'(),./]+$/.test(b);
+        if (looksHead) return `<h2>${esc(b)}</h2>`;
+        const inner = esc(b).replace(/\n/g, '<br/>');
+        return `<p>${inner}</p>`;
+      }).join('');
+      return `<div class="pdf-page">${parts}<div class="pdf-pagenum">&mdash; extracted text &mdash;</div></div>`;
+    }
+
+    async function openSyllabus(c){
+      active = c;
+      activeHistory = [];
+      pdfChat.hidden = false;
+      emptyEl.hidden = true;
+      renderTabs();   // refresh active state on tabs
+
+      const code = parseCode(c.course.code) || c.course.title;
+      fileLabel.innerHTML = `<b>&#9783;</b> ${esc(c.title || 'syllabus')}`;
+      chunksLabel.textContent = (c.chunk_count || 0) + ' chunk' + (c.chunk_count === 1 ? '' : 's');
+      vhSub.textContent = `${code.toLowerCase()} · ${c.course.title}`;
+      engageAction.innerHTML = `<b>${esc(c.title)}</b> &middot; ${esc(c.chunk_count)} indexed chunk${c.chunk_count === 1 ? '' : 's'} &middot; ask anything`;
+      chatCourse.textContent = code.toLowerCase();
+      chatSub.textContent = `${c.course.title} · grounded in this syllabus`;
+      stage.innerHTML = `<div class="em-loading">loading syllabus text…</div>`;
+      chatBody.innerHTML = chatBubbleHtml('agent',
+        `${code.toLowerCase()} syllabus · just now`,
+        `Hi — I'm grounded in the <b>${esc(c.title)}</b> syllabus (${c.chunk_count} indexed chunk${c.chunk_count === 1 ? '' : 's'}). Ask me about grading, deadlines, books, attendance, or anything on the page.`,
+        []);
+      chatInput.value = '';
+
+      // Fetch extracted text and render
+      try {
+        const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/text',
+                              {credentials:'same-origin'});
+        if (r.ok){
+          const data = await r.json();
+          stage.innerHTML = renderTextAsPages(data.text || '');
+        } else {
+          stage.innerHTML = `<div class="em-loading" style="color:var(--red);">text load failed (HTTP ${r.status}) — chat still works via on-the-fly PDF parse</div>`;
+        }
+      } catch (err){
+        stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+      }
+    }
+
+    function chatBubbleHtml(role, fromLabel, html, citations){
+      const cites = (citations || []).slice(0, 4).map(c => {
+        const preview = (c.preview || '').slice(0, 240);
+        const score = c.score != null ? ` · ${c.score}` : '';
+        const label = `chunk ${(c.chunk_id || '').slice(-6) || '?'}` + score;
+        return `<span class="cite" data-cite-preview="${esc(preview)}" title="${esc(preview)}">${esc(label)}</span>`;
+      }).join('');
+      return `
+        <div class="chat-msg ${role}">
+          <div class="ch-from">${esc(fromLabel)}</div>
+          <div class="ch-bubble">${html}</div>
+          ${cites ? `<div class="citations">${cites}</div>` : ''}
+        </div>`;
+    }
+
+    async function sendChat(question){
+      if (!active) return;
+      const code = parseCode(active.course.code) || 'syllabus';
+      chatBody.insertAdjacentHTML('beforeend',
+        chatBubbleHtml('user', `you · ${nowHMSyl()}`, esc(question), []));
+      const pendingId = 'syl-pending-' + Date.now();
+      chatBody.insertAdjacentHTML('beforeend',
+        `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">${esc(code.toLowerCase())} · thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
+      requestAnimationFrame(() => { chatBody.scrollTop = chatBody.scrollHeight; });
+      activeHistory.push({role:'user', content:question});
+      try {
+        const r = await fetch('/api/syllabus/' + encodeURIComponent(active.resource_id) + '/chat', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          credentials: 'same-origin',
+          body: JSON.stringify({question, history: activeHistory, top_k: 6}),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + (await r.text()).slice(0, 200));
+        const data = await r.json();
+        activeHistory.push({role:'assistant', content:data.answer});
+        const pending = view.querySelector('#' + pendingId);
+        if (pending){
+          const ansHtml = esc(data.answer || '').replace(/\n\n/g, '<br/><br/>').replace(/\n/g, '<br/>');
+          const fromLabel = `${code.toLowerCase()} syllabus · ${data.retrieval_mode || 'reply'}`;
+          pending.outerHTML = chatBubbleHtml('agent', fromLabel, ansHtml, data.citations || []);
+        }
+      } catch (err){
+        const pending = view.querySelector('#' + pendingId);
+        if (pending){
+          pending.outerHTML = chatBubbleHtml('agent', `${code.toLowerCase()} syllabus`,
+            `<span style="color:var(--red);">${esc(err.message || err)}</span>`, []);
+        }
+      }
+      requestAnimationFrame(() => { chatBody.scrollTop = chatBody.scrollHeight; });
+    }
+
+    function nowHMSyl(){
+      const d = new Date();
+      return d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(' ', '').toLowerCase();
+    }
+
+    // Wire form + suggestion chips + delegated citation clicks
+    chatForm.addEventListener('submit', e => {
+      e.preventDefault();
+      const q = chatInput.value.trim();
+      if (!q) return;
+      chatInput.value = '';
+      sendChat(q);
+    });
+    view.querySelectorAll('[data-syl-cs]').forEach(el => {
+      el.addEventListener('click', () => sendChat(el.textContent.trim()));
+    });
+    chatBody.addEventListener('click', (e) => {
+      const cite = e.target.closest('.cite');
+      if (!cite) return;
+      const preview = cite.dataset.citePreview || '';
+      if (preview){
+        sendChat(`Tell me more about this passage: "${preview.slice(0, 160)}…"`);
+      }
+    });
+
+    // Hook the syllabus wb-agent click
+    const wbAgent = document.querySelector('.wb-agent[data-wb="syllabus"]');
+    if (wbAgent){ wbAgent.addEventListener('click', load); }
+    window.__syllabusAgent = { reload: () => { loaded = false; load(); } };
+  })();
 </script>
 
 <style>
@@ -4488,6 +4602,51 @@
      but they STOP growing once content fits — so two short consecutive
      answers don't form a wall. */
   .chat-msg.agent .ch-bubble{ width: auto; max-width: 100%; }
+
+  /* ============ Syllabus picker tabs ============ */
+  .syl-tabs{
+    display: flex; flex-wrap: wrap; gap: 6px;
+    padding: 6px 0 4px;
+    border-bottom: 1px dashed var(--line);
+    margin-bottom: 12px;
+  }
+  .syl-tab{
+    display: inline-flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    padding: 6px 12px;
+    font-family: var(--body);
+    font-size: 12.5px; color: var(--fg-dim);
+    cursor: pointer;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .syl-tab:hover{ border-color: var(--accent); color: var(--accent); }
+  .syl-tab.on{
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  .syl-tab.on small{ color: rgba(255,255,255,0.8); }
+  .syl-tab b{ font-family: var(--mono); letter-spacing: 0.08em; font-size: 11px; font-weight: 700; }
+  .syl-tab small{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted); letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .syl-tab.missing{ opacity: 0.55; }
+
+  /* The pdf-stage in the syllabus view should fill remaining height and
+     scroll independently — same fix as the chat-body did. */
+  .view[data-view="syllabus"] .view-body{
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .view[data-view="syllabus"] .pdf-chat{
+    flex: 1; min-height: 0;
+  }
+  .view[data-view="syllabus"] .pdf-viewer{
+    min-height: 0;
+  }
 </style>
 </body>
 </html>
