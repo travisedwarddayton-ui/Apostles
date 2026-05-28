@@ -7,6 +7,8 @@
 <meta name="theme-color" content="#57068C">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
+<!-- Tiny inline favicon — suppresses the dev-tools 404 noise without a static-asset round-trip. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20fill%3D%22%2357068C%22/%3E%3Ctext%20x%3D%2216%22%20y%3D%2222%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20font-weight%3D%22900%22%20fill%3D%22%23fff%22%3ED%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800;900&family=Frank+Ruhl+Libre:wght@300;400;500;700;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -4059,6 +4061,16 @@
     }
 
     // ────── Material modal: viewer + chat for a single resource ──────
+    // ── PDF detection — shared helper (also defined in syllabusAgent IIFE) ──
+    function isPdfResource(c){
+      const ft = (c.file_type || c.resource_type || c.material_kind || '').toLowerCase();
+      const url = (c.url || c.html_url || c.file_url || '').toLowerCase();
+      const title = (c.title || '').toLowerCase();
+      // LMSResource records returned from /detail keep their URL on .url or
+      // .html_url; mat-tile items inherit the same shape.
+      return ft === 'pdf' || url.endsWith('.pdf') || title.endsWith('.pdf') || url.includes('.pdf?') || url.includes('.pdf#');
+    }
+
     let matModalEl = null;
     let matModalHistory = [];
     let matModalActive = null;
@@ -4189,9 +4201,13 @@
                 title="${esc(item.title || 'document')}"></iframe>`;
             } else if (d.render_mode === 'gdoc' || d.render_mode === 'external'){
               const ext = d.external_url || item.html_url || item.url || '';
-              stage.innerHTML = ext
-                ? `<iframe src="${esc(ext)}" style="width:100%;height:100%;border:0;background:#fff;" title="material"></iframe>`
-                : `<div class="em-loading">no viewable copy — chat works against indexed chunks.</div>`;
+              // Only iframe REAL absolute URLs — otherwise the browser
+              // resolves the string against the dashboard origin and you
+              // get phantom requests like "invalid/" hitting the server.
+              const validExt = /^https?:\/\//i.test(ext) ? ext : '';
+              stage.innerHTML = validExt
+                ? `<iframe src="${esc(validExt)}" style="width:100%;height:100%;border:0;background:#fff;" title="material"></iframe>`
+                : `<div class="em-loading">no inline preview available — chat still works against the indexed chunks.</div>`;
             } else if (d.text){
               stage.innerHTML = renderTextAsPages(d.text);
             } else {
