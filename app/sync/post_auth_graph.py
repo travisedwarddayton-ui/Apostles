@@ -322,6 +322,18 @@ async def fetch_courses(state: State) -> dict[str, Any]:
             except Exception:
                 logging.getLogger(__name__).exception(
                     "syllabus resource pipeline failed for %s", email)
+            # Syllabus Calendar Pipeline — extract recurring meetings +
+            # dated events from each syllabus and surface them in the
+            # // orient rail and the weekly grid. Mongo tombstone makes
+            # re-runs cheap on unchanged syllabi.
+            try:
+                from app.sync.syllabus_calendar_pipeline.graph import (
+                    run_for_student as _run_scp,
+                )
+                await _run_scp(email)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "syllabus calendar pipeline failed for %s", email)
             await _asyncio.sleep(60)
             await enqueue_study_coach(student_email=email)
 

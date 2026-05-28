@@ -71,12 +71,13 @@ async def list_threads(request: Request):
     graph = get_student_graph(email)
 
     today = datetime.now(timezone.utc).date()
-    # ── orient (always two static items) ─────────────────────────────────
-    # 'this week' replaces the v5 calendar grid — same dock slot, but
-    # the body renders ONE week's structured breakdown (deadlines +
-    # grades per course) instead of a Mon-Sun canvas. Prev/Next nav
-    # lets the student move through the term.
-    orient = [
+    # ── orient ──────────────────────────────────────────────────────────
+    # today + this week are the durable anchors. Beneath them we surface
+    # whatever the syllabus calendar pipeline (app/sync/
+    # syllabus_calendar_pipeline) has indexed for this student — next
+    # class meeting and next exam if either exists. Each is a real link
+    # to the underlying SyllabusEvent / SyllabusClassMeeting node.
+    orient: list[dict] = [
         {"id": "today", "name": "today",
          "sub": today.strftime("%A %m.%d · brief ready").lower(),
          "icon": "●"},
@@ -84,6 +85,25 @@ async def list_threads(request: Request):
          "sub": _reports_sub(today),
          "icon": "▦"},
     ]
+    try:
+        nc = _next_class_meeting(graph, today)
+        if nc:
+            orient.append(nc)
+    except Exception as e:
+        logger.debug("next class lookup failed: %s", e)
+    try:
+        ne = _next_syllabus_event(graph, today, kinds=("exam",))
+        if ne:
+            orient.append({**ne, "id": "next-exam", "icon": "✎"})
+    except Exception as e:
+        logger.debug("next exam lookup failed: %s", e)
+    try:
+        nd = _next_syllabus_event(graph, today,
+                                  kinds=("reading_due", "assignment_due"))
+        if nd:
+            orient.append({**nd, "id": "next-due", "icon": "→"})
+    except Exception as e:
+        logger.debug("next due lookup failed: %s", e)
 
     # ── courses (all active-term enrollments for this student) ───────────
     # Idempotent + complete: every course the student is ENROLLED_IN
@@ -306,6 +326,87 @@ def _week_range_sub(today: date) -> str:
     start = today - timedelta(days=today.weekday())  # Monday
     end = start + timedelta(days=6)
     return f"{start.strftime('%m.%d')} — {end.strftime('%m.%d')}"
+
+
+_WEEKDAY_IDX = {"mon": 0, "tue": 1, "wed": 2, "thu": 3,
+                "fri": 4, "sat": 5, "sun": 6}
+
+
+def _next_class_meeting(graph, today: date) -> dict | None:
+    """Find the soonest upcoming :SyllabusClassMeeting based on weekday.
+
+    Resolves "next Monday at 11:00am" into a concrete date so the orient
+    item can show a real date in its sub line."""
+    rows = graph.query(
+        "MATCH (m:SyllabusClassMeeting) "
+        "WHERE m.weekdays IS NOT NULL AND size(m.weekdays) > 0 "
+        "RETURN m.meeting_id AS mid, m.course_code AS code, "
+        "       m.weekdays AS days, m.start_time AS start, "
+        "       m.end_time AS end, m.room AS room"
+    ).result_set
+    if not rows:
+        return None
+    today_idx = today.weekday()
+    best: tuple[int, str, str, str, str, str, str] | None = None
+    for r in rows:
+        mid, code, days, start, end, room = r
+        if not days:
+            continue
+        for d in days:
+            i = _WEEKDAY_IDX.get((d or "").lower()[:3])
+            if i is None:
+                continue
+            delta = (i - today_idx) % 7
+            # If it's today and we have a time, today still counts; we'd
+            # need current time to know if class is in the past. For now,
+            # treat "today" as 7 days out so it doesn't dominate.
+            cmp = 7 if delta == 0 else delta
+            cand = (cmp, mid or "", code or "", d, start or "", end or "",
+                    room or "")
+            if best is None or cand < best:
+                best = cand
+    if best is None:
+        return None
+    _, mid, code, day, start, end, room = best
+    from datetime import timedelta
+    delta_days = (_WEEKDAY_IDX[day] - today_idx) % 7 or 7
+    when_date = today + timedelta(days=delta_days)
+    when_label = (
+        "tomorrow" if delta_days == 1
+        else when_date.strftime("%A %m.%d").lower()
+    )
+    time_label = start if start else "tba"
+    room_label = f" · {room}" if room else ""
+    return {
+        "id": f"next-class-{mid[:8] if mid else 'unknown'}",
+        "name": "next class",
+        "sub": f"{(code or '').lower()} · {when_label} {time_label}{room_label}",
+        "icon": "◇",
+    }
+
+
+def _next_syllabus_event(graph, today: date,
+                         kinds: tuple[str, ...]) -> dict | None:
+    """Find the soonest :SyllabusEvent of the given kind(s) >= today."""
+    kinds_list = list(kinds)
+    rows = graph.query(
+        "MATCH (e:SyllabusEvent) "
+        "WHERE e.date >= $today AND e.kind IN $kinds "
+        "RETURN e.date AS d, e.kind AS k, e.title AS t, "
+        "       e.course_code AS code "
+        "ORDER BY e.date LIMIT 1",
+        {"today": today.isoformat(), "kinds": kinds_list},
+    ).result_set
+    if not rows:
+        return None
+    d, k, t, code = rows[0]
+    title = (t or "").strip()
+    if len(title) > 38:
+        title = title[:35] + "…"
+    return {
+        "name": f"next {k.replace('_', ' ')}",
+        "sub": f"{(code or '').lower()} · {d} · {title}",
+    }
 
 
 def _reports_sub(today: date) -> str:

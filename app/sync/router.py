@@ -109,6 +109,33 @@ async def trigger_syllabus_resources(request: Request,
     return {"queued": True, "student_email": email}
 
 
+@router.post("/syllabus-calendars")
+async def trigger_syllabus_calendars(request: Request,
+                                     background_tasks: BackgroundTasks,
+                                     student_email: str | None = None):
+    """Spawn the syllabus calendar pipeline for one student.
+
+    Reads every :LMSResource flagged kind='syllabus', extracts recurring
+    class meetings + dated events via Qwen, writes :SyllabusClassMeeting
+    and :SyllabusEvent nodes linked to the source syllabus and the
+    :LMSCourse.
+
+    Mongo tombstone on (student, syllabus, content_hash) makes re-runs
+    nearly free for unchanged syllabi."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.sync.syllabus_calendar_pipeline.graph import run_for_student
+
+    async def _run():
+        try:
+            await run_for_student(email)
+        except Exception:
+            logger.exception("syllabus-calendars pipeline failed for %s", email)
+    background_tasks.add_task(_run)
+    return {"queued": True, "student_email": email}
+
+
 @router.post("/study-coach")
 async def trigger_study_coach(request: Request, background_tasks: BackgroundTasks,
                               student_email: str | None = None,
