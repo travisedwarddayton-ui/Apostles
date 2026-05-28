@@ -104,6 +104,7 @@ class ReportsState(TypedDict, total=False):
     term_end_iso: str
     courses: list[dict]
     deadlines: list[dict]
+    class_meetings: list[dict]
     grades: list[dict]
     announcements: list[dict]
     discussions: list[dict]
@@ -355,8 +356,66 @@ async def load_deadlines(state: ReportsState) -> dict:
     except Exception as e:
         logger.debug("reports calendar deadlines: %s", e)
 
+    # SyllabusEvent — exams, reading_due, assignment_due, lectures, breaks,
+    # performances, holidays extracted from syllabus PDFs by the
+    # syllabus_calendar_pipeline. These are the structured calendar entries
+    # the LMS feed doesn't carry — the week view was blind to them before.
+    try:
+        res = graph.query(
+            """
+            MATCH (c:LMSCourse)-[:HAS_EVENT]->(e:SyllabusEvent)
+            WHERE c.lms_id IN $ids AND e.date >= $start AND e.date < $end
+            RETURN c.lms_id, c.code, e.title, e.date, e.kind
+            """,
+            {"ids": ids, "start": ts, "end": te_excl},
+        )
+        for cid, code, title, when, kind in res.result_set:
+            _push(cid, code, title, str(when) if when else None, kind or "syllabus_event")
+    except Exception as e:
+        logger.debug("reports syllabus events: %s", e)
+
     return {"deadlines": rows,
             "trace": _trace("load_deadlines", f"{len(rows)} unique deadlines")}
+
+
+async def load_class_meetings(state: ReportsState) -> dict:
+    """Recurring class meetings extracted from syllabi by the
+    syllabus_calendar_pipeline.  One row per (course, meeting); the
+    bucketer attaches them to every week slot for that course since the
+    pattern is week-independent."""
+    email = state["student_email"]
+    courses = state.get("courses") or []
+    if not courses:
+        return {"class_meetings": [],
+                "trace": _trace("load_class_meetings", "no courses")}
+    ids = [c["lms_id"] for c in courses]
+    graph = get_student_graph(email)
+    rows: list[dict] = []
+    try:
+        res = graph.query(
+            """
+            MATCH (c:LMSCourse)-[:MEETS_AT]->(m:SyllabusClassMeeting)
+            WHERE c.lms_id IN $ids
+            RETURN c.lms_id, c.code, m.weekdays, m.start_time, m.end_time,
+                   m.room, m.instructor, m.section
+            """,
+            {"ids": ids},
+        )
+        for cid, code, weekdays, start, end, room, instructor, section in res.result_set:
+            rows.append({
+                "course_lms_id": cid,
+                "course_code": code,
+                "weekdays": list(weekdays) if weekdays else [],
+                "start_time": start or "",
+                "end_time": end or "",
+                "room": room or "",
+                "instructor": instructor or "",
+                "section": section or "",
+            })
+    except Exception as e:
+        logger.debug("reports class_meetings: %s", e)
+    return {"class_meetings": rows,
+            "trace": _trace("load_class_meetings", f"{len(rows)} meetings")}
 
 
 async def load_grades(state: ReportsState) -> dict:
@@ -541,6 +600,21 @@ async def bucket_into_weeks(state: ReportsState) -> dict:
         cur_mon = cur_mon + timedelta(days=7)
         n += 1
 
+    # Pre-index recurring meetings per course so every week slot picks
+    # them up. The meetings themselves are week-independent (Mon+Wed
+    # 11:00-12:15 for the whole term), so we attach the SAME list to
+    # each week's slot for the course.
+    meetings_by_course: dict[str, list[dict]] = {}
+    for m in state.get("class_meetings") or []:
+        meetings_by_course.setdefault(m["course_lms_id"], []).append({
+            "weekdays":   m.get("weekdays") or [],
+            "start_time": m.get("start_time") or "",
+            "end_time":   m.get("end_time") or "",
+            "room":       m.get("room") or "",
+            "instructor": m.get("instructor") or "",
+            "section":    m.get("section") or "",
+        })
+
     def _course_slot(blk: dict, course_lms_id: str) -> dict:
         if course_lms_id not in blk["courses"]:
             c = courses_by_id.get(course_lms_id) or {}
@@ -549,6 +623,7 @@ async def bucket_into_weeks(state: ReportsState) -> dict:
                 "code": c.get("code", ""),
                 "title": c.get("title", ""),
                 "deadlines": [],
+                "meetings": list(meetings_by_course.get(course_lms_id, [])),
                 "grades": [],
                 "announcements": [],
             }
@@ -606,7 +681,8 @@ async def bucket_into_weeks(state: ReportsState) -> dict:
                                  key=lambda x: (x["title"] or "").lower())
         # Convenience flag for UI: was there anything in this week?
         blk["has_content"] = any(
-            (c.get("deadlines") or c.get("grades") or c.get("announcements"))
+            (c.get("deadlines") or c.get("grades")
+             or c.get("announcements") or c.get("meetings"))
             for c in blk["courses"]
         )
         weeks.append(blk)
@@ -644,6 +720,7 @@ def build_reports_graph(checkpointer=None):
     g.add_node("load_context",         load_context)
     g.add_node("load_active_courses",  load_active_courses)
     g.add_node("load_deadlines",       load_deadlines)
+    g.add_node("load_class_meetings",  load_class_meetings)
     g.add_node("load_grades",          load_grades)
     g.add_node("load_announcements",   load_announcements)
     g.add_node("bucket_into_weeks",    bucket_into_weeks)
@@ -651,7 +728,8 @@ def build_reports_graph(checkpointer=None):
     g.add_edge(START, "load_context")
     g.add_edge("load_context",        "load_active_courses")
     g.add_edge("load_active_courses", "load_deadlines")
-    g.add_edge("load_deadlines",      "load_grades")
+    g.add_edge("load_deadlines",      "load_class_meetings")
+    g.add_edge("load_class_meetings", "load_grades")
     g.add_edge("load_grades",         "load_announcements")
     g.add_edge("load_announcements",  "bucket_into_weeks")
     g.add_edge("bucket_into_weeks",   "compose")
