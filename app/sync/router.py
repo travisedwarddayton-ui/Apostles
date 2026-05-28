@@ -154,3 +154,126 @@ async def extraction_status(request: Request,
         "chunks_total": int(chunks[0][0]) if chunks and chunks[0] else 0,
         "concepts_total": int(concepts[0][0]) if concepts and concepts[0] else 0,
     }
+
+
+# ───────────────────────────────────────────────────────────────────────────
+# /sync/coverage — what every LMSResource looks like through the lens of
+# the ContentExtractor's extraction_status enum, plus a per-host breakdown.
+# This is the canonical telemetry surface for "are we ingesting the
+# whole semantic layer or just part of it?" — replaces ad-hoc audits.
+# Scales to 10k students because it's a single per-student graph scan
+# with bounded result size (extraction_status has ~8 possible values,
+# host count is bounded by the number of CDNs the LMS links out to).
+# ───────────────────────────────────────────────────────────────────────────
+
+
+@router.get("/coverage")
+async def sync_coverage(request: Request, student_email: str | None = None,
+                        course_lms_id: str | None = None):
+    """Structured coverage view for one student (or scope-filtered to one
+    course). Returns:
+
+      by_status:   { ok, fetch_failed, no_content, qwen_failed, auth_required,
+                     missing_metadata, crash, pending } → count of resources
+      by_host:     [{host, total, indexed, by_status: {…}}]  (top 20)
+      sample_failures:  small slice of recent failures with their reason
+                        and host, so an operator can spot patterns without
+                        running ad-hoc Cypher
+
+    Drives the dashboard's per-course coverage tile + the team's
+    'which ingestor needs work next' triage."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.neo4j_driver import get_student_graph
+    g = get_student_graph(email)
+
+    scope_filter = ""
+    params: dict = {}
+    if course_lms_id:
+        scope_filter = (
+            "MATCH (c:LMSCourse {lms_id: $course_lms_id})"
+            "-[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r) WITH r WHERE "
+        )
+        params["course_lms_id"] = course_lms_id
+    else:
+        scope_filter = "MATCH (r:LMSResource) WHERE "
+
+    # by_status (covers all LMSResource — already-indexed and not yet)
+    status_rows = g.query(
+        f"""
+        {scope_filter} (r:LMSResource OR labels(r)[0] = "LMSResource")
+        OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WITH r, count(ch) AS chunks
+        WITH coalesce(r.extraction_status,
+                      CASE WHEN chunks > 0 THEN "ok" ELSE "pending" END) AS status,
+             count(r) AS n
+        RETURN status, n ORDER BY n DESC
+        """,
+        params,
+    )
+    by_status = {row[0] or "pending": int(row[1] or 0) for row in status_rows.result_set}
+
+    # by_host — bucket by URL host, then sub-bucket by status
+    host_rows = g.query(
+        f"""
+        {scope_filter} (r:LMSResource OR labels(r)[0] = "LMSResource")
+        AND r.url IS NOT NULL AND r.url <> ""
+        OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
+        WITH r, count(ch) AS chunks,
+             split(replace(replace(r.url, "https://", ""), "http://", ""), "/")[0] AS host
+        WITH host,
+             coalesce(r.extraction_status,
+                      CASE WHEN chunks > 0 THEN "ok" ELSE "pending" END) AS status,
+             count(r) AS n
+        RETURN host, status, n
+        """,
+        params,
+    )
+    host_map: dict[str, dict] = {}
+    for row in host_rows.result_set:
+        host, status, n = row[0] or "(unknown)", row[1] or "pending", int(row[2] or 0)
+        bucket = host_map.setdefault(host, {"host": host, "total": 0, "indexed": 0, "by_status": {}})
+        bucket["total"] += n
+        bucket["by_status"][status] = bucket["by_status"].get(status, 0) + n
+        if status == "ok":
+            bucket["indexed"] += n
+    by_host = sorted(host_map.values(), key=lambda b: b["total"], reverse=True)[:20]
+
+    # Recent sample of failures so an operator can pattern-match quickly.
+    sample_rows = g.query(
+        f"""
+        {scope_filter} (r:LMSResource OR labels(r)[0] = "LMSResource")
+        AND r.extraction_status IS NOT NULL
+        AND r.extraction_status <> "ok"
+        AND r.url IS NOT NULL AND r.url <> ""
+        RETURN r.title AS title,
+               r.extraction_status AS status,
+               coalesce(r.process_error, "") AS reason,
+               split(replace(replace(r.url, "https://", ""), "http://", ""), "/")[0] AS host
+        ORDER BY r.processed_at DESC LIMIT 12
+        """,
+        params,
+    )
+    samples = [
+        {"title": row[0], "status": row[1], "host": row[3],
+         "reason": (row[2] or "")[:120]}
+        for row in sample_rows.result_set
+    ]
+
+    total = sum(by_status.values())
+    indexed = by_status.get("ok", 0)
+    return {
+        "student_email": email,
+        "course_lms_id": course_lms_id,
+        "totals": {
+            "resources": total,
+            "indexed": indexed,
+            "pending": by_status.get("pending", 0),
+            "failed": total - indexed - by_status.get("pending", 0),
+            "coverage_pct": round((100.0 * indexed / total), 1) if total > 0 else 0.0,
+        },
+        "by_status": by_status,
+        "by_host": by_host,
+        "sample_failures": samples,
+    }

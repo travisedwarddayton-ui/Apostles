@@ -8,7 +8,21 @@ from app.config import settings
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
-SCOPES = "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events"
+SCOPES = (
+    "openid email profile "
+    "https://www.googleapis.com/auth/gmail.readonly "
+    "https://www.googleapis.com/auth/gmail.send "
+    "https://www.googleapis.com/auth/gmail.modify "
+    "https://www.googleapis.com/auth/calendar.readonly "
+    "https://www.googleapis.com/auth/calendar.events "
+    # Workspace content for the semantic-layer ingestor — read-only,
+    # never mutates the student's Drive. Required to ingest the 18+
+    # docs.google.com resources that currently 401 in the audit.
+    "https://www.googleapis.com/auth/drive.readonly "
+    "https://www.googleapis.com/auth/documents.readonly "
+    "https://www.googleapis.com/auth/spreadsheets.readonly "
+    "https://www.googleapis.com/auth/presentations.readonly"
+)
 
 
 def get_auth_url(state: str) -> str:

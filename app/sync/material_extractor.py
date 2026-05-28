@@ -38,10 +38,32 @@ logger = logging.getLogger(__name__)
 CHUNK_SIZE = 1500           # ~375 tokens at 4 chars/token
 CHUNK_OVERLAP = 150
 MAX_FETCH_BYTES = 8 * 1024 * 1024  # 8 MB hard cap per resource
+# Pure Chrome UA — no "Dio/..." suffix. NYU's WAF (and other CDN bot
+# filters) reject Mozilla strings that contain bot-y custom tokens with
+# 403 Forbidden. Tested: 11 www.nyu.edu pages were 403-ing with the
+# branded UA above and started returning HTML the moment this changed.
 USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0 Dio/material-extractor"
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
+
+# Some public-web hosts (NYU marketing pages, university portals) refuse
+# servers that send the bare httpx fetch headers — they want a fuller
+# browser shape. We pass these *in addition to* the User-Agent for any
+# off-LMS host (LMS hosts read just UA + cookies, anything more confuses
+# Brightspace's Canvas content API).
+BROWSER_LIKE_HEADERS = {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    # Intentionally NO Accept-Encoding — let httpx negotiate. Advertising
+    # `br` (brotli) here makes some servers return brotli-encoded bytes
+    # that httpx can't decompress without the optional brotli package,
+    # producing binary garbage downstream.
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-User": "?1",
+    "Sec-Fetch-Dest": "document",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -147,19 +169,81 @@ def _encode_lms_url(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, safe_path, parts.query, ''))
 
 
-async def _fetch(url: str, cookies: dict[str, str]) -> tuple[bytes, str]:
-    """Fetch the URL with the given cookies. Returns (body_bytes, content_type)."""
+def _is_lms_host(host: str) -> bool:
+    """LMS hosts read just UA + cookies. Off-LMS public-web hosts (NYU
+    marketing pages, university portals, third-party academic sites)
+    need a fuller browser header set to bypass bot filters."""
+    h = (host or "").lower()
+    return bool(
+        "brightspace" in h or "canvas" in h or "blackboard" in h or "d2l." in h
+        or "instructure.com" in h
+    )
+
+
+async def _fetch_google_workspace_if_applicable(url: str, student_email: str) -> tuple[bytes, str] | None:
+    """If `url` points at a Google Doc/Sheet/Slides/Drive resource we know
+    how to ingest, fetch it via the Google Workspace APIs using the
+    student's stored access_token. Returns None if this isn't a Google
+    URL OR the student has no Google OAuth token (the caller falls back
+    to plain httpx — which will 401 for private docs and write the
+    structured status).
+
+    Sites + Forms raise inside fetch_google_workspace (no clean API yet)
+    so they surface as fetch_failed with a specific reason instead of
+    silently falling through to httpx + getting a generic 401.
+    """
+    from app.sync.google_workspace import is_google_workspace_url, fetch_google_workspace
+    if not is_google_workspace_url(url):
+        return None
+    # Look up the student's google access_token. _ensure_fresh_token
+    # handles refresh if the access_token is expired.
+    try:
+        from app.store import get_student_by_email
+        from app.sync.run import _ensure_fresh_token
+        student = get_student_by_email(student_email)
+        if not student or not student.get("access_token"):
+            return None  # no Google OAuth → caller's httpx will 401
+        if (student.get("provider") or "").lower() != "google":
+            return None  # OAuth exists but not for Google
+        token = await _ensure_fresh_token(student)
+    except Exception as e:
+        logger.debug("could not get google token for %s: %s", student_email, e)
+        return None
+    return await fetch_google_workspace(url, token)
+
+
+async def _fetch(url: str, cookies: dict[str, str], student_email: str = "") -> tuple[bytes, str]:
+    """Fetch the URL with the given cookies. Returns (body_bytes, content_type).
+
+    If the URL is a Google Workspace resource AND the student has Google
+    OAuth, route through the Drive/Docs/Sheets/Slides APIs instead of
+    httpx (which would 401 on private docs). Caller passes student_email
+    so we can look up the token."""
+    if student_email:
+        google_result = await _fetch_google_workspace_if_applicable(url, student_email)
+        if google_result is not None:
+            return google_result
     download_url = _encode_lms_url(_canvas_rewrite_url(url))
+    host = _resource_host(download_url)
+    is_lms = _is_lms_host(host)
+
+    headers: dict[str, str] = {
+        "User-Agent": USER_AGENT,
+        # Canvas refuses HTML routes without a browser-shaped Accept header,
+        # so default to */*; the API routes return application/json regardless.
+        "Accept": "text/html,application/json,*/*",
+    }
+    if not is_lms:
+        # Public-web hosts: NYU WAF, marketing CDNs, etc. need to think
+        # we're a real Chrome session. Drop the */* Accept and use a
+        # complete browser-shaped header set.
+        headers.update(BROWSER_LIKE_HEADERS)
+
     async with httpx.AsyncClient(
-        cookies=cookies,
+        cookies=cookies if is_lms else {},
         follow_redirects=True,
         timeout=45.0,
-        headers={
-            "User-Agent": USER_AGENT,
-            # Canvas refuses HTML routes without a browser-shaped Accept header,
-            # so default to */*; the API routes return application/json regardless.
-            "Accept": "text/html,application/json,*/*",
-        },
+        headers=headers,
     ) as client:
         r = await client.get(download_url)
         r.raise_for_status()
@@ -478,11 +562,18 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
 
     cookies = _cookies_for(student_email, _resource_host(url))
     try:
-        body, ct = await _fetch(url, cookies)
+        # student_email lets _fetch route Google URLs through the
+        # Workspace ingestor instead of trying an unauthenticated httpx.
+        body, ct = await _fetch(url, cookies, student_email=student_email)
     except httpx.HTTPError as e:
-        _mark_failed(material_id, f"fetch_failed: {e}",
-                     student_email=student_email, status="fetch_failed")
-        return {"id": material_id, "status": "fetch_failed", "reason": str(e)[:200]}
+        # Google Workspace failures use a more specific status so the
+        # coverage report can route them to "needs Drive OAuth" not
+        # "generic fetch fail".
+        from app.sync.google_workspace import GoogleIngestError
+        status = "google_unsupported" if isinstance(e, GoogleIngestError) else "fetch_failed"
+        _mark_failed(material_id, f"{status}: {e}",
+                     student_email=student_email, status=status)
+        return {"id": material_id, "status": status, "reason": str(e)[:200]}
 
     text = _bytes_to_text(body, ct, url)
     # Auth-wall heuristic: HTML responses that mention common SSO markers
