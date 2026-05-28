@@ -44,6 +44,15 @@ class CourseState(TypedDict, total=False):
     # high_leverage_materials = resources covering the most door-concepts
     weak_grades: list[dict]
     high_leverage_materials: list[dict]
+    # Course-scoped syllabus enrichment — surfaces the structured data
+    # the syllabus_calendar_pipeline + syllabus_resource_pipeline land
+    # so the course view stops being blind to its own calendar, exam
+    # dates, instructor availability, and required books.
+    class_meetings: list[dict]
+    syllabus_events: list[dict]
+    office_hours: list[dict]
+    external_resources: list[dict]
+    engineered_course_plan: dict
     payload: dict
     trace: list[dict]
 
@@ -448,6 +457,160 @@ async def load_high_leverage_materials(state: CourseState) -> dict:
                             f"{len(out)} across {len(door_names)} doors")}
 
 
+async def load_class_meetings(state: CourseState) -> dict:
+    """Recurring class meetings extracted from syllabi by the
+    syllabus_calendar_pipeline.  One row per (section, weekday-bundle)."""
+    if not state.get("course"):
+        return {"class_meetings": []}
+    email = state["student_email"]
+    lid = state["lms_id"]
+    graph = get_student_graph(email)
+    rows: list[dict] = []
+    try:
+        res = graph.query(
+            "MATCH (c:LMSCourse {lms_id: $lid})"
+            "  -[:MEETS_AT]->(m:SyllabusClassMeeting) "
+            "RETURN m.section, m.weekdays, m.start_time, m.end_time, "
+            "       m.room, m.instructor, m.modality "
+            "ORDER BY m.section, m.start_time",
+            {"lid": lid},
+        )
+        for r in res.result_set:
+            rows.append({
+                "section": r[0] or "",
+                "weekdays": list(r[1]) if r[1] else [],
+                "start_time": r[2] or "",
+                "end_time": r[3] or "",
+                "room": r[4] or "",
+                "instructor": r[5] or "",
+                "modality": r[6] or "unknown",
+            })
+    except Exception as e:
+        logger.debug("class_meetings: %s", e)
+    return {"class_meetings": rows,
+            "trace": _trace("load_class_meetings", f"{len(rows)} meetings")}
+
+
+async def load_syllabus_events(state: CourseState) -> dict:
+    """Date-stamped events extracted from the course syllabus —
+    exams, breaks, reading_due, lectures.  Bucketed today onward so
+    the course view foregrounds what's actually upcoming, with a
+    smaller tail of recent history."""
+    if not state.get("course"):
+        return {"syllabus_events": []}
+    email = state["student_email"]
+    lid = state["lms_id"]
+    graph = get_student_graph(email)
+    rows: list[dict] = []
+    try:
+        res = graph.query(
+            "MATCH (c:LMSCourse {lms_id: $lid})"
+            "  -[:HAS_EVENT]->(e:SyllabusEvent) "
+            "WHERE e.date IS NOT NULL "
+            "RETURN e.date, e.kind, e.title, e.section "
+            "ORDER BY e.date ASC",
+            {"lid": lid},
+        )
+        for r in res.result_set:
+            rows.append({
+                "date": str(r[0]) if r[0] else "",
+                "kind": r[1] or "other",
+                "title": r[2] or "",
+                "section": r[3] or "",
+            })
+    except Exception as e:
+        logger.debug("syllabus_events: %s", e)
+    return {"syllabus_events": rows,
+            "trace": _trace("load_syllabus_events", f"{len(rows)} events")}
+
+
+async def load_office_hours(state: CourseState) -> dict:
+    """Instructor office hours extracted from the syllabus."""
+    if not state.get("course"):
+        return {"office_hours": []}
+    email = state["student_email"]
+    lid = state["lms_id"]
+    graph = get_student_graph(email)
+    rows: list[dict] = []
+    try:
+        res = graph.query(
+            "MATCH (c:LMSCourse {lms_id: $lid})"
+            "  -[:HAS_OFFICE_HOURS]->(o:OfficeHours) "
+            "RETURN o.instructor, o.weekdays, o.start_time, o.end_time, "
+            "       o.location, o.notes",
+            {"lid": lid},
+        )
+        for r in res.result_set:
+            rows.append({
+                "instructor": r[0] or "",
+                "weekdays": list(r[1]) if r[1] else [],
+                "start_time": r[2] or "",
+                "end_time": r[3] or "",
+                "location": r[4] or "",
+                "notes": r[5] or "",
+            })
+    except Exception as e:
+        logger.debug("office_hours: %s", e)
+    return {"office_hours": rows,
+            "trace": _trace("load_office_hours", f"{len(rows)} office hours")}
+
+
+async def load_external_resources(state: CourseState) -> dict:
+    """Books / URLs / videos extracted from the syllabus's "Additional
+    Resources" section by the syllabus_resource_pipeline.  Linked from
+    :LMSResource (the syllabus PDF) → :SyllabusExternalResource."""
+    if not state.get("course"):
+        return {"external_resources": []}
+    email = state["student_email"]
+    lid = state["lms_id"]
+    graph = get_student_graph(email)
+    rows: list[dict] = []
+    try:
+        res = graph.query(
+            "MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_MODULE*1..3]->(:LMSModule)"
+            "  -[:HAS_ITEM]->(r:LMSResource)-[:REFERENCES]->"
+            "  (ext:SyllabusExternalResource) "
+            "RETURN ext.kind, ext.title, ext.url, ext.author",
+            {"lid": lid},
+        )
+        seen: set[tuple[str, str]] = set()
+        for r in res.result_set:
+            kind, title, url, author = r
+            key = ((kind or "").lower(), (url or title or "").lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append({
+                "kind": kind or "other",
+                "title": title or "",
+                "url": url or "",
+                "author": author or "",
+            })
+    except Exception as e:
+        logger.debug("external_resources: %s", e)
+    return {"external_resources": rows,
+            "trace": _trace("load_external_resources",
+                            f"{len(rows)} external resources")}
+
+
+async def synthesize_course_plan(state: CourseState) -> dict:
+    """Engineered course brief — Qwen synthesizes a course-specific
+    plan grounded in the course's own data (meetings, upcoming exams,
+    weak grades, office hours, required books).  Cached in Mongo by
+    content hash so re-renders are free."""
+    if not state.get("course"):
+        return {"engineered_course_plan": {}}
+    from app.courses.course_plan_synthesis import synthesize_course_plan as _syn
+    try:
+        plan = await _syn(state["student_email"], state)
+    except Exception as e:
+        logger.warning("course plan synthesis failed: %s", e)
+        plan = None
+    return {"engineered_course_plan": plan or {},
+            "trace": _trace("synthesize_course_plan",
+                            "attached" if plan else "skipped")}
+
+
 async def emit(state: CourseState) -> dict:
     if not state.get("course"):
         return {"payload": None, "trace": _trace("emit", "404 — no course")}
@@ -471,6 +634,13 @@ async def emit(state: CourseState) -> dict:
             # so .grade-pill + .mat-tile-today CSS renders them identically.
             "weak_grades": state.get("weak_grades") or [],
             "high_leverage_materials": state.get("high_leverage_materials") or [],
+            # Course-scoped syllabus enrichment — was missing before,
+            # rendering every course view blind to its own calendar.
+            "class_meetings":     state.get("class_meetings") or [],
+            "syllabus_events":    state.get("syllabus_events") or [],
+            "office_hours":       state.get("office_hours") or [],
+            "external_resources": state.get("external_resources") or [],
+            "engineered_course_plan": state.get("engineered_course_plan") or {},
         },
         "trace": _trace("emit", "ok"),
     }
@@ -485,17 +655,28 @@ def build_course_graph(checkpointer=None):
     g.add_node("compose_footnote",            compose_footnote)
     g.add_node("load_weak_grades",            load_weak_grades)
     g.add_node("load_high_leverage_materials",load_high_leverage_materials)
+    # Course-scoped syllabus enrichment — landed by the syllabus
+    # calendar + resource pipelines, never queried by this graph
+    # until now.
+    g.add_node("load_class_meetings",         load_class_meetings)
+    g.add_node("load_syllabus_events",        load_syllabus_events)
+    g.add_node("load_office_hours",           load_office_hours)
+    g.add_node("load_external_resources",     load_external_resources)
+    g.add_node("synthesize_course_plan",      synthesize_course_plan)
     g.add_node("emit",                        emit)
     g.add_edge(START, "load_course")
     g.add_edge("load_course",                  "load_modules")
     g.add_edge("load_modules",                 "load_secondary")
     g.add_edge("load_secondary",               "score_doors")
     g.add_edge("score_doors",                  "compose_footnote")
-    # Enrichment runs AFTER score_doors because high-leverage materials
-    # are ranked by how many doors they cover.
     g.add_edge("compose_footnote",             "load_weak_grades")
     g.add_edge("load_weak_grades",             "load_high_leverage_materials")
-    g.add_edge("load_high_leverage_materials", "emit")
+    g.add_edge("load_high_leverage_materials", "load_class_meetings")
+    g.add_edge("load_class_meetings",          "load_syllabus_events")
+    g.add_edge("load_syllabus_events",         "load_office_hours")
+    g.add_edge("load_office_hours",            "load_external_resources")
+    g.add_edge("load_external_resources",      "synthesize_course_plan")
+    g.add_edge("synthesize_course_plan",       "emit")
     g.add_edge("emit",                         END)
     return g.compile(checkpointer=checkpointer) if checkpointer is not None else g.compile()
 

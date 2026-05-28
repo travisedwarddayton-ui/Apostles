@@ -3171,6 +3171,36 @@
   }
   .today-frame b{ color: var(--fg); font-weight: 500; }
 
+  /* Engineered course brief — Qwen-synthesised, sits above the doors
+     in the course-detail view.  Same visual language as .today-engineered
+     and .week-plan so the three engineered surfaces feel like a family. */
+  .course-engineered{
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--accent) 8%, var(--panel));
+    max-width: 72ch;
+  }
+  /* Course-scoped syllabus enrichment blocks (meetings / office hours /
+     upcoming events / referenced materials). */
+  .course-syl-block{
+    display: flex; flex-direction: column; gap: 4px;
+    margin-top: 4px;
+  }
+  .course-syl-block h5{
+    font-family: var(--mono); font-size: 10px;
+    letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 4px 0;
+  }
+  .course-syl-list{
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .wb-link{
+    color: var(--accent); text-decoration: none;
+  }
+  .wb-link:hover{ text-decoration: underline; }
+
   /* Engineered today — Qwen-synthesised plan, sits between the brief
      and the "one thing" focus card.  Anchored to today's actual data
      (deadlines, weak grades, recent announcements) so it stays per
@@ -5730,6 +5760,92 @@
               <div class="ci-invite">What do you want to <em>understand</em> in ${esc(c.title)} this week?</div>
               <div class="ci-invite-sub">These ${doors.length} ideas are surfacing across your course materials right now.</div>
             </div>
+            ${(function(){
+              const ecp = data.engineered_course_plan || {};
+              if (!ecp.headline) return '';
+              const acts = (ecp.next_actions || []).map(a => `<li>${esc(a)}</li>`).join('');
+              const exam = (ecp.exam_prep || '').trim();
+              return `<section class="course-engineered">
+                <div class="te-tag">// engineered for this course</div>
+                ${ecp.headline ? `<div class="te-headline">${esc(ecp.headline)}</div>` : ''}
+                ${ecp.anchor ? `<div class="te-why">${esc(ecp.anchor)}</div>` : ''}
+                ${acts ? `<ol class="te-actions">${acts}</ol>` : ''}
+                ${exam ? `<div class="te-prep"><span class="te-prep-tag">exam prep</span> ${esc(exam)}</div>` : ''}
+              </section>`;
+            })()}
+            ${(function(){
+              const meets = data.class_meetings || [];
+              const ohs = data.office_hours || [];
+              const exts = data.external_resources || [];
+              const events = (data.syllabus_events || []).filter(e => {
+                const todayIso = new Date().toISOString().slice(0,10);
+                return (e.date || '') >= todayIso;
+              }).slice(0, 8);
+              const blocks = [];
+              if (meets.length) {
+                blocks.push(`<div class="course-syl-block">
+                  <h5>// when this course meets</h5>
+                  <div class="course-syl-list">${meets.map(m => {
+                    const days = (m.weekdays || []).map(d => d.toUpperCase()).join('·') || 'tba';
+                    const time = m.start_time && m.end_time ? `${m.start_time}-${m.end_time}` : 'tba';
+                    const where = [m.room, m.instructor].filter(Boolean).join(' · ');
+                    const sec = m.section ? ` · sec ${esc(m.section)}` : '';
+                    return `<div class="wb-row">
+                      <span class="wb-date">${esc(days)}</span>
+                      <span class="wb-title">${esc(time)}${where ? ' · ' + esc(where) : ''}${sec}</span>
+                      <span class="wb-tag">class</span>
+                    </div>`;
+                  }).join('')}</div>
+                </div>`);
+              }
+              if (ohs.length) {
+                blocks.push(`<div class="course-syl-block">
+                  <h5>// office hours</h5>
+                  <div class="course-syl-list">${ohs.map(o => {
+                    const who = o.instructor || '(instructor)';
+                    const days = (o.weekdays || []).map(d => d.toUpperCase()).join('·');
+                    const time = o.start_time && o.end_time ? `${o.start_time}-${o.end_time}` : '';
+                    const when = [days, time].filter(Boolean).join(' ');
+                    const where = o.location || '';
+                    const notes = o.notes || '';
+                    return `<div class="wb-row">
+                      <span class="wb-date">${esc(when || 'see notes')}</span>
+                      <span class="wb-title">${esc(who)}${where ? ' · ' + esc(where) : ''}${notes ? ' · ' + esc(notes) : ''}</span>
+                      <span class="wb-tag">office</span>
+                    </div>`;
+                  }).join('')}</div>
+                </div>`);
+              }
+              if (events.length) {
+                blocks.push(`<div class="course-syl-block">
+                  <h5>// upcoming on the syllabus</h5>
+                  <div class="course-syl-list">${events.map(e => {
+                    return `<div class="wb-row">
+                      <span class="wb-date">${esc(e.date)}</span>
+                      <span class="wb-title">${esc(e.title || '')}</span>
+                      <span class="wb-tag">${esc(e.kind || 'event')}</span>
+                    </div>`;
+                  }).join('')}</div>
+                </div>`);
+              }
+              if (exts.length) {
+                blocks.push(`<div class="course-syl-block">
+                  <h5>// referenced in the syllabus</h5>
+                  <div class="course-syl-list">${exts.map(r => {
+                    const author = r.author ? ` — ${esc(r.author)}` : '';
+                    const link = r.url
+                      ? `<a href="${esc(r.url)}" target="_blank" rel="noopener" class="wb-link">${esc(r.title || r.url)}</a>`
+                      : esc(r.title || '(untitled)');
+                    return `<div class="wb-row">
+                      <span class="wb-date">${esc(r.kind || 'other')}</span>
+                      <span class="wb-title">${link}${author}</span>
+                      <span class="wb-tag">ref</span>
+                    </div>`;
+                  }).join('')}</div>
+                </div>`);
+              }
+              return blocks.join('');
+            })()}
             <div class="doors">${doors.map(renderDoor).join('') || `<div class="em-loading" style="grid-column:1 / -1;">no concepts indexed yet.</div>`}</div>
             ${(data.weak_grades || []).length ? `
               <div class="concept-section">
