@@ -374,6 +374,42 @@ async def load_deadlines(state: ReportsState) -> dict:
     except Exception as e:
         logger.debug("reports syllabus events: %s", e)
 
+    # G3 — email-mined :ActionItem + :Deadline (golden_record writes).
+    # These have due_date set by Qwen from email body parsing.  No-op
+    # for students with no email data yet (PortalEmail = 0).
+    try:
+        res = graph.query(
+            """
+            MATCH (a:ActionItem {student_email: $email})
+            WHERE a.due_date >= $start AND a.due_date < $end
+              AND coalesce(a.status, 'active') = 'active'
+            RETURN coalesce(a.course_code, '__personal__') AS cid,
+                   coalesce(a.course_code, 'personal') AS code,
+                   a.description AS title, a.due_date AS due_date
+            """,
+            {"email": email, "start": ts, "end": te_excl},
+        )
+        for cid, code, title, due in res.result_set:
+            _push(cid, code, title, str(due) if due else None, "action_item")
+    except Exception as e:
+        logger.debug("reports action items: %s", e)
+    try:
+        res = graph.query(
+            """
+            MATCH (d:Deadline {student_email: $email})
+            WHERE d.due_date >= $start AND d.due_date < $end
+              AND coalesce(d.status, 'active') = 'active'
+            RETURN coalesce(d.course_code, '__personal__') AS cid,
+                   coalesce(d.course_code, 'personal') AS code,
+                   d.title AS title, d.due_date AS due_date
+            """,
+            {"email": email, "start": ts, "end": te_excl},
+        )
+        for cid, code, title, due in res.result_set:
+            _push(cid, code, title, str(due) if due else None, "email_deadline")
+    except Exception as e:
+        logger.debug("reports email deadlines: %s", e)
+
     # G2 — personal calendar (Google / Microsoft), written by
     # app.graph.builder._process_calendar_event from app.sync.run.  No
     # link to LMSCourse since these are personal events; we bucket

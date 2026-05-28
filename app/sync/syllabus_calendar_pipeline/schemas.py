@@ -99,6 +99,46 @@ class SyllabusEvent(BaseModel):
         return v
 
 
+class OfficeHours(BaseModel):
+    """Instructor office hours from a syllabus — recurring weekly pattern
+    plus location.  Notes captures 'by appointment', 'drop-in', etc."""
+
+    instructor: str | None = None
+    weekdays: list[str] = Field(default_factory=list)
+    start_time: str | None = None
+    end_time: str | None = None
+    location: str | None = None
+    notes: str | None = None
+
+    @field_validator("weekdays")
+    @classmethod
+    def _normalise_weekdays(cls, v: list[str]) -> list[str]:
+        seen: list[str] = []
+        for raw in v or []:
+            w = (raw or "").strip().lower()[:3]
+            if w in WEEKDAYS and w not in seen:
+                seen.append(w)
+        return seen
+
+    @field_validator("start_time", "end_time")
+    @classmethod
+    def _normalise_time(cls, v: str | None) -> str | None:
+        if not v:
+            return None
+        v = v.strip().lower().replace(" ", "")
+        m = re.match(r"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$", v)
+        if not m:
+            return None
+        h = int(m.group(1))
+        mm = int(m.group(2) or 0)
+        ap = m.group(3)
+        if ap == "pm" and h < 12:
+            h += 12
+        if ap == "am" and h == 12:
+            h = 0
+        return f"{h:02d}:{mm:02d}"
+
+
 class ExtractedCalendar(BaseModel):
     """One syllabus's full calendar payload as emitted by the LLM."""
 
@@ -109,3 +149,4 @@ class ExtractedCalendar(BaseModel):
     year: int | None = None
     recurring_meetings: list[RecurringMeeting] = Field(default_factory=list)
     events: list[SyllabusEvent] = Field(default_factory=list)
+    office_hours: list[OfficeHours] = Field(default_factory=list)

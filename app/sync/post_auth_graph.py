@@ -345,6 +345,17 @@ async def fetch_courses(state: State) -> dict[str, Any]:
             except Exception:
                 logging.getLogger(__name__).exception(
                     "lms projection sweep failed for %s", email)
+            # Discussion deadline extraction (G1) — Qwen sweeps each
+            # :LMSDiscussion for due-date phrases and writes them as
+            # :SyllabusEvent. Mongo tombstone keeps re-runs cheap.
+            try:
+                from app.sync.discussion_deadlines import (
+                    extract_discussion_deadlines,
+                )
+                await extract_discussion_deadlines(email)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "discussion deadlines failed for %s", email)
             await _asyncio.sleep(60)
             await enqueue_study_coach(student_email=email)
 

@@ -219,6 +219,66 @@ def text_for_lms_grade(*, course_code: str, item: str,
             f"{item or '(untitled)'}{score}{pct_label}{when_label}")
 
 
+def text_for_office_hours(*, course_code: str | None,
+                          instructor: str | None,
+                          weekdays: list[str],
+                          start_time: str | None,
+                          end_time: str | None,
+                          location: str | None,
+                          notes: str | None) -> str:
+    days = "+".join(_WEEKDAY_LABELS.get((d or "").lower()[:3], d.title())
+                    for d in weekdays or [])
+    when = (f"{start_time}-{end_time}"
+            if start_time and end_time else (start_time or end_time or ""))
+    parts = [f"Office hours · {course_code or '(unknown course)'}"]
+    if instructor:
+        parts.append(instructor)
+    when_label = " ".join(p for p in (days, when) if p)
+    if when_label:
+        parts.append(when_label)
+    elif notes:
+        parts.append(notes)
+    if location:
+        parts.append(location)
+    if notes and (days or when):
+        parts.append(f"({notes})")
+    return " · ".join(parts)
+
+
+def text_for_email_action_item(*, description: str,
+                               action_type: str | None,
+                               priority: str | None,
+                               due_date: str | None,
+                               source_email_subject: str | None) -> str:
+    parts = [f"Action item · {description or '(untitled)'}"]
+    if due_date:
+        parts.append(f"due {due_date}")
+    if priority and priority.lower() != "normal":
+        parts.append(f"priority: {priority}")
+    if action_type and action_type.lower() != "other":
+        parts.append(action_type)
+    if source_email_subject:
+        parts.append(f"from email: {source_email_subject[:60]}")
+    return " · ".join(parts)
+
+
+def text_for_email_deadline(*, title: str,
+                            due_date: str | None,
+                            course_code: str | None,
+                            deadline_type: str | None,
+                            source_email_subject: str | None) -> str:
+    parts = [f"Deadline · {title or '(untitled)'}"]
+    if due_date:
+        parts.append(f"due {due_date}")
+    if course_code:
+        parts.append(course_code)
+    if deadline_type and deadline_type.lower() != "other":
+        parts.append(deadline_type)
+    if source_email_subject:
+        parts.append(f"from email: {source_email_subject[:60]}")
+    return " · ".join(parts)
+
+
 def text_for_lms_calendar_event(*, course_code: str | None,
                                 start_iso: str, end_iso: str | None,
                                 title: str, location: str | None) -> str:

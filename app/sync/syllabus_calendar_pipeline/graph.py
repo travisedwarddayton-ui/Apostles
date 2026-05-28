@@ -40,6 +40,7 @@ from app.graph.agent_projection import (
     ProjectionRecord,
     project_batch,
     text_for_class_meeting,
+    text_for_office_hours,
     text_for_syllabus_event,
 )
 from app.neo4j_driver import get_student_graph
@@ -50,7 +51,9 @@ from .dedup import (
     record_tombstone,
 )
 from .extract import extract_calendar_from_syllabus
-from .schemas import ExtractedCalendar, RecurringMeeting, SyllabusEvent
+from .schemas import (
+    ExtractedCalendar, OfficeHours, RecurringMeeting, SyllabusEvent,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +204,19 @@ async def process_syllabus(send_state: dict) -> dict:
                     kind=ev.kind, title=ev.title, section=ev.section,
                 ),
             ))
+        for oh, ohid in written.get("office_hours_ids", []):
+            records.append(ProjectionRecord(
+                source_kind="office_hours",
+                source_node_label="OfficeHours",
+                source_node_key_prop="office_hours_id",
+                source_node_id=ohid,
+                text=text_for_office_hours(
+                    course_code=course_code, instructor=oh.instructor,
+                    weekdays=list(oh.weekdays),
+                    start_time=oh.start_time, end_time=oh.end_time,
+                    location=oh.location, notes=oh.notes,
+                ),
+            ))
         if records:
             projected = await project_batch(graph, student_email=email,
                                             records=records)
@@ -271,6 +287,19 @@ def _event_id(syllabus_rid: str, ev: SyllabusEvent) -> str:
         ev.kind,
         (ev.title or "").lower(),
         ev.section or "",
+    ])
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+
+
+def _office_hours_id(syllabus_rid: str, oh: OfficeHours) -> str:
+    key = "|".join([
+        syllabus_rid,
+        (oh.instructor or "").lower(),
+        ",".join(oh.weekdays),
+        oh.start_time or "",
+        oh.end_time or "",
+        (oh.location or "").lower(),
+        (oh.notes or "").lower(),
     ])
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
 
@@ -372,6 +401,7 @@ def _write_calendar(
     # link to a node that doesn't exist.
     meeting_ids: list[tuple[RecurringMeeting, str]] = []
     event_ids: list[tuple[SyllabusEvent, str]] = []
+    office_hours_ids: list[tuple[OfficeHours, str]] = []
 
     for m in cal.recurring_meetings:
         mid = _meeting_id(syllabus_rid, m)
@@ -453,9 +483,53 @@ def _write_calendar(
             logger.warning("[scp:%s] event write failed: %s",
                            student_email, e)
 
+    office_hours_n = 0
+    for oh in cal.office_hours:
+        ohid = _office_hours_id(syllabus_rid, oh)
+        try:
+            graph.query(
+                "MATCH (src:LMSResource) "
+                "WHERE coalesce(src.resource_id, src.id) = $rid "
+                "MERGE (o:OfficeHours "
+                "  {office_hours_id: $ohid, student_email: $email}) "
+                "  ON CREATE SET o.instructor = $instructor, "
+                "    o.weekdays = $weekdays, o.start_time = $start, "
+                "    o.end_time = $end, o.location = $location, "
+                "    o.notes = $notes, o.course_code = $course_code, "
+                "    o.term = $term, "
+                "    o.source_syllabus_resource_id = $rid, "
+                "    o.created_at = $now "
+                "MERGE (src)-[:HAS_OFFICE_HOURS]->(o)",
+                {
+                    "rid": syllabus_rid, "ohid": ohid, "email": student_email,
+                    "instructor": oh.instructor or "",
+                    "weekdays": list(oh.weekdays),
+                    "start": oh.start_time or "", "end": oh.end_time or "",
+                    "location": oh.location or "", "notes": oh.notes or "",
+                    "course_code": course_code, "term": cal.term or "",
+                    "now": now,
+                },
+            )
+            if course_lms_id:
+                graph.query(
+                    "MATCH (c:LMSCourse {student_email: $email, lms_id: $cid}) "
+                    "MATCH (o:OfficeHours "
+                    "  {office_hours_id: $ohid, student_email: $email}) "
+                    "MERGE (c)-[:HAS_OFFICE_HOURS]->(o)",
+                    {"email": student_email, "cid": course_lms_id,
+                     "ohid": ohid},
+                )
+            office_hours_n += 1
+            office_hours_ids.append((oh, ohid))
+        except Exception as e:
+            logger.warning("[scp:%s] office_hours write failed: %s",
+                           student_email, e)
+
     return {
         "meetings": meetings_n, "events": events_n,
+        "office_hours": office_hours_n,
         "meeting_ids": meeting_ids, "event_ids": event_ids,
+        "office_hours_ids": office_hours_ids,
     }
 
 

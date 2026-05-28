@@ -29,6 +29,8 @@ from app.graph.agent_projection import (
     ProjectionRecord,
     project_batch,
     projection_chunk_id,
+    text_for_email_action_item,
+    text_for_email_deadline,
     text_for_lms_calendar_event,
     text_for_lms_course,
     text_for_lms_grade,
@@ -145,6 +147,69 @@ def _grade_records(graph, student_email: str) -> list[ProjectionRecord]:
     return out
 
 
+def _action_item_records(graph, student_email: str) -> list[ProjectionRecord]:
+    """Email-mined :ActionItem (written by app.mining.golden_record).
+    No-op for students without email data."""
+    done = _ids_already_projected(graph, "action_item")
+    rows = graph.query(
+        "MATCH (a:ActionItem {student_email: $email}) "
+        "RETURN a.id, coalesce(a.description, '') AS description, "
+        "       coalesce(a.type, '') AS action_type, "
+        "       coalesce(a.priority, '') AS priority, "
+        "       coalesce(a.due_date, '') AS due_date, "
+        "       coalesce(a.source_subject, '') AS subject",
+        {"email": student_email},
+    ).result_set
+    out: list[ProjectionRecord] = []
+    for aid, description, action_type, priority, due_date, subject in rows:
+        if not aid or aid in done:
+            continue
+        out.append(ProjectionRecord(
+            source_kind="action_item",
+            source_node_label="ActionItem",
+            source_node_key_prop="id",
+            source_node_id=aid,
+            text=text_for_email_action_item(
+                description=description, action_type=action_type or None,
+                priority=priority or None, due_date=due_date or None,
+                source_email_subject=subject or None,
+            ),
+        ))
+    return out
+
+
+def _deadline_records(graph, student_email: str) -> list[ProjectionRecord]:
+    """Email-mined :Deadline (written by app.mining.golden_record).
+    No-op for students without email data."""
+    done = _ids_already_projected(graph, "email_deadline")
+    rows = graph.query(
+        "MATCH (d:Deadline {student_email: $email}) "
+        "RETURN d.id, coalesce(d.title, '') AS title, "
+        "       coalesce(d.due_date, '') AS due_date, "
+        "       coalesce(d.course_code, '') AS course_code, "
+        "       coalesce(d.type, '') AS deadline_type, "
+        "       coalesce(d.source_subject, '') AS subject",
+        {"email": student_email},
+    ).result_set
+    out: list[ProjectionRecord] = []
+    for did, title, due_date, course_code, deadline_type, subject in rows:
+        if not did or did in done:
+            continue
+        out.append(ProjectionRecord(
+            source_kind="email_deadline",
+            source_node_label="Deadline",
+            source_node_key_prop="id",
+            source_node_id=did,
+            text=text_for_email_deadline(
+                title=title, due_date=due_date or None,
+                course_code=course_code or None,
+                deadline_type=deadline_type or None,
+                source_email_subject=subject or None,
+            ),
+        ))
+    return out
+
+
 def _calendar_event_records(graph, student_email: str) -> list[ProjectionRecord]:
     done = _ids_already_projected(graph, "lms_calendar_event")
     rows = graph.query(
@@ -196,6 +261,8 @@ async def project_lms_nodes(student_email: str) -> dict:
         ("lms_module", _module_records),
         ("lms_grade", _grade_records),
         ("lms_calendar_event", _calendar_event_records),
+        ("action_item", _action_item_records),
+        ("email_deadline", _deadline_records),
     ]
 
     results: dict[str, dict] = {}

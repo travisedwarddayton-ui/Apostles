@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 SYSTEM = """/no_think
 You are extracting the calendar from a course syllabus.
 
-Output TWO distinct structures:
+Output THREE distinct structures:
 
 1. recurring_meetings — repeating class meetings. One entry per
    (section, weekday-bundle). Example: "Mon and Wed 11:00AM-12:15PM,
@@ -36,6 +36,11 @@ Output TWO distinct structures:
    deadlines, assignment due dates, exams, performances, holidays,
    breaks. Resolve every date to ISO format (YYYY-MM-DD). Use the
    syllabus term header (e.g. "Spring 2026") to infer the year.
+
+3. office_hours — recurring instructor office hours.  Look for sections
+   labeled "Office Hours" / "Office hrs" / "Availability".  One entry
+   per (instructor, weekday-bundle).  "By appointment" / "drop-in" /
+   "Zoom only" → put in the notes field with empty weekdays.
 
 Output ONLY a JSON object with this shape:
 
@@ -63,6 +68,16 @@ Output ONLY a JSON object with this shape:
       "title":  "Sing d, e, f — Section 1 with Lesser",
       "section": "1" | null,
       "source_section": "Weekly Schedule" | null
+    }
+  ],
+  "office_hours": [
+    {
+      "instructor": "Marcia Lesser" | null,
+      "weekdays":   ["tue"] | [],
+      "start_time": "14:00" | null,
+      "end_time":   "15:30" | null,
+      "location":   "Pless Hall 235" | "Zoom" | null,
+      "notes":      "by appointment" | "drop-in" | null
     }
   ]
 }
@@ -136,8 +151,19 @@ async def extract_calendar_from_syllabus(text: str) -> ExtractedCalendar:
             continue
         meetings_ok.append(m)
 
+    office_hours_ok: list[dict] = []
+    for o in raw.get("office_hours") or []:
+        try:
+            from .schemas import OfficeHours
+            OfficeHours(**o)
+        except Exception as e:
+            logger.debug("dropped malformed office_hours: %s (%s)", o, e)
+            continue
+        office_hours_ok.append(o)
+
     raw["events"] = events_ok
     raw["recurring_meetings"] = meetings_ok
+    raw["office_hours"] = office_hours_ok
 
     try:
         return ExtractedCalendar(**raw)
