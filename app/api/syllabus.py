@@ -260,16 +260,16 @@ async def syllabus_text_legacy(resource_id: str, request: Request):
     url = meta.get("url") or ""
     file_type = (meta.get("file_type") or "").lower()
     url_lower = url.lower()
+    # Semantic-layer rule (mirrors syllabus_reader_graph.assemble) — no
+    # external iframes. Past versions used to mark gdoc/external; both
+    # collapse to ingestion_pending now so the UI never points outside
+    # Dio.
     if full_text:
         render_mode = "text"
     elif url_lower.endswith(".pdf") or file_type == "pdf":
         render_mode = "pdf"
-    elif "docs.google.com/document" in url_lower or "docs.google.com/presentation" in url_lower:
-        render_mode = "gdoc"
-    elif url:
-        render_mode = "external"
     else:
-        render_mode = "empty"
+        render_mode = "ingestion_pending"
 
     return {
         "ok": True,
@@ -279,7 +279,6 @@ async def syllabus_text_legacy(resource_id: str, request: Request):
         "course_code": meta.get("course_code"),
         "file_type": meta.get("file_type"),
         "kind": meta.get("kind"),
-        "external_url": url,
         "render_mode": render_mode,
         "file_url": f"/api/syllabus/{resource_id}/file" if render_mode == "pdf" else None,
         "text": full_text,

@@ -185,14 +185,23 @@ def _asks_waiting(graph) -> list[dict]:
     return out
 
 
-@router.get("/week")
-async def get_week(request: Request):
-    """Compose the current week's brief via the WeekBrief LangGraph.
+@router.get("/reports")
+async def get_reports(request: Request):
+    """Term-wide week-first report via the TermReports LangGraph.
 
-    Idempotent: keyed by (student_email, iso_week). Two opens within
-    the same ISO week return the same composed brief — reads only from
-    the student's FalkorDB graph, no writes back.
+    Replaces the calendar grid (formerly /api/week, now /_legacy).
+    Each weekly block stacks courses inside, listing deadlines + grades
+    that landed in the week. Idempotent: keyed by (email, active_term).
     """
+    email = _student_email(request)
+    from app.today.reports_graph import run_reports_graph
+    return await run_reports_graph(email)
+
+
+@router.get("/week/_legacy")
+async def get_week_legacy(request: Request):
+    """LEGACY calendar-grid composer — kept ONLY as rollback while the
+    new /reports view stabilises. Do not call from the dashboard."""
     email = _student_email(request)
     from app.today.week_graph import run_week_graph
     return await run_week_graph(email)

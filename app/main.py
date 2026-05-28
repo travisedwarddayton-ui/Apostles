@@ -32,6 +32,7 @@ from app.api.syllabus import router as syllabus_router
 from app.api.concepts import router as concepts_router
 from app.api.today import router as today_router
 from app.api.threads import router as threads_router
+from app.api.sync import router as sync_api_router
 from app.neo4j_driver import get_student_graph
 from app.config import settings
 from app.store import get_student_by_email
@@ -223,6 +224,7 @@ app.include_router(syllabus_router, prefix="/api", tags=["syllabus"])
 app.include_router(concepts_router, prefix="/api", tags=["concepts"])
 app.include_router(today_router,    prefix="/api", tags=["today"])
 app.include_router(threads_router,  prefix="/api", tags=["threads"])
+app.include_router(sync_api_router, prefix="/api", tags=["sync"])
 
 
 @app.get("/health")

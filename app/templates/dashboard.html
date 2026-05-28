@@ -1880,7 +1880,7 @@
   /* ============ PDF VIEWER + CHAT (syllabus view) ============ */
   .pdf-chat{
     display: grid;
-    grid-template-columns: 1fr 360px;
+    grid-template-columns: 1fr 6px var(--chat-w, 380px);
     gap: 0;
     flex: 1;
     min-height: 0;
@@ -2423,7 +2423,7 @@
 
   .ci-wrap{
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: 1fr 6px var(--chat-w, 380px);
     flex: 1;
     min-height: 0;
   }
@@ -2944,6 +2944,28 @@
     font-family: var(--mono); font-size: 10.5px;
     color: var(--muted); letter-spacing: 0.06em;
   }
+  .th-resync{
+    border-top: 1px solid var(--line);
+    padding: 10px 14px;
+    display: flex; align-items: center; gap: 10px;
+    background: var(--bg-2); cursor: pointer;
+    transition: background .12s, color .12s;
+  }
+  .th-resync:hover{ background: var(--violet-tint); }
+  .th-resync.running{ cursor: progress; opacity: .7; }
+  .th-resync-icon{
+    color: var(--accent); font-weight: 700;
+    font-family: var(--mono); font-size: 14px;
+    display: inline-block;
+  }
+  .th-resync.running .th-resync-icon{
+    animation: dio-spin 1.2s linear infinite;
+  }
+  @keyframes dio-spin{ to { transform: rotate(360deg); } }
+  .th-resync-text{
+    font-family: var(--mono); font-size: 10.5px;
+    color: var(--muted); letter-spacing: 0.06em;
+  }
 
   /* ============ TODAY (composed surface) ============ */
   .view[data-view="today"] > .view-body{
@@ -2951,7 +2973,7 @@
   }
   .today-wrap{
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: 1fr 6px var(--chat-w, 380px);
     flex: 1;
     min-height: 0;
   }
@@ -3051,6 +3073,36 @@
 
   /* enrichment — grades on the line + materials + cluster concepts */
   .today-enrich{ display: flex; flex-direction: column; gap: 22px; }
+  .syl-enrich,
+  .week-enrich{
+    display: flex; flex-direction: column; gap: 18px;
+    padding: 14px 18px 4px 18px;
+    border-top: 1px solid var(--rule);
+  }
+  .week-enrich{ padding: 18px 0 4px 0; border-top: 1px solid var(--rule); }
+  .week-deadlines{
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 12px 0; margin: 4px 0 12px 0;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+  .week-deadlines h5{
+    margin: 0; font-family: var(--mono); font-size: 10px;
+    color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
+    font-weight: 500;
+  }
+  .week-deadlines .dl-row{ display: flex; flex-wrap: wrap; gap: 8px; }
+  .week-deadlines .dl-pill{
+    display: inline-flex; gap: 8px; align-items: baseline;
+    padding: 6px 10px; border: 1px solid var(--red); border-radius: 4px;
+    background: rgba(220, 80, 80, 0.06);
+    font-family: var(--mono); font-size: 11px; color: var(--fg);
+    cursor: default;
+  }
+  .week-deadlines .dl-pill .dl-when{
+    color: var(--red); font-weight: 600; letter-spacing: 0.06em;
+  }
+  .week-deadlines .dl-pill .dl-what{ color: var(--fg-dim); }
   .enrich-block{ display: flex; flex-direction: column; gap: 8px; }
   .enrich-block h5{
     margin: 0; font-family: var(--mono); font-size: 10px;
@@ -3249,12 +3301,131 @@
 
   /* ============ THIS WEEK (annotated calendar) ============ */
   .view[data-view="week"] > .view-body{ padding: 0; gap: 0; }
-  .week-wrap{
+  .week-wrap,
+  .reports-wrap{
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: 1fr 6px var(--chat-w, 380px);
     flex: 1; min-height: 0;
   }
-  @media (max-width: 980px){ .week-wrap{ grid-template-columns: 1fr; } }
+  @media (max-width: 980px){
+    .week-wrap,
+    .reports-wrap{ grid-template-columns: 1fr; }
+  }
+
+  /* Draggable column-resizer used by every chat-panel layout
+     (today / reports / course-detail / concept-detail / syllabus).
+     One CSS variable --chat-w drives all of them so the student's
+     preferred width is consistent across views. */
+  :root{ --chat-w: 380px; }
+  .col-resizer{
+    background: transparent;
+    cursor: col-resize;
+    position: relative; z-index: 5;
+    transition: background .12s ease;
+  }
+  .col-resizer::before{
+    content: ""; position: absolute;
+    top: 0; bottom: 0; left: -3px; right: -3px;
+  }
+  .col-resizer:hover,
+  .col-resizer.dragging{ background: var(--accent); }
+  @media (max-width: 980px){ .col-resizer{ display: none; } }
+  .reports-main{
+    overflow-y: auto;
+    padding: 28px 36px 36px;
+    display: flex; flex-direction: column;
+    gap: 22px;
+    min-width: 0; min-height: 0;
+  }
+  .reports-header{
+    display: flex; flex-direction: column; gap: 4px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .reports-header h2{
+    font-family: var(--body); font-weight: 700;
+    font-size: 26px; letter-spacing: -0.012em;
+    color: var(--fg); margin: 0;
+  }
+  .reports-header .rh-sub{
+    font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.06em; color: var(--muted);
+  }
+  .reports-header .rh-nav{
+    display: flex; gap: 6px; align-items: center;
+    margin-top: 10px;
+  }
+  .rh-nav-btn{
+    background: transparent;
+    border: 1px solid var(--rule);
+    color: var(--fg-dim);
+    padding: 4px 10px; border-radius: 3px;
+    font-family: var(--mono); font-size: 11px;
+    letter-spacing: 0.06em; cursor: pointer;
+    transition: border-color .12s, color .12s, background .12s;
+  }
+  .rh-nav-btn:hover{ border-color: var(--accent); color: var(--fg); }
+  .rh-nav-btn:disabled{ opacity: .35; cursor: not-allowed; }
+  .rh-nav-btn.rh-nav-now{ border-color: var(--accent); color: var(--accent); }
+  .reports-list{ display: flex; flex-direction: column; gap: 14px; }
+  .week-block{
+    display: flex; flex-direction: column; gap: 10px;
+    border: 1px solid var(--rule); border-radius: 6px;
+    padding: 14px 16px; background: var(--panel);
+  }
+  .week-block.current{
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent) inset;
+  }
+  .week-block .wb-head{
+    display: flex; justify-content: space-between; align-items: baseline;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .week-block .wb-week{
+    font-family: var(--mono); font-size: 11px;
+    color: var(--muted); letter-spacing: 0.16em; text-transform: uppercase;
+  }
+  .week-block.current .wb-week{ color: var(--accent); }
+  .week-block .wb-range{
+    font-family: var(--serif); font-size: 18px; font-style: italic;
+    font-weight: 500; color: var(--fg);
+  }
+  .week-block .wb-totals{
+    font-family: var(--mono); font-size: 10px; color: var(--fg-dim);
+    letter-spacing: 0.08em;
+  }
+  .week-block .wb-totals b{ color: var(--fg); font-weight: 600; }
+  .wb-course{
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 10px; border-left: 2px solid var(--rule);
+    margin-left: 2px;
+  }
+  .wb-course .wb-course-head{
+    font-family: var(--mono); font-size: 11px;
+    color: var(--fg-dim); letter-spacing: 0.06em;
+  }
+  .wb-course .wb-course-head b{ color: var(--fg); font-weight: 600; }
+  .wb-course .wb-row{
+    display: flex; gap: 8px; align-items: baseline;
+    font-family: var(--mono); font-size: 11px; color: var(--fg-dim);
+    padding: 3px 0;
+  }
+  .wb-course .wb-row .wb-date{
+    color: var(--accent); min-width: 56px;
+    letter-spacing: 0.06em;
+  }
+  .wb-course .wb-row.weak .wb-date{ color: var(--red); }
+  .wb-course .wb-row .wb-pct{
+    min-width: 44px; color: var(--fg);
+  }
+  .wb-course .wb-row.weak .wb-pct{ color: var(--red); }
+  .wb-course .wb-row .wb-title{ color: var(--fg); }
+  .wb-course .wb-row .wb-tag{
+    margin-left: auto; padding: 1px 6px;
+    border: 1px solid var(--rule); border-radius: 3px;
+    font-size: 9px; color: var(--muted); letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
   .week-main{
     overflow-y: auto;
     padding: 28px 36px 36px;
@@ -3294,7 +3465,7 @@
   .view[data-view^="concept-"] > .view-body{ padding: 0; gap: 0; }
   .concept-wrap{
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: 1fr 6px var(--chat-w, 380px);
     flex: 1; min-height: 0;
   }
   @media (max-width: 980px){ .concept-wrap{ grid-template-columns: 1fr; } }
@@ -3553,6 +3724,10 @@
         <span class="th-foot-prompt">+</span>
         <span class="th-foot-text">new thread · ask anything</span>
       </div>
+      <div class="th-resync" id="th-resync" title="re-pull courses, modules, and content from the LMS">
+        <span class="th-resync-icon">↻</span>
+        <span class="th-resync-text" id="th-resync-text">re-sync courses</span>
+      </div>
     </aside>
 
     <div class="views" id="views">
@@ -3678,6 +3853,8 @@
 
             </div>
 
+            <div class="col-resizer" data-resizer></div>
+
             <div class="chat-panel">
               <div class="chat-head">
                 <div class="ch-glyph">&#9671;</div>
@@ -3706,59 +3883,117 @@
         </div>
       </div>
 
-      <!-- ============== THIS WEEK ============== -->
+      <!-- ============== THIS WEEK (one-week breakdown + prev/next nav) ============== -->
+      <div class="view" data-view="reports" data-screen-label="this week">
+        <div class="engage">
+          <div class="engage-glyph">&#9638;</div>
+          <div class="engage-meta">
+            <div class="engage-name">this week<span class="engage-status">&#9656; weekly breakdown</span></div>
+            <div class="engage-action" id="reports-engage-action">your deadlines and grades, week by week &middot; loading…</div>
+          </div>
+        </div>
+        <div class="view-body">
+          <div class="reports-wrap">
+            <div class="reports-main">
+              <div class="reports-header">
+                <h2 id="reports-title">this week</h2>
+                <div class="rh-sub" id="reports-sub">composing…</div>
+                <div class="rh-nav" id="reports-nav" hidden>
+                  <button type="button" class="rh-nav-btn" id="reports-prev" title="previous week">&larr; prev</button>
+                  <button type="button" class="rh-nav-btn rh-nav-now" id="reports-now" title="jump to current week">this week</button>
+                  <button type="button" class="rh-nav-btn" id="reports-next" title="next week">next &rarr;</button>
+                </div>
+              </div>
+              <div id="reports-list" class="reports-list">
+                <div class="em-loading">loading week…</div>
+              </div>
+            </div>
+            <div class="col-resizer" data-resizer></div>
+            <div class="chat-panel">
+              <div class="chat-head">
+                <div class="ch-glyph">&#9638;</div>
+                <div class="ch-name">
+                  reports
+                  <small>ask across your whole term</small>
+                </div>
+                <div class="ch-status">&#9656; live</div>
+              </div>
+              <div class="chat-body" id="reports-chat-body"></div>
+              <div class="chat-suggest" id="reports-chat-suggest">
+                <span class="cs-label">// or ask</span>
+                <span class="cs" data-reports-cs>what's due in the next two weeks?</span>
+                <span class="cs" data-reports-cs>which week did i lose the most points?</span>
+                <span class="cs" data-reports-cs>which course is the heaviest this month?</span>
+              </div>
+              <form class="chat-input-bar" id="reports-chat-form" style="cursor:text;">
+                <span class="cib-prompt">&gt;</span>
+                <input id="reports-chat-input" type="text" placeholder="ask anything about your term" autocomplete="off"
+                       style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
+                <span class="cib-hint">return</span>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============== THIS WEEK (ORPHANED — kept for /api/week/_legacy rollback) ============== -->
+      <!-- The dock no longer points here; the calendar-grid composer is
+           replaced by the reports view above. Markup retained so a
+           rollback (swap the dock entry back to 'week') restores the
+           previous UX without re-authoring the template. -->
       <div class="view" data-view="week" data-screen-label="this week">
         <div class="engage">
           <div class="engage-glyph">&#9638;</div>
           <div class="engage-meta">
-            <div class="engage-name">calendar<span class="engage-status">&#9656; week composed</span></div>
-            <div class="engage-action">3.5 hr/day study target &middot; sized to each course's next assessment &middot; protected life kept whole</div>
+            <div class="engage-name">calendar<span class="engage-status">&#9656; composing</span></div>
+            <div class="engage-action" id="week-engage-action">your class meetings, your assignment deadlines, one grid &middot; loading…</div>
           </div>
         </div>
         <div class="view-body">
           <div class="week-wrap">
             <div class="week-main">
               <div class="week-header">
-                <h2>week of september 7</h2>
-                <div class="wh-sub">week 3 of 14 &middot; <span style="color: var(--accent);">midterm 1 in PSYCH-UA 25 lands friday</span></div>
+                <h2>this week</h2>
+                <div class="wh-sub">composing…</div>
               </div>
-              <p class="week-summary">
-                This week is shaped by <em>friday's psych midterm</em> and <em>tonight's logic pset</em>. The big focus blocks (mon, tue, thu) protect deep work on logic and data. Wednesday afternoon is held open for a data lab. Saturday is reserved for the music listening response. <em>Sunday is yours.</em>
-              </p>
+              <p class="week-summary"></p>
+              <section id="week-deadlines" class="week-deadlines" hidden></section>
               <div class="sched">
                 <div class="week">
-                  <div class="week-head">
+                  <div class="week-head" id="weekHead2">
                     <div></div>
-                    <div>MON<b>09.07</b></div>
-                    <div>TUE<b>09.08</b></div>
-                    <div>WED<b>09.09</b></div>
-                    <div>THU<b>09.10</b></div>
-                    <div>FRI<b>09.11</b></div>
-                    <div>SAT<b>09.12</b></div>
-                    <div>SUN<b>09.13</b></div>
+                    <div data-dow="0">MON<b>—</b></div>
+                    <div data-dow="1">TUE<b>—</b></div>
+                    <div data-dow="2">WED<b>—</b></div>
+                    <div data-dow="3">THU<b>—</b></div>
+                    <div data-dow="4">FRI<b>—</b></div>
+                    <div data-dow="5">SAT<b>—</b></div>
+                    <div data-dow="6">SUN<b>—</b></div>
                   </div>
                   <div class="week-grid" id="weekGrid2">
                     <div class="time-col" id="timeCol2"></div>
                   </div>
                 </div>
               </div>
+              <section id="week-enrich" class="week-enrich" hidden></section>
             </div>
 
+            <div class="col-resizer" data-resizer></div>
             <div class="chat-panel">
               <div class="chat-head">
                 <div class="ch-glyph">&#9638;</div>
                 <div class="ch-name">
                   calendar
-                  <small>the agent with the power to move blocks</small>
+                  <small>grounded in your real class meetings and due dates</small>
                 </div>
                 <div class="ch-status">&#9656; live</div>
               </div>
               <div class="chat-body" id="week-chat-body"></div>
-              <div class="chat-suggest">
+              <div class="chat-suggest" id="week-chat-suggest">
                 <span class="cs-label">// or ask</span>
-                <span class="cs" data-week-cs>protect a 2-hour block tomorrow morning</span>
-                <span class="cs" data-week-cs>why is wednesday so light?</span>
-                <span class="cs" data-week-cs>when do i actually study best?</span>
+                <span class="cs" data-week-cs>what's due this week?</span>
+                <span class="cs" data-week-cs>which day is heaviest?</span>
+                <span class="cs" data-week-cs>which deadline should i start on first?</span>
               </div>
               <form class="chat-input-bar" id="week-chat-form" style="cursor:text;">
                 <span class="cib-prompt">&gt;</span>
@@ -3804,6 +4039,7 @@
           <div class="syl-tabs" id="syl-tabs">
             <span class="em-loading" style="padding:0; font-size:11px;">loading syllabi…</span>
           </div>
+          <div id="syl-enrich" class="syl-enrich" hidden></div>
           <div class="pdf-chat" id="syl-pdf-chat" hidden>
             <div class="pdf-viewer">
               <div class="pdf-chrome">
@@ -3814,6 +4050,7 @@
                 <div class="em-loading">loading syllabus text…</div>
               </div>
             </div>
+            <div class="col-resizer" data-resizer></div>
             <div class="chat-panel">
               <div class="chat-head">
                 <div class="ch-glyph">&#9776;</div>
@@ -3941,70 +4178,101 @@
   })();
 
   // --- week grid (time col + 7 day cols with events) ---
-  function makeWeekGrid(gridId, timeColId){
+  // Paint the week grid from a real events array (shape from
+  // /api/week → WeekBrief LangGraph): {day, start_h, end_h, label, sub, kind}.
+  // The graph emits kind='cls' for class meetings and kind='submit' for
+  // due dates. We never paint demo data — between terms the grid is
+  // empty, which is honest signal, not boilerplate.
+  function paintWeekGrid(gridId, timeColId, events){
     const grid = document.getElementById(gridId);
-    if(!grid) return;
+    if (!grid) return;
     const tc = document.getElementById(timeColId);
     const startH = 8, endH = 22; // 14 rows
-    for(let h = startH; h < endH; h++){
-      const s = document.createElement('span');
-      s.textContent = (h<10?'0':'')+h+':00';
-      tc.appendChild(s);
+    // Time-col labels: idempotent — only paint once.
+    if (tc && tc.children.length === 0){
+      for (let h = startH; h < endH; h++){
+        const s = document.createElement('span');
+        s.textContent = (h < 10 ? '0' : '') + h + ':00';
+        tc.appendChild(s);
+      }
     }
-    // events: {day:0-6, start:hour, end:hour, label, sub, type}
-    const events = [
-      // Monday
-      { d:0, s:11, e:12, l:'PSYCH 25',  sub:'Silver 718',     t:'cls' },
-      { d:0, s:14, e:15, l:'DS-UA 112', sub:'Cantor 200',      t:'cls' },
-      { d:0, s:15.25, e:17, l:'Focus · phil 70',    sub:'proof set 02', t:'focus' },
-      { d:0, s:19, e:20.5, l:'Review · psych 25', sub:'spaced rep', t:'review' },
-      // Tuesday
-      { d:1, s:9,  e:10.5,  l:'Focus · ds 112', sub:'pandas lab pre-read', t:'focus' },
-      { d:1, s:12.5, e:14, l:'PHIL-UA 70', sub:'Silver 207',    t:'cls' },
-      { d:1, s:16, e:19,   l:'MUSIC-UA 9', sub:'Silver 414',     t:'cls' },
-      { d:1, s:20, e:21,   l:'Life · family call',  sub:'protected',     t:'life' },
-      // Wednesday
-      { d:2, s:11, e:12,  l:'PSYCH 25',  sub:'Silver 718',    t:'cls' },
-      { d:2, s:14, e:15,  l:'DS-UA 112', sub:'Cantor 200',     t:'cls' },
-      { d:2, s:15.25, e:17, l:'Focus · ds 112', sub:'lab 03 build', t:'focus' },
-      { d:2, s:17, e:18, l:'Gym',  sub:'protected', t:'life' },
-      // Thursday
-      { d:3, s:9,  e:10.5, l:'Focus · psych 25',   sub:'reading + notes', t:'focus' },
-      { d:3, s:12.5, e:14, l:'PHIL-UA 70', sub:'Silver 207',    t:'cls' },
-      { d:3, s:15, e:17,   l:'Focus · phil 70',  sub:'proof set 03', t:'focus' },
-      { d:3, s:18.5, e:20, l:'Review · ds 112', sub:'concept ladder', t:'review' },
-      // Friday
-      { d:4, s:11, e:12, l:'PSYCH 25', sub:'Silver 718', t:'cls' },
-      { d:4, s:14, e:15, l:'DS-UA 112', sub:'Cantor 200', t:'cls' },
-      { d:4, s:15.25, e:16.5, l:'Mock exam · psych 25', sub:'45 min', t:'exam' },
-      { d:4, s:17, e:18, l:'Gym', sub:'protected', t:'life' },
-      // Saturday
-      { d:5, s:10, e:12, l:'Focus · music-ua 9', sub:'listening + essay', t:'focus' },
-      { d:5, s:14, e:15.5, l:'Review · weekly', sub:'orchestrator briefing', t:'review' },
-      // Sunday
-      { d:6, s:11, e:12.5, l:'Focus · ds 112', sub:'lab 03 finish', t:'focus' },
-      { d:6, s:15, e:17, l:'Plan next week', sub:'orchestrator', t:'review' },
-    ];
+    // Clear previous day-cols (preserve the time-col).
+    Array.from(grid.querySelectorAll('.day-col')).forEach(c => c.remove());
     const rowSpan = endH - startH;
-    for(let d=0; d<7; d++){
+    const KIND = { cls: 'cls', submit: 'exam', exam: 'exam',
+                   focus: 'focus', review: 'review', life: 'life' };
+    for (let d = 0; d < 7; d++){
       const col = document.createElement('div');
       col.className = 'day-col';
-      events.filter(e => e.d===d).forEach(e => {
+      (events || []).filter(e => e.day === d).forEach(e => {
+        const s = Math.max(startH, Number(e.start_h));
+        const en = Math.min(endH, Number(e.end_h));
+        if (!(en > s)) return;
+        const cls = KIND[(e.kind || 'cls').toLowerCase()] || 'cls';
+        const top = ((s - startH) / rowSpan) * 100;
+        const height = ((en - s) / rowSpan) * 100;
         const div = document.createElement('div');
-        const cls = e.t==='cls'?'cls':e.t==='focus'?'focus':e.t==='review'?'review':e.t==='exam'?'exam':'life';
         div.className = 'ev ' + cls;
-        const top = ((e.s - startH) / rowSpan) * 100;
-        const height = ((e.e - e.s) / rowSpan) * 100;
         div.style.top = top + '%';
         div.style.height = 'calc(' + height + '% - 2px)';
-        div.innerHTML = '<b>'+e.l+'</b><small>'+e.sub+'</small>';
+        div.innerHTML = '<b>' + esc(e.label || '') + '</b><small>' + esc(e.sub || '') + '</small>';
         col.appendChild(div);
       });
       grid.appendChild(col);
     }
   }
-  makeWeekGrid('weekGrid', 'timeCol');
-  makeWeekGrid('weekGrid2', 'timeCol2');
+  // Paint the empty grid on init (just time labels). loadWeek() repaints
+  // with real events when the week thread is selected.
+  paintWeekGrid('weekGrid2', 'timeCol2', []);
+
+  // Day headers: rewrite MON/TUE/... <b>—</b> with the real Mon-Sun
+  // calendar dates for the given ISO week start.
+  function paintWeekHeader(headId, weekStartIso){
+    const head = document.getElementById(headId);
+    if (!head || !weekStartIso) return;
+    const base = new Date(weekStartIso + 'T00:00:00');
+    head.querySelectorAll('[data-dow]').forEach(cell => {
+      const i = parseInt(cell.dataset.dow, 10);
+      const dt = new Date(base.getTime() + i * 86400000);
+      const dow = ['MON','TUE','WED','THU','FRI','SAT','SUN'][i];
+      const mm = String(dt.getMonth() + 1).padStart(2, '0');
+      const dd = String(dt.getDate()).padStart(2, '0');
+      cell.innerHTML = `${dow}<b>${mm}.${dd}</b>`;
+    });
+  }
+
+  // Deadlines strip — paint from the SAME events[] array the grid reads
+  // (filtered to kind='submit'), so the textual list and the graphical
+  // submit-blocks on the grid can never disagree. Hidden when empty.
+  function paintWeekDeadlines(host, submits, weekStartIso){
+    if (!host) return;
+    if (!submits.length){ host.hidden = true; host.innerHTML = ''; return; }
+    const base = weekStartIso ? new Date(weekStartIso + 'T00:00:00') : null;
+    const DOW = ['mon','tue','wed','thu','fri','sat','sun'];
+    const sorted = submits.slice().sort((a,b) =>
+      (a.day - b.day) || (a.start_h - b.start_h));
+    const pills = sorted.map(e => {
+      const day = DOW[e.day] || '';
+      let when = day;
+      if (base != null){
+        const dt = new Date(base.getTime() + e.day * 86400000);
+        const mm = String(dt.getMonth() + 1).padStart(2, '0');
+        const dd = String(dt.getDate()).padStart(2, '0');
+        when = `${day} ${mm}.${dd}`;
+      }
+      const hh = Math.floor(e.end_h);
+      const mins = Math.round((e.end_h - hh) * 60);
+      const tm = `${String(hh).padStart(2,'0')}:${String(mins).padStart(2,'0')}`;
+      return `<span class="dl-pill" title="${esc(e.sub || '')}">
+        <span class="dl-when">${esc(when)} · ${esc(tm)}</span>
+        <span class="dl-what">${esc(e.label || '')} · ${esc(e.sub || '')}</span>
+      </span>`;
+    }).join('');
+    host.innerHTML = `
+      <h5>// deadlines this week (same source as the grid)</h5>
+      <div class="dl-row">${pills}</div>`;
+    host.hidden = false;
+  }
 
   // ─────────── Thread rail: fetch /api/threads → render sections ───────────
   async function loadThreads(){
@@ -4218,6 +4486,299 @@
     }
   }
 
+  // Single-week navigator state. Persists across `select('reports')`
+  // re-entries so the student returning to the view sees the same week
+  // they were on (idempotent UX — the dock re-click never silently
+  // jumps them back to "this week").
+  const reportsNav = { payload: null, index: -1 };
+
+  async function loadReports(){
+    const view = document.querySelector('.view[data-view="reports"]');
+    if (!view) return;
+    const list = view.querySelector('#reports-list');
+    const titleEl = view.querySelector('#reports-title');
+    const subEl = view.querySelector('#reports-sub');
+    const engageEl = view.querySelector('#reports-engage-action');
+    const nav = view.querySelector('#reports-nav');
+    try {
+      const r = await fetch('/api/reports', {credentials: 'same-origin'});
+      if (!r.ok){ list.innerHTML = `<div class="em-loading">/api/reports failed (HTTP ${r.status})</div>`; return; }
+      const d = await r.json();
+      reportsNav.payload = d;
+      const weeks = d.weeks || [];
+      const term = (d.active_term || '').toLowerCase();
+      if (engageEl){
+        engageEl.innerHTML = d.course_count
+          ? `<b>${d.course_count}</b> active course${d.course_count === 1 ? '' : 's'} this term &middot; weekly breakdown &middot; grounded in your graph`
+          : `no active courses in the current term &middot; ingestion pending or between terms`;
+      }
+      if (!weeks.length){
+        if (titleEl) titleEl.textContent = term ? `${term}` : 'this week';
+        if (subEl) subEl.innerHTML = 'no term window resolved';
+        if (nav) nav.hidden = true;
+        list.innerHTML = `<div class="em-loading">no weeks to show — between terms or no active courses.</div>`;
+        return;
+      }
+      if (nav) nav.hidden = false;
+      // Default to current week; otherwise the first week with content;
+      // otherwise the first week.
+      if (reportsNav.index < 0 || reportsNav.index >= weeks.length){
+        let idx = weeks.findIndex(w => w.is_current);
+        if (idx < 0){
+          // Between-terms / past-term: prefer the LATEST week with
+          // content so the student lands on what just happened, not
+          // on Week 1 of a finished term.
+          for (let i = weeks.length - 1; i >= 0; i--){
+            if (weeks[i].has_content){ idx = i; break; }
+          }
+        }
+        if (idx < 0) idx = 0;
+        reportsNav.index = idx;
+      }
+      renderReportsAt(reportsNav.index);
+      wireReportsNavOnce(view);
+    } catch (err){
+      list.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+    }
+  }
+
+  function renderReportsAt(i){
+    const d = reportsNav.payload;
+    if (!d) return;
+    const weeks = d.weeks || [];
+    if (!weeks.length) return;
+    const view = document.querySelector('.view[data-view="reports"]');
+    if (!view) return;
+    const list = view.querySelector('#reports-list');
+    const titleEl = view.querySelector('#reports-title');
+    const subEl = view.querySelector('#reports-sub');
+    const prevBtn = view.querySelector('#reports-prev');
+    const nextBtn = view.querySelector('#reports-next');
+    const nowBtn = view.querySelector('#reports-now');
+    const w = weeks[i];
+    const term = (d.active_term || '').toLowerCase();
+    if (titleEl){
+      titleEl.textContent = `${term ? term + ' · ' : ''}week ${w.week_index} of ${weeks.length}` +
+        (w.is_current ? ' · this week' : '');
+    }
+    if (subEl){
+      subEl.innerHTML = `${esc(formatRange(w.iso_start, w.iso_end))}` +
+        (w.is_current ? '' : ` &middot; <span style="color:var(--muted);">${w.is_current ? 'current' : (i < (weeks.findIndex(x=>x.is_current))) ? 'past' : 'upcoming'}</span>`);
+    }
+    if (prevBtn) prevBtn.disabled = (i <= 0);
+    if (nextBtn) nextBtn.disabled = (i >= weeks.length - 1);
+    if (nowBtn){
+      const cur = weeks.findIndex(x => x.is_current);
+      nowBtn.disabled = (cur < 0 || cur === i);
+    }
+    list.innerHTML = renderWeekBlock(w);
+  }
+
+  function wireReportsNavOnce(view){
+    const nav = view.querySelector('#reports-nav');
+    if (!nav || nav.dataset.wired) return;
+    nav.dataset.wired = '1';
+    view.querySelector('#reports-prev').addEventListener('click', () => {
+      if (reportsNav.index > 0){ reportsNav.index -= 1; renderReportsAt(reportsNav.index); }
+    });
+    view.querySelector('#reports-next').addEventListener('click', () => {
+      const n = (reportsNav.payload?.weeks || []).length;
+      if (reportsNav.index < n - 1){ reportsNav.index += 1; renderReportsAt(reportsNav.index); }
+    });
+    view.querySelector('#reports-now').addEventListener('click', () => {
+      const weeks = reportsNav.payload?.weeks || [];
+      const cur = weeks.findIndex(x => x.is_current);
+      if (cur >= 0){ reportsNav.index = cur; renderReportsAt(reportsNav.index); }
+    });
+  }
+
+  function renderWeekBlock(w){
+    const dl = (w.courses || []).reduce((n,c) => n + (c.deadlines || []).length, 0);
+    const gd = (w.courses || []).reduce((n,c) => n + (c.grades || []).length, 0);
+    const an = (w.courses || []).reduce((n,c) => n + (c.announcements || []).length, 0);
+    const range = formatRange(w.iso_start, w.iso_end);
+    const totals = [
+      dl ? `<b>${dl}</b> deadline${dl === 1 ? '' : 's'}` : '',
+      gd ? `<b>${gd}</b> grade${gd === 1 ? '' : 's'}` : '',
+      an ? `<b>${an}</b> announcement${an === 1 ? '' : 's'}` : '',
+    ].filter(Boolean).join(' · ');
+    const coursesHtml = (w.courses || []).map(c => {
+      const dlRows = (c.deadlines || []).map(d => {
+        const dt = new Date(d.date);
+        const mm = String(dt.getMonth() + 1).padStart(2, '0');
+        const dd = String(dt.getDate()).padStart(2, '0');
+        const dow = ['sun','mon','tue','wed','thu','fri','sat'][dt.getDay()];
+        return `<div class="wb-row">
+          <span class="wb-date">${dow} ${mm}.${dd}</span>
+          <span class="wb-title">${esc(d.title || '')}</span>
+          <span class="wb-tag">${esc(d.kind || 'due')}</span>
+        </div>`;
+      }).join('');
+      const gradeRows = (c.grades || []).map(g => {
+        const pct = g.pct == null ? '—' : g.pct + '%';
+        const dt = new Date(g.date);
+        const mm = String(dt.getMonth() + 1).padStart(2, '0');
+        const dd = String(dt.getDate()).padStart(2, '0');
+        const dow = ['sun','mon','tue','wed','thu','fri','sat'][dt.getDay()];
+        return `<div class="wb-row${g.weak ? ' weak' : ''}">
+          <span class="wb-date">${dow} ${mm}.${dd}</span>
+          <span class="wb-pct">${esc(pct)}</span>
+          <span class="wb-title">${esc(g.item || '')}</span>
+          <span class="wb-tag">grade</span>
+        </div>`;
+      }).join('');
+      const annRows = (c.announcements || []).map(a => {
+        const dt = new Date(a.date);
+        const mm = String(dt.getMonth() + 1).padStart(2, '0');
+        const dd = String(dt.getDate()).padStart(2, '0');
+        const dow = ['sun','mon','tue','wed','thu','fri','sat'][dt.getDay()];
+        return `<div class="wb-row">
+          <span class="wb-date">${dow} ${mm}.${dd}</span>
+          <span class="wb-title">${esc(a.title || '')}</span>
+          <span class="wb-tag">announce</span>
+        </div>`;
+      }).join('');
+      const headCode = (c.code || '').toString();
+      return `<div class="wb-course">
+        <div class="wb-course-head"><b>${esc(c.title || 'course')}</b> · ${esc(headCode)}</div>
+        ${dlRows}${gradeRows}${annRows}
+      </div>`;
+    }).join('');
+    const body = w.has_content
+      ? coursesHtml
+      : `<div class="em-loading" style="padding:18px 4px;">nothing on the books this week — no deadlines, no grades posted.</div>`;
+    return `<section class="week-block${w.is_current ? ' current' : ''}">
+      <div class="wb-head">
+        <span class="wb-week">week ${w.week_index}${w.is_current ? ' · now' : ''}</span>
+        <span class="wb-range">${esc(range)}</span>
+        <span class="wb-totals">${totals}</span>
+      </div>
+      ${body}
+    </section>`;
+  }
+
+  function formatRange(isoStart, isoEnd){
+    try {
+      const s = new Date(isoStart + 'T00:00:00');
+      const e = new Date(isoEnd + 'T00:00:00');
+      const sm = s.toLocaleString('en-US', {month: 'short'}).toLowerCase();
+      const em = e.toLocaleString('en-US', {month: 'short'}).toLowerCase();
+      return `${sm} ${s.getDate()} – ${em} ${e.getDate()}`;
+    } catch { return ''; }
+  }
+
+  async function loadWeek(){
+    const view = document.querySelector('.view[data-view="week"]');
+    if (!view) return;
+    try {
+      const r = await fetch('/api/week', {credentials: 'same-origin'});
+      if (!r.ok) return;
+      const d = await r.json();
+      // Header — real ISO week + composed summary.
+      const h2 = view.querySelector('.week-header h2');
+      if (h2 && d.week_start_iso){
+        const dt = new Date(d.week_start_iso + 'T00:00:00');
+        const mon = dt.toLocaleString('en-US', {month: 'long'}).toLowerCase();
+        h2.textContent = `week of ${mon} ${dt.getDate()}`;
+      }
+      const sub = view.querySelector('.wh-sub');
+      if (sub){
+        const counts = d.counts || {total: 0, classes: 0, assessments: 0};
+        sub.innerHTML = `iso ${esc(d.iso_week || '')} &middot; <b>${counts.classes}</b> class meeting${counts.classes === 1 ? '' : 's'} &middot; <b>${counts.assessments}</b> due`;
+      }
+      const summary = view.querySelector('.week-summary');
+      if (summary){
+        const safe = esc(d.summary || '')
+          .replace(/&lt;em&gt;/g, '<em>').replace(/&lt;\/em&gt;/g, '</em>')
+          .replace(/&lt;b&gt;/g, '<b>').replace(/&lt;\/b&gt;/g, '</b>');
+        summary.innerHTML = safe;
+      }
+      // Replace static engage-action with real counts so the line under
+      // "calendar" never reads "3.5 hr/day study target ..." boilerplate.
+      const engage = view.querySelector('#week-engage-action');
+      if (engage){
+        const counts = d.counts || {total: 0, classes: 0, assessments: 0};
+        engage.innerHTML = counts.total
+          ? `<b>${counts.classes}</b> class meeting${counts.classes === 1 ? '' : 's'} &middot; <b>${counts.assessments}</b> deadline${counts.assessments === 1 ? '' : 's'} &middot; one grid, one source`
+          : `no class meetings or deadlines in this week's graph — between terms or awaiting next ingest`;
+      }
+      // Day headers — replace the MON 09.07 / TUE 09.08 / ... boilerplate
+      // with the real Mon-Sun dates for this week.
+      paintWeekHeader('weekHead2', d.week_start_iso);
+      // Calendar grid + deadline list — both fed from the same d.events
+      // array so the graphical block and the textual deadline can never
+      // disagree. compose_week merges LMSCalendarEvent + LMSAssignment
+      // into events[]; submit-kind rows are assignment due-blocks.
+      paintWeekGrid('weekGrid2', 'timeCol2', d.events || []);
+      paintWeekDeadlines(view.querySelector('#week-deadlines'),
+                         (d.events || []).filter(e => (e.kind || '').toLowerCase() === 'submit'),
+                         d.week_start_iso);
+      // ───────── Enrichment: headline + grades + materials + related ─────────
+      const host = view.querySelector('#week-enrich');
+      if (host){
+        const hc = d.headline_concept;
+        const grades = d.grade_signals || [];
+        const mats   = d.learning_resources || [];
+        const rel    = d.related_concepts || [];
+        const parts = [];
+        if (hc){
+          parts.push(`
+            <div class="enrich-block">
+              <h5>// the headline concept this week</h5>
+              <div class="enrich-frame">
+                Anchor the week around <em>${esc(hc.name)}</em>${hc.weak ? ' — you\'ve been bleeding points on it' : ''}.
+                <span class="cluster-chip${hc.weak ? ' weak' : ''}" data-th-jump="concept-${esc(hc.key)}" style="margin-left:8px;">open ${esc(hc.name)}<small>score ${hc.score}</small></span>
+              </div>
+            </div>`);
+        }
+        if (grades.length){
+          const pills = grades.map(g => {
+            const pct = g.pct == null ? '—' : g.pct + '%';
+            const cls = g.weak ? 'gp-weak' : (g.pct != null && g.pct >= 90 ? 'gp-strong' : 'gp-mid');
+            return `<span class="grade-pill ${cls}" title="${esc(g.item || '')}">${esc(pct)} · ${esc((g.item || '').slice(0, 32))}</span>`;
+          }).join('');
+          parts.push(`
+            <div class="enrich-block">
+              <h5>// grades on the line</h5>
+              <div class="grade-pill-row">${pills}</div>
+            </div>`);
+        }
+        if (mats.length){
+          const tiles = mats.map(r => `
+            <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
+              <div class="mt-head">
+                <span class="mt-kind">${esc(r.kind || 'doc')}</span>
+                <span class="mt-chunks">${r.chunk_count} chunks</span>
+              </div>
+              <div class="mt-title">${esc(r.title)}</div>
+              <div class="mt-go">open →</div>
+            </a>`).join('');
+          parts.push(`
+            <div class="enrich-block">
+              <h5>// open these to master the week</h5>
+              <div class="mat-tile-row">${tiles}</div>
+            </div>`);
+        }
+        if (rel.length){
+          const chips = rel.map(c => `
+            <span class="cluster-chip${c.weak ? ' weak' : ''}" data-th-jump="${esc(c.thread_id)}">
+              ${esc(c.name)}<small>cluster ${c.cluster_strength}</small>
+            </span>`).join('');
+          parts.push(`
+            <div class="enrich-block">
+              <h5>// concepts that cluster with the headline</h5>
+              <div class="cluster-row">${chips}</div>
+            </div>`);
+        }
+        host.innerHTML = parts.join('');
+        host.hidden = parts.length === 0;
+      }
+      window.dio.weekPayload = d;
+    } catch (err){
+      console.warn('week load failed:', err);
+    }
+  }
+
   // ─────────── Today + week chat panels (broadest retrieval) ───────────
   function wireTopLevelChat(){
     // Today
@@ -4257,6 +4818,154 @@
         el.addEventListener('click', () => sendChat('week', '', el.textContent.trim(), wBody));
       });
     }
+  }
+
+  // ─────────── Chat-panel resize (drag the divider between content and chat) ───────────
+  // One CSS variable (--chat-w on :root) drives every layout's chat-
+  // panel width, so resizing in one view applies in all views and
+  // persists across reloads via localStorage. Delegated mousedown
+  // matches any .col-resizer; the drag-move math runs on the document
+  // so the cursor stays in col-resize even when it leaves the thin bar.
+  function wireChatResizers(){
+    const MIN_W = 280;       // chat narrows to this before refusing to shrink
+    const MAX_W = 900;       // and grows up to here (leaving room for content)
+    const KEY = 'dio-chat-w';
+    // Restore preferred width on init
+    try {
+      const saved = localStorage.getItem(KEY);
+      if (saved) document.documentElement.style.setProperty('--chat-w', saved);
+    } catch {}
+    let drag = null;  // {startClientX, startW, resizerEl}
+    document.addEventListener('mousedown', (e) => {
+      const r = e.target.closest('[data-resizer]');
+      if (!r) return;
+      e.preventDefault();
+      const cur = getComputedStyle(document.documentElement)
+        .getPropertyValue('--chat-w').trim();
+      const startW = parseFloat(cur) || 380;
+      drag = { startX: e.clientX, startW, resizerEl: r };
+      r.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+    });
+    document.addEventListener('mousemove', (e) => {
+      if (!drag) return;
+      // Dragging LEFT (decreasing clientX) grows the chat panel.
+      const dx = drag.startX - e.clientX;
+      const w = Math.max(MIN_W, Math.min(MAX_W, drag.startW + dx));
+      document.documentElement.style.setProperty('--chat-w', w + 'px');
+    });
+    document.addEventListener('mouseup', () => {
+      if (!drag) return;
+      drag.resizerEl.classList.remove('dragging');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      try {
+        localStorage.setItem(KEY,
+          document.documentElement.style.getPropertyValue('--chat-w'));
+      } catch {}
+      drag = null;
+    });
+  }
+
+  // ─────────── Re-sync courses (idempotent LMS re-ingest) ───────────
+  // The full post-auth pipeline (CourseAgent → ContentExtractor →
+  // SyllabusDetector → StudyCoach) is MERGE-based throughout. Re-firing
+  // it produces the same graph state given the same LMS state, so it's
+  // safe to call any time a course shows under-indexed (0 chunks, 0
+  // concepts) — likely a partial-fetch from the first crawl that's now
+  // self-healable.
+  let resyncPoller = null;
+  function wireResyncCta(){
+    const btn = document.getElementById('th-resync');
+    if (!btn || btn.dataset.wired) return;
+    btn.dataset.wired = '1';
+    btn.addEventListener('click', () => triggerResync({source: 'manual'}));
+    // Probe sync status on load. If a sync is already running (e.g.
+    // post-auth fired one), reflect that in the chip.
+    refreshResyncStatus();
+  }
+
+  async function triggerResync({source = 'manual'} = {}){
+    const btn = document.getElementById('th-resync');
+    const txt = document.getElementById('th-resync-text');
+    if (btn?.classList.contains('running')) return;  // already in flight
+    try {
+      btn?.classList.add('running');
+      if (txt) txt.textContent = source === 'auto' ? 'syncing (auto)…' : 'syncing…';
+      const r = await fetch('/api/sync/courses', {method: 'POST', credentials: 'same-origin'});
+      if (!r.ok){
+        if (txt) txt.textContent = `sync failed (HTTP ${r.status})`;
+        btn?.classList.remove('running');
+        return;
+      }
+      // Poll status. The full pipeline can take 5-10 min; we poll every
+      // 8s for up to 12 min and then give up gracefully.
+      if (resyncPoller) clearInterval(resyncPoller);
+      let ticks = 0;
+      resyncPoller = setInterval(async () => {
+        ticks += 1;
+        const sr = await fetch('/api/sync/courses', {credentials: 'same-origin'});
+        if (!sr.ok) return;
+        const sd = await sr.json();
+        if (sd.status && sd.status !== 'running'){
+          clearInterval(resyncPoller); resyncPoller = null;
+          btn?.classList.remove('running');
+          if (txt){
+            if (sd.status === 'ok'){
+              txt.textContent = 're-sync complete · reload to see new content';
+            } else if (sd.status === 'session_expired'){
+              txt.textContent = 'lms session expired · click to re-authenticate';
+              btn?.addEventListener('click', () => { window.location.href = '/auth/login'; },
+                                     {once: true});
+            } else {
+              txt.textContent = `sync ${sd.status}`;
+            }
+          }
+          // Refresh dock + open view so the new chunks/concepts surface.
+          loadThreads();
+          const v = document.querySelector('.view.active');
+          const id = v?.dataset.view;
+          if (id === 'today') loadToday();
+          else if (id === 'reports') loadReports();
+        } else if (ticks >= 90){
+          clearInterval(resyncPoller); resyncPoller = null;
+          btn?.classList.remove('running');
+          if (txt) txt.textContent = 'sync still running · check back later';
+        }
+      }, 8000);
+    } catch (err){
+      const txt2 = document.getElementById('th-resync-text');
+      if (txt2) txt2.textContent = 'sync error · click to retry';
+      btn?.classList.remove('running');
+    }
+  }
+
+  async function refreshResyncStatus(){
+    const btn = document.getElementById('th-resync');
+    const txt = document.getElementById('th-resync-text');
+    try {
+      const r = await fetch('/api/sync/courses', {credentials: 'same-origin'});
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d.status === 'running'){
+        btn?.classList.add('running');
+        if (txt) txt.textContent = 'sync in progress…';
+      } else if (d.status === 'session_expired'){
+        if (txt) txt.textContent = 'lms session expired · click to re-authenticate';
+      } else if (d.status === 'ok' && d.finished_at){
+        // Show relative-time so the user knows freshness.
+        const dt = new Date(d.finished_at);
+        const mins = Math.max(0, Math.round((Date.now() - dt.getTime()) / 60000));
+        if (txt){
+          if (mins < 60) txt.textContent = `re-sync courses · last ran ${mins}m ago`;
+          else if (mins < 60 * 24) txt.textContent = `re-sync courses · last ran ${Math.round(mins/60)}h ago`;
+          else txt.textContent = 're-sync courses · last ran > 1d ago';
+        }
+      } else if (d.status === 'never'){
+        if (txt) txt.textContent = 're-sync courses · never run';
+      }
+    } catch {}
   }
 
   // ─────────── "+ new thread · ask anything" dock CTA ───────────
@@ -4344,8 +5053,22 @@
                   </a>`).join('')}</div>
                 <div class="enrich-frame">These resources cover multiple doors. Opening one teaches several headline ideas at once.</div>
               </div>` : ''}
-            <div class="ci-footnote">${esc((intel.footnote && Object.keys(intel.footnote).length) ? `I'm reading from ${intel.footnote.modules || 0} modules, ${intel.footnote.chunks || 0} indexed passages, ${intel.footnote.graded_items || 0} graded items.` : 'Nothing indexed for this course yet.')}</div>
+            ${(data.announcements || []).length ? `
+              <div class="concept-section">
+                <h5>// announcements from the professor (${(data.announcements || []).length})</h5>
+                <div style="display:flex; flex-direction:column; gap:6px;">${(data.announcements || []).slice(0, 12).map(a => {
+                  const when = a.posted_at ? new Date(a.posted_at).toLocaleDateString('en-US', {month:'short', day:'numeric'}) : '';
+                  return `<div class="wb-row">
+                    <span class="wb-date">${esc(when.toLowerCase())}</span>
+                    <span class="wb-title">${esc(a.title || '(announcement)')}</span>
+                    <span class="wb-tag">announce</span>
+                  </div>`;
+                }).join('')}</div>
+                <div class="enrich-frame">When a course hasn't posted modules or graded items yet, announcements are the live signal — read these to know what's actually happening in class.</div>
+              </div>` : ''}
+            <div class="ci-footnote">${esc((intel.footnote && Object.keys(intel.footnote).length) ? `I'm reading from ${intel.footnote.modules || 0} modules, ${intel.footnote.chunks || 0} indexed passages, ${intel.footnote.graded_items || 0} graded items` + ((data.announcements || []).length ? `, ${(data.announcements || []).length} announcements` : '') + '.' : 'Nothing indexed for this course yet.')}</div>
           </div>
+          <div class="col-resizer" data-resizer></div>
           <div class="chat-panel" id="cd-chat-panel">
             <div class="chat-head">
               <div class="ch-glyph">▣</div>
@@ -4474,6 +5197,7 @@
               <div class="nudge-row">${nudgesHtml}</div>
             </div>
           </div>
+          <div class="col-resizer" data-resizer></div>
           <div class="chat-panel" id="cn-chat-panel">
             <div class="chat-head">
               <div class="ch-glyph">○</div>
@@ -4597,6 +5321,13 @@
         loader = () => window.__syllabusAgent && window.__syllabusAgent.reload();
       } else if (threadId === 'today'){
         loader = loadToday;
+      } else if (threadId === 'reports'){
+        loader = loadReports;
+      } else if (threadId === 'week'){
+        // Orphaned legacy view — kept reachable for direct deep links
+        // (and the /api/week/_legacy rollback path) but not advertised
+        // from the dock.
+        loader = loadWeek;
       }
 
       views().forEach(v => v.classList.toggle('active', v.dataset.view === viewId));
@@ -4633,6 +5364,8 @@
     // bottom-of-dock "+ new thread" CTA. Idempotent — won't double-wire.
     wireTopLevelChat();
     wireNewThreadCta();
+    wireResyncCta();
+    wireChatResizers();
 
     // Default landing — already active in markup; just ensure tag is right.
     select('today');
@@ -4752,6 +5485,30 @@
                 title="syllabus pdf"></iframe>`;
     }
 
+    function renderIngestionPending(c, data){
+      // Semantic-layer rule: we never iframe the LMS. When a resource
+      // exists in the graph but has no chunks (and isn't a cached PDF),
+      // it means ingestion hasn't extracted the content yet. Tell the
+      // student honestly + give them a path to fix it.
+      const title = (c && c.title) || (data && data.title) || 'this resource';
+      const kind  = (data && data.kind) || (c && c.kind) || 'document';
+      return `
+        <div style="display:flex; flex-direction:column; gap:14px; padding:36px 24px; max-width:560px; margin:0 auto; align-items:flex-start;">
+          <div style="font-family:var(--mono); font-size:10px; letter-spacing:0.18em; color:var(--muted); text-transform:uppercase;">// ingestion pending</div>
+          <div style="font-family:var(--serif); font-style:italic; font-size:20px; line-height:1.4; color:var(--fg);">
+            <em>${esc(title)}</em> hasn't been ingested into Dio yet.
+          </div>
+          <div style="font-family:var(--body); font-size:13.5px; line-height:1.6; color:var(--fg-dim);">
+            We only show content from your indexed graph — never iframe external LMS pages. This ${esc(kind)} is in the catalog but its text isn't chunked yet.
+          </div>
+          <button type="button" class="rh-nav-btn" id="ingest-pending-resync"
+                  style="margin-top:6px; cursor:pointer;">↻ trigger re-sync</button>
+          <div style="font-family:var(--mono); font-size:10px; color:var(--muted); letter-spacing:0.06em;">
+            resource_id: ${esc((c && c.resource_id) || '?')}
+          </div>
+        </div>`;
+    }
+
     function renderTextAsPages(text){
       if (!text) return `<div class="em-loading" style="padding:48px 12px;">no extracted text yet — the chat falls back to on-the-fly PDF parse</div>`;
       // pypdf / pdfplumber sometimes emits per-token whitespace (each word
@@ -4796,35 +5553,110 @@
         []);
       chatInput.value = '';
 
-      // If the source is a real PDF, render the original via iframe so the
-      // student sees a proper PDF (zoom, page nav, text-select). Otherwise
-      // fall back to the cleaned-up extracted text.
-      if (isPdfResource(c)){
-        stage.innerHTML = renderPdfIframe(c.resource_id);
-        return;
-      }
+      // Reset enrichment until the fetch resolves so a previously-opened
+      // syllabus's chips don't linger.
+      const enrichHost = view.querySelector('#syl-enrich');
+      if (enrichHost){ enrichHost.hidden = true; enrichHost.innerHTML = ''; }
 
-      stage.innerHTML = `<div class="em-loading">loading text…</div>`;
+      // Whether or not we're going to render text inline, always fetch
+      // /text — that endpoint also carries the enrichment surfaces
+      // (concepts_in_syllabus, sister_materials, course_weak_grades).
+      const isPdf = isPdfResource(c);
+      if (isPdf){
+        stage.innerHTML = renderPdfIframe(c.resource_id);
+      } else {
+        stage.innerHTML = `<div class="em-loading">loading text…</div>`;
+      }
       try {
         const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/text',
                               {credentials:'same-origin'});
         if (r.ok){
           const data = await r.json();
-          // Backend might also detect PDF (render_mode==='pdf'); honour that
-          if (data.render_mode === 'pdf' || data.file_url){
-            stage.innerHTML = renderPdfIframe(c.resource_id);
-          } else if (data.render_mode === 'gdoc' || data.render_mode === 'external'){
-            const ext = data.external_url || c.url;
-            stage.innerHTML = `<iframe src="${esc(ext)}" style="width:100%;height:100%;border:0;background:#fff;" title="syllabus"></iframe>`;
-          } else {
-            stage.innerHTML = renderTextAsPages(data.text || '');
+          if (!isPdf){
+            // Semantic-layer rule: never iframe external URLs. We
+            // serve only what's in the database (chunked text or
+            // streamed bytes from our cache). Anything else =
+            // ingestion_pending — the student is told to re-sync, not
+            // pointed at the LMS.
+            if (data.render_mode === 'pdf' || data.file_url){
+              stage.innerHTML = renderPdfIframe(c.resource_id);
+            } else if (data.render_mode === 'text' && (data.text || '').length > 0){
+              stage.innerHTML = renderTextAsPages(data.text || '');
+            } else {
+              stage.innerHTML = renderIngestionPending(c, data);
+              const btn = stage.querySelector('#ingest-pending-resync');
+              if (btn){
+                btn.addEventListener('click', () => {
+                  triggerResync({source: 'syllabus-pending'});
+                  btn.disabled = true;
+                  btn.textContent = 're-sync queued · this view will refresh when chunks land';
+                });
+              }
+            }
           }
-        } else {
+          // ───────── Enrichment: concepts taught + sister materials + weak grades ─────────
+          // Same shape today/concept/course consume — chips, tiles, pills.
+          renderSyllabusEnrichment(enrichHost, data, c);
+        } else if (!isPdf){
           stage.innerHTML = `<div class="em-loading" style="color:var(--red);">text load failed (HTTP ${r.status}) — chat still works via on-the-fly PDF parse</div>`;
         }
       } catch (err){
-        stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+        if (!isPdf){
+          stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+        }
       }
+    }
+
+    function renderSyllabusEnrichment(host, data, c){
+      if (!host) return;
+      const concepts = data.concepts_in_syllabus || [];
+      const sisters  = data.sister_materials     || [];
+      const weak     = data.course_weak_grades   || [];
+      if (!concepts.length && !sisters.length && !weak.length){
+        host.hidden = true; host.innerHTML = ''; return;
+      }
+      const parts = [];
+      if (concepts.length){
+        const chips = concepts.map(k => `
+          <span class="cluster-chip${k.weak ? ' weak' : ''}" data-th-jump="${esc(k.thread_id)}">
+            ${esc(k.name)}<small>${k.mention_count} mentions</small>
+          </span>`).join('');
+        parts.push(`
+          <div class="enrich-block">
+            <h5>// concepts this document teaches</h5>
+            <div class="cluster-row">${chips}</div>
+          </div>`);
+      }
+      if (sisters.length){
+        const tiles = sisters.map(r => `
+          <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
+            <div class="mt-head">
+              <span class="mt-kind">${esc(r.kind || 'doc')}</span>
+              <span class="mt-chunks">${r.shared_concepts} shared · ${r.chunk_count} chunks</span>
+            </div>
+            <div class="mt-title">${esc(r.title)}</div>
+            <div class="mt-go">open →</div>
+          </a>`).join('');
+        parts.push(`
+          <div class="enrich-block">
+            <h5>// sister materials in this course</h5>
+            <div class="mat-tile-row">${tiles}</div>
+            <div class="enrich-frame">These cover the same concepts as <em>${esc(c.title)}</em>. If the syllabus is dense, start with one of these.</div>
+          </div>`);
+      }
+      if (weak.length){
+        const pills = weak.map(g => `
+          <span class="grade-pill gp-weak" title="${esc(g.item || '')}">${esc((g.pct == null ? '—' : g.pct + '%'))} · ${esc((g.item || '').slice(0, 32))}</span>
+        `).join('');
+        parts.push(`
+          <div class="enrich-block">
+            <h5>// grades on the line in this course</h5>
+            <div class="grade-pill-row">${pills}</div>
+            <div class="enrich-frame">These are below 80%. The syllabus says <em>what</em> the course expects — these say <em>where you're short</em>.</div>
+          </div>`);
+      }
+      host.innerHTML = parts.join('');
+      host.hidden = false;
     }
 
     function chatBubbleHtml(role, fromLabel, html, citations){

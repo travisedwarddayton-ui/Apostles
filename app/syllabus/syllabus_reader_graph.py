@@ -36,6 +36,10 @@ class SyllabusReaderState(TypedDict, total=False):
     chunks: list[str]
     full_text: str
     render_mode: str
+    # Enrichment — same shape today/course/concept consume.
+    concepts_in_syllabus: list[dict]
+    sister_materials: list[dict]
+    course_weak_grades: list[dict]
     payload: dict
     trace: list[dict]
 
@@ -145,6 +149,15 @@ async def load_chunks(state: SyllabusReaderState) -> dict:
 
 
 async def assemble(state: SyllabusReaderState) -> dict:
+    """Resolve how this syllabus will render. Semantic-layer rule (NO
+    external iframes — see feedback_semantic_layer_no_externals memory):
+    we serve only what's in the database. If chunks exist, reassemble
+    text. If the source is a cached PDF, stream the bytes we already
+    fetched. Otherwise emit `ingestion_pending` so the UI shows an
+    honest 'we don't have this yet, re-sync to ingest it' message
+    instead of iframing Google Docs / Brightspace / external sites.
+    Missing chunks = ingestion bug, not UX fallback.
+    """
     full_text = _join_chunks_dedupe_overlap(state.get("chunks") or [])
     meta = state.get("meta") or {}
     url = (meta.get("url") or "")
@@ -153,17 +166,81 @@ async def assemble(state: SyllabusReaderState) -> dict:
     if full_text:
         render_mode = "text"
     elif url_lower.endswith(".pdf") or file_type == "pdf":
+        # Streamed bytes from the cached file in our store — not external.
         render_mode = "pdf"
-    elif "docs.google.com/document" in url_lower or "docs.google.com/presentation" in url_lower:
-        render_mode = "gdoc"
-    elif url:
-        render_mode = "external"
     else:
-        render_mode = "empty"
+        # Used to be 'gdoc' / 'external' fallbacks that iframed the LMS
+        # URL. Removed: those linked outside Dio, violating the semantic
+        # -layer guarantee. Now: signal ingestion_pending so the UI can
+        # prompt a re-sync.
+        render_mode = "ingestion_pending"
     return {
         "full_text": full_text,
         "render_mode": render_mode,
         "trace": _trace("assemble", f"mode={render_mode} chars={len(full_text)}"),
+    }
+
+
+async def load_enrichment(state: SyllabusReaderState) -> dict:
+    """Three enrichment surfaces specific to a syllabus / material:
+
+      concepts_in_syllabus  — what this document teaches (chips)
+      sister_materials      — other resources in the course sharing
+                              at least one concept with this one
+      course_weak_grades    — items in this course where the student
+                              is bleeding points; honest signal even
+                              if the syllabus itself is "fine"
+
+    All three reuse shared helpers from app/concepts/enrichment.py so
+    the data shapes match today/concept/course views — same CSS
+    components render them identically across surfaces.
+    """
+    from app.concepts.enrichment import (
+        concepts_in_resource, sister_materials_of, weak_grades_in_course,
+    )
+    if not state.get("meta"):
+        return {"concepts_in_syllabus": [], "sister_materials": [],
+                "course_weak_grades": [],
+                "trace": _trace("load_enrichment", "skip — no meta")}
+
+    email = state["student_email"]
+    rid = state["resource_id"]
+    # Resolve course lms_id for this resource so the weak-grade scan
+    # targets the right course. Pulled fresh because the meta dict
+    # from /text returns `course_code` not the lms_id.
+    graph = get_student_graph(email)
+    course_lms_id = None
+    try:
+        c_res = graph.query(
+            """
+            MATCH (c:LMSCourse {student_email: $email})
+                  -[:HAS_MODULE*1..3]->(:LMSModule)-[:HAS_ITEM]->(r:LMSResource)
+            WHERE coalesce(r.resource_id, r.id) = $rid
+            RETURN c.lms_id LIMIT 1
+            """,
+            {"email": email, "rid": rid},
+        )
+        if c_res.result_set:
+            course_lms_id = c_res.result_set[0][0]
+    except Exception as e:
+        logger.debug("syllabus enrichment course lookup: %s", e)
+
+    concepts = await concepts_in_resource(
+        student_email=email, resource_id=rid, course_lms_id=course_lms_id,
+    )
+    sisters = await sister_materials_of(
+        student_email=email, resource_id=rid, course_lms_id=course_lms_id,
+    )
+    weak = await weak_grades_in_course(
+        student_email=email, course_lms_id=course_lms_id,
+    ) if course_lms_id else []
+
+    return {
+        "concepts_in_syllabus": concepts,
+        "sister_materials": sisters,
+        "course_weak_grades": weak,
+        "trace": _trace("load_enrichment",
+                        f"concepts={len(concepts)} sisters={len(sisters)} weak={len(weak)}"),
     }
 
 
@@ -183,12 +260,19 @@ async def emit(state: SyllabusReaderState) -> dict:
             "course_code":  meta.get("course_code")  or meta.get("c.code"),
             "file_type": meta.get("file_type"),
             "kind": meta.get("kind"),
-            "external_url": meta.get("url") or "",
+            # Intentionally NOT exposing the LMS URL in the payload —
+            # serving it tempts callers to iframe externally, which
+            # violates the semantic-layer rule. The graph still has it
+            # internally for re-ingestion; the frontend doesn't need it.
             "render_mode": render_mode,
             "file_url": f"/api/syllabus/{rid}/file" if render_mode == "pdf" else None,
             "text": full_text,
             "chunk_count": len(state.get("chunks") or []),
             "char_count": len(full_text),
+            # Enrichment surfaces — same data shapes as today / concept / course
+            "concepts_in_syllabus": state.get("concepts_in_syllabus") or [],
+            "sister_materials":     state.get("sister_materials") or [],
+            "course_weak_grades":   state.get("course_weak_grades") or [],
         },
         "trace": _trace("emit", "ok"),
     }
@@ -196,15 +280,17 @@ async def emit(state: SyllabusReaderState) -> dict:
 
 def build_syllabus_reader_graph(checkpointer=None):
     g = StateGraph(SyllabusReaderState)
-    g.add_node("load_meta",   load_meta)
-    g.add_node("load_chunks", load_chunks)
-    g.add_node("assemble",    assemble)
-    g.add_node("emit",        emit)
+    g.add_node("load_meta",       load_meta)
+    g.add_node("load_chunks",     load_chunks)
+    g.add_node("assemble",        assemble)
+    g.add_node("load_enrichment", load_enrichment)
+    g.add_node("emit",            emit)
     g.add_edge(START, "load_meta")
-    g.add_edge("load_meta",   "load_chunks")
-    g.add_edge("load_chunks", "assemble")
-    g.add_edge("assemble",    "emit")
-    g.add_edge("emit",        END)
+    g.add_edge("load_meta",       "load_chunks")
+    g.add_edge("load_chunks",     "assemble")
+    g.add_edge("assemble",        "load_enrichment")
+    g.add_edge("load_enrichment", "emit")
+    g.add_edge("emit",            END)
     return g.compile(checkpointer=checkpointer) if checkpointer is not None else g.compile()
 
 

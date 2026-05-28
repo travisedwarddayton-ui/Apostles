@@ -48,6 +48,12 @@ class WeekState(TypedDict, total=False):
     active_term_prefixes: list[str]
     events: list[dict]
     assessments: list[dict]
+    # Enrichment — picked from the week's due assessments + active-term
+    # concept signal, then the same shared helpers as today/concept/course.
+    week_headline: Optional[dict]
+    grade_signals: list[dict]
+    learning_resources: list[dict]
+    related_concepts: list[dict]
     summary: str
     brief: dict
     trace: list[dict]
@@ -87,7 +93,13 @@ async def load_context(state: WeekState) -> dict:
 
 
 async def load_week_events(state: WeekState) -> dict:
-    """Class meetings + LMS calendar events in the Mon-Sun window."""
+    """Real class meetings in the Mon-Sun window.
+
+    Filters to LMSCalendarEvent rows where start < end — i.e. events
+    with actual duration. Point-in-time rows (start == end) are
+    deadline-shaped and handled by load_week_assessments instead, so
+    the calendar grid and the assignment-deadline list always agree.
+    """
     email = state["student_email"]
     start = state["week_start_iso"]
     end_excl = (
@@ -101,6 +113,7 @@ async def load_week_events(state: WeekState) -> dict:
             """
             MATCH (c:LMSCourse)-[:HAS_CALENDAR_EVENT|HAS_MODULE*0..1]->(e:LMSCalendarEvent)
             WHERE e.start >= $start AND e.start < $end
+              AND e.end IS NOT NULL AND e.start < e.end
             RETURN e.start, e.end, e.title, e.location, c.code, c.title
             ORDER BY e.start ASC
             """,
@@ -115,7 +128,6 @@ async def load_week_events(state: WeekState) -> dict:
                 hour = t.hour + t.minute / 60.0
             except Exception:
                 day_of_week, hour = 0, 9.0
-            # Duration: default 75 min for class events when end missing.
             try:
                 te = datetime.fromisoformat(str(en).replace("Z", "+00:00"))
                 dur_h = max(0.25, (te - t).total_seconds() / 3600.0)
@@ -131,12 +143,23 @@ async def load_week_events(state: WeekState) -> dict:
             })
     except Exception as e:
         logger.debug("week events lookup failed: %s", e)
-    return {"events": rows, "trace": _trace("load_week_events", f"{len(rows)} events")}
+    return {"events": rows, "trace": _trace("load_week_events", f"{len(rows)} class meetings")}
 
 
 async def load_week_assessments(state: WeekState) -> dict:
-    """Assignment due dates that land in the week — call them out as
-    exam/submit blocks so the week view colours them differently."""
+    """Every deadline that lands in the week, from BOTH sources:
+
+      • LMSAssignment.due_date — the canonical assignment record
+      • LMSCalendarEvent where start == end — deadline-shaped calendar
+        rows the LMS publishes alongside the assignment
+
+    Some LMS ingests duplicate every assignment as a point-in-time
+    calendar event with the same title + due timestamp. To keep the
+    calendar grid and the assignment-deadline list consistent, we
+    union both sources and dedupe by (course-code, day, title-lower).
+    All rows are returned as submit-kind blocks so the grid colours
+    them as deadlines and the deadlines strip lists the same ones.
+    """
     email = state["student_email"]
     start = state["week_start_iso"]
     end_excl = (
@@ -145,6 +168,30 @@ async def load_week_assessments(state: WeekState) -> dict:
     graph = get_student_graph(email)
 
     rows: list[dict] = []
+    seen: set[tuple[str, int, str]] = set()
+
+    def _push(title: str | None, code: str | None, due_str: str | None):
+        if not due_str:
+            return
+        try:
+            t = datetime.fromisoformat(due_str.replace("Z", "+00:00"))
+            day = t.weekday()
+            hour = t.hour + t.minute / 60.0
+        except Exception:
+            return
+        key = ((code or "").lower(), day, (title or "").strip().lower())
+        if key in seen:
+            return
+        seen.add(key)
+        rows.append({
+            "day": day,
+            "start_h": round(max(0.0, hour - 0.5), 2),
+            "end_h": round(hour, 2),
+            "label": f"due · {(code or '').lower()}",
+            "sub": (title or "").strip(),
+            "kind": "submit",
+        })
+
     try:
         res = graph.query(
             """
@@ -155,26 +202,195 @@ async def load_week_assessments(state: WeekState) -> dict:
             """,
             {"start": start, "end": end_excl},
         )
-        for row in res.result_set:
-            atitle, code, due = row
-            d_str = str(due) or ""
-            try:
-                t = datetime.fromisoformat(d_str.replace("Z", "+00:00"))
-                day = t.weekday()
-                hour = t.hour + t.minute / 60.0
-            except Exception:
-                day, hour = 0, 23.5
-            rows.append({
-                "day": day,
-                "start_h": round(hour - 0.5, 2),
-                "end_h": round(hour, 2),
-                "label": f"due · {(code or '').lower()}",
-                "sub": atitle,
-                "kind": "submit",
-            })
+        for atitle, code, due in res.result_set:
+            _push(atitle, code, str(due) if due else None)
     except Exception as e:
-        logger.debug("week assessment lookup failed: %s", e)
-    return {"assessments": rows, "trace": _trace("load_week_assessments", f"{len(rows)} due")}
+        logger.debug("week assignment lookup failed: %s", e)
+
+    # Pull deadline-shaped calendar events (start == end) from the same
+    # window so any deadline the LMS only published as a calendar entry
+    # still appears on the grid + deadlines strip.
+    try:
+        res = graph.query(
+            """
+            MATCH (c:LMSCourse)-[:HAS_CALENDAR_EVENT|HAS_MODULE*0..1]->(e:LMSCalendarEvent)
+            WHERE e.start >= $start AND e.start < $end
+              AND (e.end IS NULL OR e.start = e.end)
+            RETURN e.title, c.code, e.start
+            ORDER BY e.start ASC
+            """,
+            {"start": start, "end": end_excl},
+        )
+        for etitle, code, when in res.result_set:
+            _push(etitle, code, str(when) if when else None)
+    except Exception as e:
+        logger.debug("week calendar-deadline lookup failed: %s", e)
+
+    return {"assessments": rows,
+            "trace": _trace("load_week_assessments", f"{len(rows)} unique deadlines")}
+
+
+async def pick_week_headline(state: WeekState) -> dict:
+    """Pick the concept to anchor the week around.
+
+    Strategy:
+      1. If there's at least one assessment due this week, narrow to
+         the courses of those assessments — that's the work the
+         student CAN'T defer — and pick the highest-yield concept in
+         that course set.
+      2. Otherwise, fall back to active-term concepts course-wide.
+
+    Inline scoring (mirrors today's _score_concept rule):
+        score = mention_count + resource_breadth
+                + 3 if there's a weak grade matching the seed
+                + 2 if any grade matches the seed
+    Self-contained so the week graph doesn't depend on today_graph's
+    internals — both files implement the same rule, in case today's
+    refactors again.
+    """
+    email = state["student_email"]
+    graph = get_student_graph(email)
+    assessments = state.get("assessments") or []
+    prefixes = state.get("active_term_prefixes") or []
+
+    course_ids: list[str] = []
+    if assessments:
+        try:
+            start = state["week_start_iso"]
+            end_excl = (datetime.fromisoformat(state["week_end_iso"]).date()
+                        + timedelta(days=1)).isoformat()
+            r = graph.query(
+                """
+                MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+                WHERE a.due_date >= $start AND a.due_date < $end
+                RETURN DISTINCT c.lms_id
+                """,
+                {"start": start, "end": end_excl},
+            )
+            course_ids = [row[0] for row in r.result_set if row[0]]
+        except Exception as e:
+            logger.debug("week course scope: %s", e)
+
+    # Pull candidate concepts. If we have course_ids from this week's
+    # assessments, narrow to those — otherwise fall back to all concepts
+    # in active-term courses.
+    try:
+        if course_ids:
+            rows = graph.query(
+                """
+                MATCH (k:LMSConcept) WHERE k.course_lms_id IN $cids
+                OPTIONAL MATCH (r:LMSResource)-[:MENTIONS]->(k)
+                WITH k, count(DISTINCT r) AS breadth
+                OPTIONAL MATCH (c:LMSCourse) WHERE c.lms_id = k.course_lms_id
+                RETURN k.name, k.name_key, k.description, k.course_lms_id,
+                       coalesce(k.mention_count, 0) AS mc, breadth, c.code
+                """,
+                {"cids": course_ids},
+            )
+        else:
+            rows = graph.query(
+                """
+                MATCH (k:LMSConcept)
+                OPTIONAL MATCH (r:LMSResource)-[:MENTIONS]->(k)
+                WITH k, count(DISTINCT r) AS breadth
+                OPTIONAL MATCH (c:LMSCourse) WHERE c.lms_id = k.course_lms_id
+                RETURN k.name, k.name_key, k.description, k.course_lms_id,
+                       coalesce(k.mention_count, 0) AS mc, breadth, c.code
+                """,
+                {},
+            )
+    except Exception as e:
+        logger.debug("week candidates: %s", e)
+        return {"week_headline": None,
+                "trace": _trace("pick_week_headline", "query failed")}
+
+    scored: list[dict] = []
+    for row in rows.result_set:
+        name, key, desc, course_lms_id, mc, breadth, c_code = row
+        if not name or not key:
+            continue
+        # Active-term gate applies only in the fall-back (no assessments)
+        # path — when an assessment is due THIS week, the term filter
+        # is implied by the assessment.
+        if not course_ids:
+            c_up = (c_code or "").upper()
+            if prefixes and not any(c_up.startswith(p) for p in prefixes):
+                continue
+        # Weak signal
+        is_weak = False
+        has_grade = False
+        try:
+            seed = (name or "").split()[0]
+            if seed and course_lms_id:
+                g = graph.query(
+                    """
+                    MATCH (c:LMSCourse {lms_id: $cid})-[:HAS_GRADE]->(g:LMSGrade)
+                    WHERE toLower(coalesce(g.item_name, "")) CONTAINS toLower($seed)
+                    RETURN count(g),
+                           sum(CASE WHEN g.points_possible IS NOT NULL
+                                    AND toFloat(g.points_earned) / toFloat(g.points_possible) < 0.8
+                                    THEN 1 ELSE 0 END)
+                    """,
+                    {"cid": course_lms_id, "seed": seed},
+                )
+                if g.result_set:
+                    total, weak_n = g.result_set[0]
+                    has_grade = (int(total or 0) > 0)
+                    is_weak = (int(weak_n or 0) > 0)
+        except Exception:
+            pass
+        score = int(mc or 0) + int(breadth or 0)
+        if is_weak:
+            score += 3
+        elif has_grade:
+            score += 2
+        scored.append({
+            "name": name, "key": key,
+            "tagline": (desc or "").strip(),
+            "course_lms_id": course_lms_id,
+            "score": score, "weak": is_weak,
+            "has_assessment": has_grade or bool(course_ids),
+        })
+    scored.sort(key=lambda c: c["score"], reverse=True)
+    head = scored[0] if scored else None
+    return {"week_headline": head,
+            "trace": _trace("pick_week_headline",
+                            f"{(head or {}).get('name')} (pool={len(scored)})")}
+
+
+async def enrich_headline(state: WeekState) -> dict:
+    """Run the shared enrichment helpers against the week's headline.
+    Identical shape to today's enrichment — same CSS components render
+    grade pills + material tiles + cluster chips on the week view."""
+    from app.concepts.enrichment import (
+        grade_signals_for_concept,
+        learning_resources_for_concept,
+        related_concepts_of,
+    )
+    hc = state.get("week_headline") or {}
+    if not hc.get("key"):
+        return {"grade_signals": [], "learning_resources": [],
+                "related_concepts": [],
+                "trace": _trace("enrich_headline", "skip — no headline")}
+    student_email = state["student_email"]
+    grades = await grade_signals_for_concept(
+        student_email=student_email,
+        concept_name=hc.get("name") or "",
+        course_lms_id=hc.get("course_lms_id"),
+    )
+    mats = await learning_resources_for_concept(
+        student_email=student_email, concept_key=hc["key"],
+    )
+    rel = await related_concepts_of(
+        student_email=student_email, concept_key=hc["key"],
+    )
+    return {
+        "grade_signals": grades,
+        "learning_resources": mats,
+        "related_concepts": rel,
+        "trace": _trace("enrich_headline",
+                        f"grades={len(grades)} mats={len(mats)} rel={len(rel)}"),
+    }
 
 
 async def compose_week(state: WeekState) -> dict:
@@ -223,6 +439,11 @@ async def compose_week(state: WeekState) -> dict:
                 "classes": n_events - n_assess,
                 "assessments": n_assess,
             },
+            # Enrichment — same shape today/concept/course consume
+            "headline_concept":    state.get("week_headline"),
+            "grade_signals":       state.get("grade_signals") or [],
+            "learning_resources":  state.get("learning_resources") or [],
+            "related_concepts":    state.get("related_concepts") or [],
         },
         "trace": _trace("compose_week", f"summary chars={len(summary)}"),
     }
@@ -236,11 +457,17 @@ def build_week_graph(checkpointer=None):
     g.add_node("load_context",          load_context)
     g.add_node("load_week_events",      load_week_events)
     g.add_node("load_week_assessments", load_week_assessments)
+    g.add_node("pick_week_headline",    pick_week_headline)
+    g.add_node("enrich_headline",       enrich_headline)
     g.add_node("compose_week",          compose_week)
     g.add_edge(START, "load_context")
     g.add_edge("load_context",          "load_week_events")
     g.add_edge("load_week_events",      "load_week_assessments")
-    g.add_edge("load_week_assessments", "compose_week")
+    # Headline pick needs assessments first so the course-scope filter
+    # has something to anchor on.
+    g.add_edge("load_week_assessments", "pick_week_headline")
+    g.add_edge("pick_week_headline",    "enrich_headline")
+    g.add_edge("enrich_headline",       "compose_week")
     g.add_edge("compose_week",          END)
     return g.compile(checkpointer=checkpointer) if checkpointer is not None else g.compile()
 
