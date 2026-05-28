@@ -36,6 +36,12 @@ from typing import Annotated, TypedDict
 from langgraph.constants import Send
 from langgraph.graph import END, START, StateGraph
 
+from app.graph.agent_projection import (
+    ProjectionRecord,
+    project_batch,
+    text_for_class_meeting,
+    text_for_syllabus_event,
+)
 from app.neo4j_driver import get_student_graph
 
 from .dedup import (
@@ -143,12 +149,53 @@ async def process_syllabus(send_state: dict) -> dict:
             "errors": [f"extract: {e!r}"],
         }]}
 
-    # Write
+    # Write source nodes (SyllabusClassMeeting, SyllabusEvent) + capture
+    # the ids we successfully wrote so we can project each one as an
+    # agent-visible :LMSChunk.
     course_code = (cal.course_code or syl.get("course_code_hint") or "").strip()
     written = await asyncio.to_thread(
         _write_calendar, email, rid, course_code,
         syl.get("course_lms_id") or "", cal,
     )
+
+    # Universal projection contract — embed every structured node we just
+    # wrote so the chat agents can find them via semantic retrieval.
+    # See app/graph/agent_projection.py.
+    try:
+        graph = get_student_graph(email)
+        records: list[ProjectionRecord] = []
+        for m, mid in written.get("meeting_ids", []):
+            records.append(ProjectionRecord(
+                source_kind="syllabus_class_meeting",
+                source_node_label="SyllabusClassMeeting",
+                source_node_key_prop="meeting_id",
+                source_node_id=mid,
+                text=text_for_class_meeting(
+                    course_code=course_code,
+                    section=m.section,
+                    weekdays=list(m.weekdays),
+                    start_time=m.start_time, end_time=m.end_time,
+                    room=m.room, instructor=m.instructor,
+                ),
+            ))
+        for ev, eid in written.get("event_ids", []):
+            records.append(ProjectionRecord(
+                source_kind="syllabus_event",
+                source_node_label="SyllabusEvent",
+                source_node_key_prop="event_id",
+                source_node_id=eid,
+                text=text_for_syllabus_event(
+                    course_code=course_code, date_iso=ev.date,
+                    kind=ev.kind, title=ev.title, section=ev.section,
+                ),
+            ))
+        if records:
+            projected = await project_batch(graph, student_email=email,
+                                            records=records)
+            logger.info("[scp:%s] %s: projected %d/%d chunks",
+                        email, rid[:30], projected, len(records))
+    except Exception as e:
+        logger.warning("[scp:%s] projection step failed: %s", email, e)
 
     # Tombstone
     try:
@@ -225,6 +272,11 @@ def _write_calendar(
     now = datetime.now(timezone.utc).isoformat()
     meetings_n = 0
     events_n = 0
+    # Capture (model, id) tuples for the projection step.  Only ids the
+    # write actually landed are returned so projection doesn't try to
+    # link to a node that doesn't exist.
+    meeting_ids: list[tuple[RecurringMeeting, str]] = []
+    event_ids: list[tuple[SyllabusEvent, str]] = []
 
     for m in cal.recurring_meetings:
         mid = _meeting_id(syllabus_rid, m)
@@ -263,6 +315,7 @@ def _write_calendar(
                     {"email": student_email, "cid": course_lms_id, "mid": mid},
                 )
             meetings_n += 1
+            meeting_ids.append((m, mid))
         except Exception as e:
             logger.warning("[scp:%s] meeting write failed: %s",
                            student_email, e)
@@ -300,11 +353,15 @@ def _write_calendar(
                     {"email": student_email, "cid": course_lms_id, "eid": eid},
                 )
             events_n += 1
+            event_ids.append((ev, eid))
         except Exception as e:
             logger.warning("[scp:%s] event write failed: %s",
                            student_email, e)
 
-    return {"meetings": meetings_n, "events": events_n}
+    return {
+        "meetings": meetings_n, "events": events_n,
+        "meeting_ids": meeting_ids, "event_ids": event_ids,
+    }
 
 
 # ── Compile ────────────────────────────────────────────────────────────
