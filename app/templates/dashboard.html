@@ -4137,9 +4137,14 @@
       el.classList.add('open');
       setTimeout(() => el.querySelector('.mat-modal-input').focus(), 80);
 
+      // PDF Open Parameters: #view=FitH tells the browser PDF viewer to
+      // fit the page to the iframe's width (otherwise its default leaves
+      // grey margins around the page → the small-PDF complaint).
+      const pdfSrc = `/api/syllabus/${encodeURIComponent(item.lms_id)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
+
       // Pick the right viewer: real PDF iframe when possible, otherwise text
       if (isPdfResource(item)){
-        stage.innerHTML = `<iframe src="/api/syllabus/${encodeURIComponent(item.lms_id)}/file"
+        stage.innerHTML = `<iframe src="${pdfSrc}"
           style="width:100%;height:100%;border:0;background:#fff;display:block;"
           title="${esc(item.title || 'document')}"></iframe>`;
       } else {
@@ -4149,7 +4154,7 @@
           if (r.ok){
             const d = await r.json();
             if (d.render_mode === 'pdf' || d.file_url){
-              stage.innerHTML = `<iframe src="/api/syllabus/${encodeURIComponent(item.lms_id)}/file"
+              stage.innerHTML = `<iframe src="${pdfSrc}"
                 style="width:100%;height:100%;border:0;background:#fff;display:block;"
                 title="${esc(item.title || 'document')}"></iframe>`;
             } else if (d.render_mode === 'gdoc' || d.render_mode === 'external'){
@@ -4319,12 +4324,21 @@
       return ft === 'pdf' || url.endsWith('.pdf') || title.endsWith('.pdf') || url.includes('.pdf?');
     }
 
+    function pdfViewerSrc(resourceId){
+      // PDF Open Parameters (PDF spec + Chrome extensions) — tell the
+      // browser's PDF viewer to fit the page to the iframe's WIDTH
+      // (otherwise default is "fit-page" which leaves grey margin on
+      // wide iframes), keep the toolbar so page nav works, and start
+      // on page 1.
+      return `/api/syllabus/${encodeURIComponent(resourceId)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
+    }
+
     function renderPdfIframe(resourceId){
       // The /api/syllabus/{rid}/file endpoint streams the raw PDF bytes,
       // authenticated via the student's PortalSession cookies. The browser
       // renders the actual PDF — page nav, text selection, zoom, search —
       // instead of the broken per-token text reassembly.
-      return `<iframe src="/api/syllabus/${encodeURIComponent(resourceId)}/file"
+      return `<iframe src="${pdfViewerSrc(resourceId)}"
                 style="width:100%;height:100%;border:0;background:#fff;display:block;"
                 title="syllabus pdf"></iframe>`;
     }
@@ -4985,12 +4999,29 @@
   }
   .view[data-view="syllabus"] .pdf-chat{
     flex: 1; min-height: 0;
-    /* Inside the syllabus tab the workbench dock already eats some
-       viewport width, so we use a 5:4 ratio of the *available* area
-       rather than absolute viewport units (which would overflow).
-       Roughly matches the 50/40 viewport split the user asked for
-       once you subtract the workbench column. */
-    grid-template-columns: 5fr 4fr;
+    /* 50vw PDF + 40% of available (chat). The screens region is
+       (viewport − 232px workbench), so 50vw leaves enough for the
+       chat column on any common laptop monitor (≥1024px wide). */
+    grid-template-columns: 50vw 1fr;
+  }
+  /* Override the global .pdf-stage padding+centering — that's what was
+     squeezing the iframe into a narrow centered block with grey
+     diagonal margins around it. Iframe should fill the full stage. */
+  .view[data-view="syllabus"] .pdf-stage{
+    padding: 0;
+    align-items: stretch;
+    gap: 0;
+    background: var(--bg-2);
+  }
+  .view[data-view="syllabus"] .pdf-stage > iframe{
+    flex: 1; width: 100%; height: 100%; border: 0;
+    background: #fff; display: block;
+  }
+  /* When we fall back to the extracted-text card, keep some breathing
+     room but don't waste the whole iframe area. */
+  .view[data-view="syllabus"] .pdf-stage:has(> .pdf-page){
+    padding: 22px 28px;
+    align-items: center;
   }
   .view[data-view="syllabus"] .pdf-viewer{
     min-height: 0;
