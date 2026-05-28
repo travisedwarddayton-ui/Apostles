@@ -1905,15 +1905,37 @@
     min-height: 0;
     overflow: auto;
   }
-  .syl-main .syl-enrich{
-    flex: 0 0 auto;
-    border-top: 1px solid var(--rule);
-  }
-
-  /* full-bleed body for syllabus: PDF uses the whole viewport, chat is a right rail */
+  /* full-bleed body for syllabus: 50/50 PDF + chat. Resizer can still drag.
+     --chat-w drives the grid track; default to 50% so the panels are equal. */
   .view[data-view="syllabus"] > .view-body{
     padding: 0;
     gap: 0;
+  }
+  .view[data-view="syllabus"] .syl-wrap{
+    --chat-w: 50%;
+    grid-template-columns: minmax(0, 1fr) 6px minmax(0, var(--chat-w));
+  }
+  .view[data-view="syllabus"] .pdf-stage{
+    /* Hosts the pdf.js canvas stage — let the inner .pdfjs-stage scroll. */
+    background: var(--bg-2);
+    padding: 0;
+    align-items: stretch;
+    overflow: hidden;
+  }
+  .pdfjs-stage{
+    width: 100%; height: 100%;
+    overflow: auto;
+    padding: 8px;
+    display: flex; flex-direction: column;
+    align-items: center; gap: 10px;
+    background: var(--bg-2);
+  }
+  .pdfjs-page{
+    display: block;
+    max-width: 100%;
+    height: auto;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.18);
   }
   .view[data-view="syllabus"] .pdf-viewer{ border-top: none; border-bottom: none; border-left: none; }
   .view[data-view="syllabus"] .chat-panel{ border-top: none; border-right: none; border-bottom: none; border-left: 1px solid var(--line); }
@@ -3167,7 +3189,6 @@
 
   /* enrichment — grades on the line + materials + cluster concepts */
   .today-enrich{ display: flex; flex-direction: column; gap: 22px; }
-  .syl-enrich,
   .week-enrich{
     display: flex; flex-direction: column; gap: 18px;
     padding: 14px 18px 4px 18px;
@@ -4142,42 +4163,16 @@
 
       <!-- ============== SYLLABUS (populated dynamically) ============== -->
       <div class="view" data-view="syllabus" data-screen-label="syllabus">
-        <div class="engage" id="syl-engage">
-          <div class="engage-glyph">&#9776;</div>
-          <div class="engage-meta">
-            <div class="engage-name" id="syl-engage-name">syllabus</div>
-            <div class="engage-action" id="syl-engage-action">grounded chat against your real syllabi · loading…</div>
-          </div>
-        </div>
         <div class="view-body">
-          <!-- Same pattern as ci-wrap / today-wrap / reports-wrap:
-               full-width main column + col-resizer + chat-panel. -->
           <div class="syl-wrap" id="syl-pdf-chat" hidden>
             <div class="syl-main">
-              <div class="pdf-chrome">
-                <span class="pdf-file" id="syl-pdf-file"><b>&#9783;</b> …</span>
-                <div class="pdf-pages" id="syl-pdf-pages"><span id="syl-chunks">…</span></div>
-              </div>
               <div class="pdf-stage" id="syl-pdf-stage">
-                <div class="em-loading">loading syllabus text…</div>
+                <div class="em-loading">loading syllabus…</div>
               </div>
-              <section id="syl-enrich" class="syl-enrich" hidden></section>
             </div>
             <div class="col-resizer" data-resizer></div>
             <div class="chat-panel">
-              <div class="chat-head">
-                <div class="ch-glyph">&#9776;</div>
-                <div class="ch-name"><span id="syl-chat-course">syllabus</span><small id="syl-chat-sub">grounded in your document</small></div>
-                <div class="ch-status">&#9656; live</div>
-              </div>
               <div class="chat-body" id="syl-chat-body"></div>
-              <div class="chat-suggest" id="syl-chat-suggest">
-                <span class="cs-label">// suggested follow-ups</span>
-                <span class="cs" data-syl-cs>what's the grading breakdown?</span>
-                <span class="cs" data-syl-cs>when are the exams?</span>
-                <span class="cs" data-syl-cs>what books or readings are required?</span>
-                <span class="cs" data-syl-cs>what's the attendance / late policy?</span>
-              </div>
               <form class="chat-input-bar" id="syl-chat-form" style="cursor:text;">
                 <span class="cib-prompt">&gt;</span>
                 <input id="syl-chat-input" type="text" placeholder="ask anything about this syllabus" autocomplete="off"
@@ -4221,6 +4216,7 @@
 
 </div>
 
+<script src="/static/pdfjs.min.js"></script>
 <script>
   // theme toggle
   (function(){
@@ -5845,12 +5841,7 @@
     const pdfChat       = view.querySelector('#syl-pdf-chat');
     const emptyEl       = view.querySelector('#syl-empty');
     const stage         = view.querySelector('#syl-pdf-stage');
-    const fileLabel     = view.querySelector('#syl-pdf-file');
-    const chunksLabel   = view.querySelector('#syl-chunks');
-    const engageAction  = view.querySelector('#syl-engage-action');
     const chatBody      = view.querySelector('#syl-chat-body');
-    const chatCourse    = view.querySelector('#syl-chat-course');
-    const chatSub       = view.querySelector('#syl-chat-sub');
     const chatForm      = view.querySelector('#syl-chat-form');
     const chatInput     = view.querySelector('#syl-chat-input');
 
@@ -5887,14 +5878,15 @@
         if (cards.length === 0){
           pdfChat.hidden = true;
           emptyEl.hidden = false;
-          engageAction.textContent = 'no syllabi ingested yet — run a brightspace sync';
           return;
         }
         const pre = (window.dio && window.dio.preselectSyllabus);
         const target = (pre && cards.find(c => c.resource_id === pre)) || cards[0];
         await openSyllabus(target);
       } catch (err){
-        engageAction.textContent = `load failed: ${err.message || err}`;
+        console.error('[syllabus] load failed:', err);
+        pdfChat.hidden = true;
+        emptyEl.hidden = false;
       }
     }
 
@@ -5905,68 +5897,64 @@
       return ft === 'pdf' || url.endsWith('.pdf') || title.endsWith('.pdf') || url.includes('.pdf?');
     }
 
-    function pdfViewerSrc(resourceId){
-      // PDF Open Parameters (PDF spec + Chrome extensions) — tell the
-      // browser's PDF viewer to fit the page to the iframe's WIDTH
-      // (otherwise default is "fit-page" which leaves grey margin on
-      // wide iframes), keep the toolbar so page nav works, and start
-      // on page 1.
-      return `/api/syllabus/${encodeURIComponent(resourceId)}/file#view=FitH&toolbar=1&navpanes=0&page=1`;
-    }
-
+    // Render the PDF via pdf.js to canvases inside the stage. We can't use
+    // a browser-native PDF iframe here — Brave Shields blocks them with a
+    // "page has been blocked" overlay, and Firefox/Chrome behaviour
+    // diverges enough that an iframe path is fragile. pdf.js is plain JS,
+    // works everywhere, and bypasses the browser PDF plugin entirely.
     function renderPdfIframe(resourceId){
-      // The /api/syllabus/{rid}/file endpoint streams the raw PDF bytes,
-      // authenticated via the student's PortalSession cookies. The browser
-      // renders the actual PDF — page nav, text selection, zoom, search —
-      // instead of the broken per-token text reassembly.
-      //
-      // sandbox: forbid top-level navigation so an embedded PDF hyperlink
-      // (professor's website, brightspace.nyu.edu/d2l/...) can't replace
-      // the parent frame and "take the student out of Dio". allow-scripts
-      // is required for PDF.js; allow-same-origin is required for the
-      // toolbar/zoom controls to work against /api/syllabus/{rid}/file.
-      // referrerpolicy=no-referrer keeps internal Dio paths out of any
-      // request the iframe makes.
-      //
-      // Pre-flight HEAD/GET check: if the /file endpoint can't serve a
-      // PDF right now (LMS session expired → 502, resource missing →
-      // 404), surface the ingestion-pending panel instead of an iframe
-      // showing the SSO login page or a browser error glyph.
-      const probeId = 'pdf-probe-' + Math.random().toString(36).slice(2);
-      // Pre-flight the file endpoint; if it returns 502 (LMS session
-      // expired → SSO HTML) or 404 (no cached bytes + no URL), swap
-      // the iframe for the ingestion-pending panel rather than letting
-      // the iframe render an SSO login page.
+      const stageId = 'pdfjs-stage-' + Math.random().toString(36).slice(2);
+      const fileUrl = '/api/syllabus/' + encodeURIComponent(resourceId) + '/file';
       setTimeout(async () => {
+        const host = document.getElementById(stageId);
+        if (!host) return;
         try {
-          const r = await fetch('/api/syllabus/' + encodeURIComponent(resourceId) + '/file',
-                                {credentials: 'same-origin'});
-          // 200 + non-PDF content-type is also bad (HTML smuggled past
-          // the backend sniff). Reject anything that isn't application/pdf.
-          const ct = (r.headers.get('content-type') || '').toLowerCase();
-          const bad = !r.ok || !ct.includes('pdf');
-          if (bad){
-            const host = document.getElementById(probeId);
-            if (host && host.parentElement){
-              host.parentElement.innerHTML = renderIngestionPending(
-                {resource_id: resourceId, title: 'this syllabus'},
-                {kind: 'PDF', render_mode: 'ingestion_pending'},
-              );
-              const btn = host.parentElement.querySelector('#ingest-pending-resync');
-              if (btn) btn.addEventListener('click', () => {
-                triggerResync({source: 'syllabus-pdf-fail'});
-                btn.disabled = true;
-                btn.textContent = 're-sync queued';
-              });
-            }
+          // Pre-flight: confirm /file returns application/pdf. If the LMS
+          // session expired (502 → SSO HTML) or the resource is missing
+          // (404), fall back to the ingestion-pending panel rather than
+          // feeding garbage to pdf.js.
+          const probe = await fetch(fileUrl, {credentials: 'same-origin'});
+          const ct = (probe.headers.get('content-type') || '').toLowerCase();
+          if (!probe.ok || !ct.includes('pdf')) throw new Error('not-pdf');
+          const bytes = await probe.arrayBuffer();
+
+          if (!window.pdfjsLib) throw new Error('pdfjs-not-loaded');
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/pdfjs.worker.min.js';
+          const pdf = await window.pdfjsLib.getDocument({data: bytes}).promise;
+
+          host.innerHTML = '';
+          // Render-scale: cap by container width so high-DPI canvases
+          // stay legible without blowing memory on phone-screen widths.
+          const targetW = Math.min(host.clientWidth - 16, 1100);
+          for (let p = 1; p <= pdf.numPages; p++){
+            const page = await pdf.getPage(p);
+            const v1 = page.getViewport({scale: 1});
+            const scale = Math.max(1, targetW / v1.width);
+            const viewport = page.getViewport({scale});
+            const canvas = document.createElement('canvas');
+            canvas.className = 'pdfjs-page';
+            canvas.width  = Math.floor(viewport.width);
+            canvas.height = Math.floor(viewport.height);
+            host.appendChild(canvas);
+            await page.render({canvasContext: canvas.getContext('2d'), viewport}).promise;
           }
-        } catch {}
+        } catch (err){
+          console.error('[syllabus] pdf render failed:', err);
+          if (host && host.parentElement){
+            host.parentElement.innerHTML = renderIngestionPending(
+              {resource_id: resourceId, title: 'this syllabus'},
+              {kind: 'PDF', render_mode: 'ingestion_pending'},
+            );
+            const btn = host.parentElement.querySelector('#ingest-pending-resync');
+            if (btn) btn.addEventListener('click', () => {
+              triggerResync({source: 'syllabus-pdf-fail'});
+              btn.disabled = true;
+              btn.textContent = 're-sync queued';
+            });
+          }
+        }
       }, 0);
-      return `<iframe id="${probeId}" src="${pdfViewerSrc(resourceId)}"
-                style="width:100%;height:100%;border:0;background:#fff;display:block;"
-                sandbox="allow-scripts allow-same-origin allow-forms"
-                referrerpolicy="no-referrer"
-                title="syllabus pdf"></iframe>`;
+      return `<div id="${stageId}" class="pdfjs-stage"><div class="em-loading">loading pdf…</div></div>`;
     }
 
     function renderIngestionPending(c, data){
@@ -6023,122 +6011,47 @@
       pdfChat.hidden = false;
       emptyEl.hidden = true;
 
-      const code = parseCode(c.course.code) || c.course.title;
-      fileLabel.innerHTML = `<b>&#9783;</b> ${esc(c.title || 'syllabus')}`;
-      chunksLabel.textContent = '';
-      engageAction.innerHTML = `<b>${esc(c.title)}</b> &middot; ${code.toLowerCase()} · ${esc(c.course.title)}`;
-      chatCourse.textContent = code.toLowerCase();
-      chatSub.textContent = `${c.course.title} · grounded in this syllabus`;
       chatBody.innerHTML = chatBubbleHtml('agent',
-        `${code.toLowerCase()} syllabus · just now`,
-        `Hi — open the <b>${esc(c.title)}</b> syllabus on the left. Ask me about grading, deadlines, books, attendance, or anything on the page.`,
+        'syllabus · just now',
+        `Ask me anything about the syllabus on the left — grading, deadlines, readings, policies.`,
         []);
       chatInput.value = '';
 
-      // Reset enrichment until the fetch resolves so a previously-opened
-      // syllabus's chips don't linger.
-      const enrichHost = view.querySelector('#syl-enrich');
-      if (enrichHost){ enrichHost.hidden = true; enrichHost.innerHTML = ''; }
-
-      // Whether or not we're going to render text inline, always fetch
-      // /text — that endpoint also carries the enrichment surfaces
-      // (concepts_in_syllabus, sister_materials, course_weak_grades).
       const isPdf = isPdfResource(c);
       if (isPdf){
         stage.innerHTML = renderPdfIframe(c.resource_id);
       } else {
         stage.innerHTML = `<div class="em-loading">loading text…</div>`;
       }
+      // For non-PDFs we still need /text to decide between text-render
+      // and ingestion-pending. For PDFs the iframe is already up; skip.
+      if (isPdf) return;
       try {
         const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/text',
                               {credentials:'same-origin'});
         if (r.ok){
           const data = await r.json();
-          if (!isPdf){
-            // Semantic-layer rule: never iframe external URLs. We
-            // serve only what's in the database (chunked text or
-            // streamed bytes from our cache). Anything else =
-            // ingestion_pending — the student is told to re-sync, not
-            // pointed at the LMS.
-            if (data.render_mode === 'pdf' || data.file_url){
-              stage.innerHTML = renderPdfIframe(c.resource_id);
-            } else if (data.render_mode === 'text' && (data.text || '').length > 0){
-              stage.innerHTML = renderTextAsPages(data.text || '');
-            } else {
-              stage.innerHTML = renderIngestionPending(c, data);
-              const btn = stage.querySelector('#ingest-pending-resync');
-              if (btn){
-                btn.addEventListener('click', () => {
-                  triggerResync({source: 'syllabus-pending'});
-                  btn.disabled = true;
-                  btn.textContent = 're-sync queued · this view will refresh when chunks land';
-                });
-              }
+          if (data.render_mode === 'pdf' || data.file_url){
+            stage.innerHTML = renderPdfIframe(c.resource_id);
+          } else if (data.render_mode === 'text' && (data.text || '').length > 0){
+            stage.innerHTML = renderTextAsPages(data.text || '');
+          } else {
+            stage.innerHTML = renderIngestionPending(c, data);
+            const btn = stage.querySelector('#ingest-pending-resync');
+            if (btn){
+              btn.addEventListener('click', () => {
+                triggerResync({source: 'syllabus-pending'});
+                btn.disabled = true;
+                btn.textContent = 're-sync queued · this view will refresh when chunks land';
+              });
             }
           }
-          // ───────── Enrichment: concepts taught + sister materials + weak grades ─────────
-          // Same shape today/concept/course consume — chips, tiles, pills.
-          renderSyllabusEnrichment(enrichHost, data, c);
-        } else if (!isPdf){
+        } else {
           stage.innerHTML = `<div class="em-loading" style="color:var(--red);">text load failed (HTTP ${r.status}) — chat still works via on-the-fly PDF parse</div>`;
         }
       } catch (err){
-        if (!isPdf){
-          stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
-        }
+        stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
       }
-    }
-
-    function renderSyllabusEnrichment(host, data, c){
-      if (!host) return;
-      const concepts = data.concepts_in_syllabus || [];
-      const sisters  = data.sister_materials     || [];
-      const weak     = data.course_weak_grades   || [];
-      if (!concepts.length && !sisters.length && !weak.length){
-        host.hidden = true; host.innerHTML = ''; return;
-      }
-      const parts = [];
-      if (concepts.length){
-        const chips = concepts.map(k => `
-          <span class="cluster-chip${k.weak ? ' weak' : ''}" data-th-jump="${esc(k.thread_id)}">
-            ${esc(k.name)}<small>${k.mention_count} mentions</small>
-          </span>`).join('');
-        parts.push(`
-          <div class="enrich-block">
-            <h5>// concepts this document teaches</h5>
-            <div class="cluster-row">${chips}</div>
-          </div>`);
-      }
-      if (sisters.length){
-        const tiles = sisters.map(r => `
-          <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
-            <div class="mt-head">
-              <span class="mt-kind">${esc(r.kind || 'doc')}</span>
-              <span class="mt-chunks">${r.shared_concepts} idea${r.shared_concepts === 1 ? '' : 's'} in common</span>
-            </div>
-            <div class="mt-title">${esc(r.title)}</div>
-            <div class="mt-go">open →</div>
-          </a>`).join('');
-        parts.push(`
-          <div class="enrich-block">
-            <h5>// sister materials in this course</h5>
-            <div class="mat-tile-row">${tiles}</div>
-            <div class="enrich-frame">These cover the same concepts as <em>${esc(c.title)}</em>. If the syllabus is dense, start with one of these.</div>
-          </div>`);
-      }
-      if (weak.length){
-        const pills = weak.map(g => `
-          <span class="grade-pill gp-weak" title="${esc(g.item || '')}">${esc((g.pct == null ? '—' : g.pct + '%'))} · ${esc((g.item || '').slice(0, 32))}</span>
-        `).join('');
-        parts.push(`
-          <div class="enrich-block">
-            <h5>// grades on the line in this course</h5>
-            <div class="grade-pill-row">${pills}</div>
-            <div class="enrich-frame">These are below 80%. The syllabus says <em>what</em> the course expects — these say <em>where you're short</em>.</div>
-          </div>`);
-      }
-      host.innerHTML = parts.join('');
-      host.hidden = false;
     }
 
     function chatBubbleHtml(role, fromLabel, html, citations, charts){
@@ -6206,9 +6119,6 @@
       if (!q) return;
       chatInput.value = '';
       sendChat(q);
-    });
-    view.querySelectorAll('[data-syl-cs]').forEach(el => {
-      el.addEventListener('click', () => sendChat(el.textContent.trim()));
     });
     chatBody.addEventListener('click', (e) => {
       const cite = e.target.closest('.cite');
