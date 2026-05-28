@@ -1,9 +1,12 @@
 """Sync routes: trigger sync, check status."""
 
+import logging
+
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, HTTPException, Request
 
 from app.store import get_student_by_email
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -77,6 +80,33 @@ async def trigger_extract_content(request: Request, background_tasks: Background
     from app.sync.content_extractor_graph import enqueue_content_extractor
     background_tasks.add_task(enqueue_content_extractor, email, course_lms_id)
     return {"queued": True, "student_email": email, "course_lms_id": course_lms_id}
+
+
+@router.post("/syllabus-resources")
+async def trigger_syllabus_resources(request: Request,
+                                     background_tasks: BackgroundTasks,
+                                     student_email: str | None = None):
+    """Spawn the syllabus resource pipeline for one student.
+
+    Reads every :LMSResource flagged kind='syllabus', extracts every
+    "Additional Resources" / "Required Readings" / etc. reference via
+    Qwen, downloads URL references, embeds via Voyage, links the new
+    :SyllabusExternalResource nodes back to their source syllabus.
+
+    Mongo dedup makes this idempotent: same URL across many students
+    is fetched + embedded once globally."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    from app.sync.syllabus_resource_pipeline.graph import run_for_student
+
+    async def _run():
+        try:
+            await run_for_student(email)
+        except Exception:
+            logger.exception("syllabus-resources pipeline failed for %s", email)
+    background_tasks.add_task(_run)
+    return {"queued": True, "student_email": email}
 
 
 @router.post("/study-coach")

@@ -310,6 +310,18 @@ async def fetch_courses(state: State) -> dict[str, Any]:
                 await enqueue_syllabus_detector(email, use_llm=True)
             except Exception:
                 pass
+            # Syllabus Resource Pipeline — extract + fetch + embed every
+            # URL / book / video referenced in a syllabus's "Additional
+            # Resources" sections. Idempotent via Mongo dedup so same URL
+            # across many students is processed once.
+            try:
+                from app.sync.syllabus_resource_pipeline.graph import (
+                    run_for_student as _run_srp,
+                )
+                await _run_srp(email)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "syllabus resource pipeline failed for %s", email)
             await _asyncio.sleep(60)
             await enqueue_study_coach(student_email=email)
 
