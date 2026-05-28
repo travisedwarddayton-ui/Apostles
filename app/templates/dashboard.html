@@ -2183,6 +2183,47 @@
   }
   .chat-msg .cite::before{ content: "§"; opacity: 0.7; }
 
+  /* Contextual mini-charts above the chat input — data-grounded
+     framing for every reply in the panel. Tiny inline SVGs. */
+  .chart-strip{
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 10px 14px 4px;
+    border-top: 1px solid var(--rule);
+    background: color-mix(in oklab, var(--accent) 3%, var(--panel));
+  }
+  .chart-strip:empty{ display: none; }
+  .cs-card{
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 6px 0;
+  }
+  .cs-card + .cs-card{ border-top: 1px dashed var(--rule); }
+  .cs-card .cs-title{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--muted); letter-spacing: 0.16em; text-transform: uppercase;
+  }
+  .cs-card .cs-sub{
+    font-family: var(--mono); font-size: 9.5px;
+    color: var(--fg-dim); letter-spacing: 0.04em;
+  }
+  .cs-card svg{ display: block; width: 100%; height: auto; }
+  .cs-bar-bg{ fill: color-mix(in oklab, var(--accent) 10%, transparent); }
+  .cs-bar{    fill: var(--accent); }
+  .cs-bar.weak{ fill: var(--red); }
+  .cs-bar-label{
+    font-family: var(--mono); font-size: 7.5px;
+    fill: var(--fg-dim); letter-spacing: 0.04em;
+  }
+  .cs-threshold{
+    stroke: color-mix(in oklab, var(--fg) 40%, transparent);
+    stroke-dasharray: 2 3; stroke-width: 1;
+  }
+  .cs-dot{ fill: var(--accent); }
+  .cs-dot.weak{ fill: var(--red); }
+  .cs-dot-label{
+    font-family: var(--mono); font-size: 7.5px;
+    fill: var(--fg-dim); letter-spacing: 0.04em;
+  }
+
   .chat-suggest{
     padding: 10px 14px 0;
     border-top: 1px dashed var(--line);
@@ -3907,6 +3948,7 @@
                 <div class="ch-status">&#9656; live</div>
               </div>
               <div class="chat-body" id="today-chat-body"></div>
+              <section class="chart-strip" id="today-charts"></section>
               <div class="chat-suggest">
                 <span class="cs-label">// or ask</span>
                 <span class="cs" data-today-cs>why this concept and not another?</span>
@@ -4506,6 +4548,8 @@
       const fn = view.querySelector('.today-footnote');
       if (fn && d.footnote){ fn.textContent = d.footnote; }
       window.dio.todayPayload = d;
+      // Contextual mini-chart strip for today (deadline density).
+      loadContextCharts('today-charts', '/api/charts/context/today');
 
       // Seed the today chat with a welcome bubble that reflects the
       // composed brief (only if the chat-body is currently empty —
@@ -4857,6 +4901,108 @@
     }
   }
 
+  // ─────────── Contextual mini-charts (1-2 SVG charts per surface) ───────────
+  // Deterministic — every spec comes from /api/charts/context/* which
+  // queries the student's graph. No LLM, no agent-supplied Cypher, no
+  // Plotly dep. Just two tiny SVG painters: bars + dots. Each surface
+  // (today / course / concept) gets its own chart-strip host element
+  // populated when the view loads.
+  async function loadContextCharts(hostId, url){
+    const host = document.getElementById(hostId);
+    if (!host) return;
+    try {
+      const r = await fetch(url, {credentials: 'same-origin'});
+      if (!r.ok){ host.innerHTML = ''; return; }
+      const data = await r.json();
+      const charts = data.charts || [];
+      if (!charts.length){ host.innerHTML = ''; return; }
+      host.innerHTML = charts.map(renderChartCard).join('');
+    } catch {
+      host.innerHTML = '';
+    }
+  }
+
+  function renderChartCard(spec){
+    const body = spec.type === 'bars' ? paintBarsSVG(spec)
+               : spec.type === 'dots' ? paintDotsSVG(spec)
+               : '';
+    return `<div class="cs-card">
+      <div class="cs-title">${esc(spec.title || '')}</div>
+      ${spec.subtitle ? `<div class="cs-sub">${esc(spec.subtitle)}</div>` : ''}
+      ${body}
+    </div>`;
+  }
+
+  function paintBarsSVG(spec){
+    const rows = spec.rows || [];
+    if (!rows.length) return '';
+    // Constants
+    const W = 360, H = 70, padL = 0, padR = 0, padT = 6, padB = 14;
+    const innerW = W - padL - padR;
+    const innerH = H - padT - padB;
+    const yMax = Number(spec.y_max) || Math.max(1, ...rows.map(r => r.value || 0));
+    const n = rows.length;
+    const gap = 3;
+    const barW = Math.max(2, (innerW - gap * (n - 1)) / n);
+    // Threshold line (optional)
+    let thresholdEl = '';
+    if (spec.threshold != null){
+      const y = padT + innerH - (Math.min(yMax, spec.threshold) / yMax) * innerH;
+      thresholdEl = `<line class="cs-threshold" x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}"/>`;
+    }
+    const barsEl = rows.map((r, i) => {
+      const v = Math.max(0, Number(r.value) || 0);
+      const h = (v / yMax) * innerH;
+      const x = padL + i * (barW + gap);
+      const y = padT + (innerH - h);
+      const cls = r.weak ? 'cs-bar weak' : 'cs-bar';
+      // Background slot (for visual "rail" behind short bars)
+      return `<rect class="cs-bar-bg" x="${x}" y="${padT}" width="${barW}" height="${innerH}"></rect>`
+           + `<rect class="${cls}" x="${x}" y="${y}" width="${barW}" height="${h}"
+                    ><title>${esc(r.label || '')} · ${esc(r.value)}</title></rect>`;
+    }).join('');
+    // x-axis labels — only show every Nth so they don't overlap
+    const step = Math.max(1, Math.ceil(n / 7));
+    const labels = rows.map((r, i) => {
+      if (i % step !== 0) return '';
+      const x = padL + i * (barW + gap) + barW / 2;
+      const t = (r.label || '').slice(0, 6);
+      return `<text class="cs-bar-label" x="${x}" y="${H - 2}" text-anchor="middle">${esc(t)}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+      ${barsEl}${thresholdEl}${labels}
+    </svg>`;
+  }
+
+  function paintDotsSVG(spec){
+    const rows = spec.rows || [];
+    if (!rows.length) return '';
+    const W = 360, H = 90, padL = 8, padR = 8, padT = 8, padB = 18;
+    const innerW = W - padL - padR;
+    const innerH = H - padT - padB;
+    const xMax = Math.max(1, ...rows.map(r => Number(r.x) || 0));
+    const yMax = Math.max(1, ...rows.map(r => Number(r.value) || 0));
+    const dots = rows.map((r, i) => {
+      const x = padL + ((Number(r.x) || 0) / xMax) * innerW;
+      const y = padT + innerH - ((Number(r.value) || 0) / yMax) * innerH;
+      const cls = r.weak ? 'cs-dot weak' : 'cs-dot';
+      return `<circle class="${cls}" cx="${x}" cy="${y}" r="3.5"
+                ><title>${esc(r.label || '')} · ${esc(r.value)}</title></circle>`;
+    }).join('');
+    // Label the highest-y row + the rightmost-x row (anchors)
+    const topY = rows.slice().sort((a,b) => (b.value||0)-(a.value||0))[0];
+    const rightX = rows.slice().sort((a,b) => (b.x||0)-(a.x||0))[0];
+    const annotate = [topY, rightX].filter(Boolean);
+    const annots = annotate.map(r => {
+      const x = padL + ((Number(r.x) || 0) / xMax) * innerW + 6;
+      const y = padT + innerH - ((Number(r.value) || 0) / yMax) * innerH + 3;
+      return `<text class="cs-dot-label" x="${x}" y="${y}">${esc((r.label || '').slice(0, 22))}</text>`;
+    }).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+      ${dots}${annots}
+    </svg>`;
+  }
+
   // ─────────── Quote text cleanup (pypdf token-noise → readable prose) ───────────
   // pypdf / pdfplumber emit PDF text as per-glyph runs separated by
   // whitespace/newlines: "Section\n \n1\n \n:\n". The raw text is unreadable
@@ -4967,39 +5113,82 @@
     });
   }
 
-  // ─────────── Course-detail chat seed (inventory-aware) ───────────
-  // Honest greeting that reflects EVERY data type we have in the
-  // database for the course — not just chunks/modules. A course can
-  // have zero chunks but 8 announcements; "0 indexed passages and 0
-  // modules" is technically true but misleading because it implies
-  // we have nothing. This builder counts what's there and frames the
-  // appropriate next step (open a door / ask about announcements /
-  // trigger re-sync).
+  // ─────────── Course-detail chat seed (proactive coaching) ───────────
+  // The seed isn't an inventory recital — it's the agent's opening move.
+  // Pull the strategic signals the CourseIntelligence LangGraph already
+  // composed (top door, weak grades, highest-leverage materials) and
+  // turn them into a directional first message. Order of stance, from
+  // strongest to fallback:
+  //   1. weak_grades present + doors present → "you're bleeding points
+  //      on X — the door that fixes it is Y. open it."
+  //   2. doors present → "the highest-yield concept right now is Y."
+  //   3. announcements only → "no chunks yet, but the professor posted
+  //      N announcements — most recent: Z. trigger re-sync."
+  //   4. nothing → honest "ingestion pending" message.
   function buildCourseChatSeed(data, c){
-    const chunks   = Number(data.chunk_count || 0);
-    const modules  = Number(data.module_count || 0);
-    const assigns  = Number(data.assignment_count || 0);
-    const grades   = (data.grades || []).length;
-    const anns     = (data.announcements || []).length;
-    const concepts = Number(data.concept_count || 0);
-    const title    = '<b>' + esc(c.title || 'this course') + '</b>';
-    const have = [];
-    if (chunks)   have.push(`<b>${chunks}</b> indexed passage${chunks === 1 ? '' : 's'}`);
-    if (modules)  have.push(`<b>${modules}</b> module${modules === 1 ? '' : 's'}`);
-    if (assigns)  have.push(`<b>${assigns}</b> assignment${assigns === 1 ? '' : 's'}`);
-    if (grades)   have.push(`<b>${grades}</b> grade${grades === 1 ? '' : 's'}`);
-    if (anns)     have.push(`<b>${anns}</b> announcement${anns === 1 ? '' : 's'}`);
-    if (have.length === 0){
-      return `I don't have anything indexed for ${title} yet — no chunks, no announcements, no graded items. Trigger a re-sync from the dock to ingest, or ask me anyway and I'll be honest about what I'm missing.`;
+    const title  = '<b>' + esc(c.title || 'this course') + '</b>';
+    const intel  = data.intelligence || {};
+    const doors  = intel.doors || [];
+    const weak   = data.weak_grades || [];
+    const mats   = data.high_leverage_materials || [];
+    const anns   = data.announcements || [];
+
+    // 1. Weakness + a door that addresses it.
+    if (weak.length && doors.length){
+      const w = weak[0];
+      const d = doors[0];
+      const mat = mats[0];
+      const matLine = mat
+        ? ` The single highest-leverage material is <em>${esc(mat.title)}</em> (${mat.doors_covered} doors, ${mat.chunk_count} chunks).`
+        : '';
+      return `You're losing points on <em>${esc(w.item || 'graded work')}</em> (${esc(w.pct)}%). The next 25 minutes belong to <em>${esc(d.name)}</em> — it's the concept that lives behind that pattern.${matLine} Open the door on the left, or ask me <i>why this and not another</i>.`;
     }
-    const list = have.length === 1 ? have[0]
-               : have.slice(0, -1).join(', ') + ' and ' + have[have.length - 1];
-    if (concepts > 0){
-      return `I have ${list} for ${title}. Open a door on the left, or ask me anything grounded in what's indexed.`;
+    // 2. Doors only — pick the strongest "now" door for direction.
+    if (doors.length){
+      const d = doors.find(x => x.state === 'now') || doors[0];
+      const why = d.why ? ` ${esc(d.why)}` : '';
+      return `Focus next on <em>${esc(d.name)}</em>.${why} Open the door on the left to drill it, or ask me where it'll show up in your graded work.`;
     }
-    // Have SOMETHING but no concepts yet — don't suggest "open a door"
-    // because there are none. Suggest engaging with what we do have.
-    return `I have ${list} for ${title}. Nothing chunked into concepts yet, so the doors on the left are empty — ask me about an announcement or trigger a re-sync to extract the chunks.`;
+    // 3. Announcement-only courses (ACE-UE 110 shape).
+    if (anns.length){
+      const a = anns[0];
+      const when = a.posted_at ? new Date(a.posted_at).toLocaleDateString('en-US', {month:'short', day:'numeric'}) : '';
+      return `No syllabus or graded items are indexed for ${title} yet — but the professor posted ${anns.length} announcement${anns.length === 1 ? '' : 's'}. Most recent: <em>${esc(a.title)}</em>${when ? ` (${esc(when.toLowerCase())})` : ''}. Trigger a re-sync to pull modules + assignments, or ask me what's been posted.`;
+    }
+    // 4. Truly empty.
+    return `I have nothing indexed for ${title} yet. Trigger a re-sync from the dock to ingest, or ask me anyway — I'll tell you exactly what I'm missing.`;
+  }
+
+  // ─────────── Concept chat seed (proactive coaching) ───────────
+  // Same stance as the course seed but at concept granularity. The
+  // ConceptDeepDive LangGraph already composed nudges (drill / apply /
+  // differentiate) — open with the strongest one rather than reciting
+  // chunk counts.
+  function buildConceptChatSeed(data){
+    const c = data.concept || {};
+    const course = data.course || {};
+    const code = (course.code || '').toString();
+    const pins = data.pins || [];
+    const weak = pins.find(p => p.weak);
+    const nudges = data.nudges || [];
+    const rel = data.related_concepts || [];
+
+    const title = '<em>' + esc(c.name || 'this concept') + '</em>';
+    const courseTag = code ? ` in <b>${esc(code)}</b>` : '';
+
+    if (weak){
+      const n = nudges.find(x => x.kind === 'drill') || nudges[0];
+      const nLine = n ? ` Start with <em>${esc(n.name)}</em>: ${esc(n.frame)}` : '';
+      return `${title}${courseTag} is where you lost points on <em>${esc(weak.item)}</em> (${esc(weak.pct)}%).${nLine} Or hit a nudge on the right and I'll walk you through it.`;
+    }
+    if (nudges.length){
+      const n = nudges[0];
+      return `${title}${courseTag} is on your map.${rel.length ? ` It clusters with ${esc(rel[0].name)}${rel.length > 1 ? ' and ' + (rel.length - 1) + ' more' : ''}.` : ''} Next move: <em>${esc(n.name)}</em> — ${esc(n.frame)}`;
+    }
+    if (rel.length){
+      return `${title}${courseTag} clusters most tightly with <em>${esc(rel[0].name)}</em>. Mastering one usually shifts the other. Ask me how they connect, or pick one and we drill.`;
+    }
+    return `${title}${courseTag} — I'm grounded in ${data.indexed_chunks || 0} indexed passages. Tell me where you're stuck, or ask <i>how do I tell this apart from its lookalike?</i>`;
   }
 
   // ─────────── Chat-panel resize (drag the divider between content and chat) ───────────
@@ -5262,6 +5451,7 @@
                 buildCourseChatSeed(data, c),
                 [])}
             </div>
+            <section class="chart-strip" id="cd-charts"></section>
             <div class="chat-suggest">
               <span class="cs-label">// or ask</span>
               <span class="cs" data-cs>what should i prioritize today?</span>
@@ -5292,6 +5482,8 @@
         el.addEventListener('click', () => sendChat('course', lmsId, el.textContent.trim(), view.querySelector('#cd-chat-body')));
       });
       window.dio.active = {kind: 'course', id: lmsId};
+      // Contextual mini-charts for this course (grades + concept coverage).
+      loadContextCharts('cd-charts', '/api/charts/context/course/' + encodeURIComponent(lmsId));
     } catch (err){
       body.innerHTML = `<div class="em-loading" style="color:var(--red);">course load failed: ${esc(err.message || err)}</div>`;
     }
@@ -5389,9 +5581,10 @@
             </div>
             <div class="chat-body" id="cn-chat-body">
               ${chatBubbleHtml('agent', `concept · just now`,
-                `I'm grounded in ${data.indexed_chunks} indexed passages that mention <b>${esc(c.name)}</b>${pinsHtml ? ` and ${data.pins.length} graded items where it shows up` : ''}. Try a nudge, or ask anything.`,
+                buildConceptChatSeed(data),
                 [])}
             </div>
+            <section class="chart-strip" id="cn-charts"></section>
             <div class="chat-suggest">
               <span class="cs-label">// or ask</span>
               <span class="cs" data-cs>explain this from scratch</span>
@@ -5423,6 +5616,8 @@
         el.addEventListener('click', () => sendChat('concept', key, el.textContent.trim(), view.querySelector('#cn-chat-body')));
       });
       window.dio.active = {kind: 'concept', id: key};
+      // Contextual mini-charts for this concept (resource breadth + grade signal).
+      loadContextCharts('cn-charts', '/api/charts/context/concept/' + encodeURIComponent(key));
     } catch (err){
       body.innerHTML = `<div class="em-loading" style="color:var(--red);">concept load failed: ${esc(err.message || err)}</div>`;
     }

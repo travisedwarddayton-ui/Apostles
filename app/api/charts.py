@@ -141,3 +141,43 @@ async def get_chart(chart_id: str):
     if not path.exists():
         raise HTTPException(404, "Chart not found")
     return HTMLResponse(path.read_text())
+
+
+# ─── Contextual mini-charts (rendered inline above chat strips) ────────────
+# These endpoints return SMALL JSON specs (no Plotly, no HTML pages) that
+# the dashboard's inline SVG renderer paints in ~80px of header space.
+# Deterministic — each scope (course / concept / today) maps to 1-2
+# charts that frame whatever the student is asking about.
+
+from fastapi import Request as _Request
+
+def _student_email_from_request(request: _Request) -> str | None:
+    from app.auth_utils import get_session_email
+    return (request.headers.get("X-Student-Email") or get_session_email(request))
+
+
+@router.get("/charts/context/course/{lms_id}")
+async def chart_context_course(lms_id: str, request: _Request):
+    email = _student_email_from_request(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    from app.charts.contextual import course_charts
+    return {"charts": course_charts(student_email=email, course_lms_id=lms_id)}
+
+
+@router.get("/charts/context/concept/{concept_key}")
+async def chart_context_concept(concept_key: str, request: _Request):
+    email = _student_email_from_request(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    from app.charts.contextual import concept_charts
+    return {"charts": concept_charts(student_email=email, concept_key=concept_key)}
+
+
+@router.get("/charts/context/today")
+async def chart_context_today(request: _Request):
+    email = _student_email_from_request(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    from app.charts.contextual import today_charts
+    return {"charts": today_charts(student_email=email)}
