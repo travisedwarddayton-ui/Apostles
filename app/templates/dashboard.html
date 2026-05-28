@@ -3984,7 +3984,7 @@
       body.insertAdjacentHTML('beforeend', chatBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
       const pendingId = 'ci-pending-' + Date.now();
       body.insertAdjacentHTML('beforeend', `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">${esc(code.toLowerCase())} · thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
-      body.scrollTop = body.scrollHeight;
+      requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
       chatHistory.push({role:'user', content:question});
 
       try {
@@ -4010,7 +4010,7 @@
             `<span style="color:var(--red);">${esc(err.message || err)}</span>`, []);
         }
       }
-      body.scrollTop = body.scrollHeight;
+      requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
     }
 
     function nowHM(){
@@ -4456,6 +4456,28 @@
   }
   .chat-msg .cite:hover{ background: var(--violet-tint); border-color: var(--accent); }
   .chat-msg .cite::before{ content: "§"; opacity: 0.7; }
+
+  /* ----- chat-overlap fixes -----
+     The original .chat-msg.agent had no align-items override, so its
+     children defaulted to align-items:stretch — agent bubbles spanned
+     95% width regardless of content, while user bubbles content-sized.
+     Combined with default flex-shrink:1 on flex children, a stack of
+     messages could compress into each other when the chat-body height
+     was tight (long answers + chat-suggest + input-bar leaving little
+     room). Long words / URLs in answers also overflowed horizontally
+     into neighbouring bubbles. */
+  .chat-msg.agent{ align-items: flex-start; }
+  .chat-body > .chat-msg{ flex-shrink: 0; }   /* never compress messages */
+  .chat-msg .ch-bubble{
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    max-width: 100%;
+    width: fit-content;
+  }
+  /* agent bubbles can stretch in width up to the chat-msg max-width,
+     but they STOP growing once content fits — so two short consecutive
+     answers don't form a wall. */
+  .chat-msg.agent .ch-bubble{ width: auto; max-width: 100%; }
 </style>
 </body>
 </html>
