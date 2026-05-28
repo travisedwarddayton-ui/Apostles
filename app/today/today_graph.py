@@ -606,24 +606,38 @@ def build_today_graph(checkpointer=None):
 async def run_today_graph(student_email: str, today_iso: str | None = None) -> dict:
     """Synchronous-style invocation used by the /api/today handler.
 
-    Idempotency: each (student, date) gets its own MongoDB thread_id
-    so the checkpointer can short-circuit second calls on the same day.
-    Composition is also deterministic, so even without the checkpointer
-    a second call would produce the same brief.
+    This graph is a READ-ONLY view composer — it queries the student's
+    graph, scores concepts, picks a headline, calls Qwen for the
+    engineered_today synthesis, and returns the composed brief. It is
+    NOT a resumable workflow.  We deliberately drop the LangGraph
+    checkpointer here:
+
+      * Without a graph-level checkpointer, any change to the graph
+        shape (new loader, new state field, new node in the chain)
+        takes effect on the NEXT request.  No manual `vN` thread-id
+        bumps, no orphaned checkpoint pollution.
+
+      * The expensive part (the Qwen call inside
+        synthesize_engineered_today) has its own Mongo cache keyed on
+        the content hash of its inputs.  Same student same data → same
+        cached plan (free).  Data drifts (new grade, new deadline,
+        rollover to tomorrow) → hash changes → fresh synthesis.
+
+      * The cheap part (Falkor reads) takes ~50ms total.  Re-running
+        per request is invisible at student-load.
+
+    This is the same shape every view graph (today / reports /
+    course-detail) is now built on.  Resumable WRITE pipelines
+    (calendar / resource / discussion-deadline extraction) still use
+    the checkpointer — they actually need resumability.
     """
-    from langgraph.checkpoint.mongodb.aio import AsyncMongoDBSaver
     iso = today_iso or datetime.now(timezone.utc).date().isoformat()
-    async with AsyncMongoDBSaver.from_conn_string(settings.mongo_uri, db_name="dio") as cp:
-        graph = build_today_graph(cp)
-        config = {
-            "configurable": {"thread_id": f"today-{student_email}-{iso}"},
-            "recursion_limit": 50,
-        }
-        out = await graph.ainvoke({
-            "student_email": student_email,
-            "today_iso": iso,
-            "trace": [],
-        }, config=config)
+    graph = build_today_graph()
+    out = await graph.ainvoke({
+        "student_email": student_email,
+        "today_iso": iso,
+        "trace": [],
+    }, config={"recursion_limit": 50})
     return out.get("brief") or {
         "date": iso,
         "headline_concept": None,

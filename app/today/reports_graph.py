@@ -910,24 +910,29 @@ def _pick_term_for_student(student_email: str, today_dt: date) -> str:
 
 
 async def run_reports_graph(student_email: str, today_iso: str | None = None) -> dict:
-    from langgraph.checkpoint.mongodb.aio import AsyncMongoDBSaver
+    """Read-only view composer — no graph-level checkpointer.
+
+    The previous design cached the entire compose payload under
+    thread_id `reports-{email}-{term}`, which never rotated within a
+    term.  Any pipeline that updated the graph (new SyllabusEvent,
+    new ActionItem, new grade) would never reach the view until the
+    term rolled over.  And any change to the graph SHAPE (new loader,
+    new field) needed a manual thread-id version bump.
+
+    Now: re-run every request.  Falkor reads cost ~50 ms total.  The
+    expensive parts (Qwen synthesis in synthesize_plans) have their
+    own content-hash cache in `week_plan_cache`, so plans are cached
+    per-week-per-data-state and only re-synthesize when data drifts.
+    """
     iso = today_iso or datetime.now(timezone.utc).date().isoformat()
     today_dt = datetime.fromisoformat(iso).date()
-    # Idempotency key = (email, active_term). Term is chosen the same
-    # way load_context will choose it, so the thread_id is stable for
-    # a given (student, term) regardless of which day they open it.
     active_term = _pick_term_for_student(student_email, today_dt)
-    async with AsyncMongoDBSaver.from_conn_string(settings.mongo_uri, db_name="dio") as cp:
-        graph = build_reports_graph(cp)
-        config = {
-            "configurable": {"thread_id": f"reports-{student_email}-{active_term}"},
-            "recursion_limit": 30,
-        }
-        out = await graph.ainvoke({
-            "student_email": student_email,
-            "today_iso": iso,
-            "trace": [],
-        }, config=config)
+    graph = build_reports_graph()
+    out = await graph.ainvoke({
+        "student_email": student_email,
+        "today_iso": iso,
+        "trace": [],
+    }, config={"recursion_limit": 30})
     return out.get("payload") or {
         "student_email": student_email, "today_iso": iso,
         "active_term": active_term, "weeks": [],

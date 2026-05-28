@@ -682,20 +682,18 @@ def build_course_graph(checkpointer=None):
 
 
 async def run_course_graph(student_email: str, lms_id: str) -> dict | None:
-    from langgraph.checkpoint.mongodb.aio import AsyncMongoDBSaver
-    async with AsyncMongoDBSaver.from_conn_string(settings.mongo_uri, db_name="dio") as cp:
-        graph = build_course_graph(cp)
-        config = {
-            # Versioned thread_id — bump v2 → v3 etc. when the course
-            # state shape changes (new loader nodes, new payload fields).
-            # Old checkpoints under previous versions get orphaned but
-            # harmless; new requests run the full graph.
-            "configurable": {"thread_id": f"course-v2-{student_email}-{lms_id}"},
-            "recursion_limit": 30,
-        }
-        out = await graph.ainvoke({
-            "student_email": student_email,
-            "lms_id": lms_id,
-            "trace": [],
-        }, config=config)
+    """Read-only view composer for the course-detail page.
+
+    No graph-level checkpointer — any change to the graph shape (new
+    loader, new field) takes effect on the next request without
+    manual thread-id version bumps.  The expensive Qwen call in
+    synthesize_course_plan has its own content-hash cache in Mongo;
+    same data → cached plan (free), drifted data → fresh synthesis.
+    """
+    graph = build_course_graph()
+    out = await graph.ainvoke({
+        "student_email": student_email,
+        "lms_id": lms_id,
+        "trace": [],
+    }, config={"recursion_limit": 30})
     return out.get("payload")
