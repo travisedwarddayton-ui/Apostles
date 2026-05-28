@@ -366,7 +366,106 @@ async def chat_concept(name_key: str, body: ConceptChatRequest, request: Request
         for x in chunks_res.result_set
     ]
 
-    if not candidates:
+    # Side-loaded context: signals that don't live in chunks but still
+    # belong to this concept's story — graded items whose name matches
+    # the concept seed, related concepts that cluster with it, and any
+    # announcement that mentions it by name. Without this the concept
+    # chat dead-ends on chunk-only retrieval for early-term concepts.
+    aux_blocks: list[str] = []
+    seed = (concept_name or "").split()[0] if concept_name else ""
+
+    # Graded items matching the concept seed (in this concept's course)
+    if seed:
+        try:
+            # Resolve the concept's course_lms_id for grade scoping
+            cs = graph.query(
+                "MATCH (k:LMSConcept {student_email: $email, name_key: $nk}) "
+                "RETURN k.course_lms_id LIMIT 1",
+                {"email": email, "nk": name_key},
+            ).result_set
+            course_lms_id = cs[0][0] if cs and cs[0][0] else None
+        except Exception:
+            course_lms_id = None
+        if course_lms_id:
+            try:
+                g_rows = graph.query(
+                    """
+                    MATCH (c:LMSCourse {lms_id: $cid})-[:HAS_GRADE]->(g:LMSGrade)
+                    WHERE toLower(coalesce(g.item_name, "")) CONTAINS toLower($seed)
+                      AND g.points_possible IS NOT NULL
+                    RETURN g.item_name, g.points_earned, g.points_possible, g.letter_grade
+                    ORDER BY g.last_crawled_at DESC LIMIT 6
+                    """,
+                    {"cid": course_lms_id, "seed": seed},
+                ).result_set
+                if g_rows:
+                    lines = []
+                    for item, pe, pp, letter in g_rows:
+                        try:
+                            pct = f"{round(100.0 * float(pe) / float(pp), 1)}%" if pp else "—"
+                        except Exception:
+                            pct = "—"
+                        lines.append(f"- {item or '(item)'}: {pe}/{pp} ({pct})"
+                                     + (f" [{letter}]" if letter else ""))
+                    aux_blocks.append(
+                        f"[Graded items tied to {concept_name!r}]\n"
+                        + "\n".join(lines)
+                    )
+            except Exception:
+                pass
+
+    # Cluster: related concepts that share MENTIONING resources.
+    try:
+        rc_rows = graph.query(
+            """
+            MATCH (r:LMSResource)-[:MENTIONS]->(k:LMSConcept {student_email: $email, name_key: $nk})
+            MATCH (r)-[:MENTIONS]->(other:LMSConcept)
+            WHERE other.name_key <> $nk
+              AND other.student_email = $email
+            WITH other, count(DISTINCT r) AS shared
+            RETURN other.name, shared
+            ORDER BY shared DESC LIMIT 6
+            """,
+            {"email": email, "nk": name_key},
+        ).result_set
+        if rc_rows:
+            lines = [f"- {nm} (shares {s} material{'s' if s != 1 else ''} with {concept_name})"
+                     for nm, s in rc_rows if nm]
+            if lines:
+                aux_blocks.append(
+                    "[Concepts that cluster with this one]\n" + "\n".join(lines)
+                )
+    except Exception:
+        pass
+
+    # Announcements that name the concept by its seed
+    if seed:
+        try:
+            a_rows = graph.query(
+                """
+                MATCH (c:LMSCourse)-[:HAS_ANNOUNCEMENT]->(an:LMSAnnouncement)
+                WHERE toLower(coalesce(an.title, "")) CONTAINS toLower($seed)
+                   OR toLower(coalesce(an.body, "")) CONTAINS toLower($seed)
+                RETURN c.code, an.title, an.body, an.posted_at
+                ORDER BY an.posted_at DESC LIMIT 4
+                """,
+                {"seed": seed},
+            ).result_set
+            if a_rows:
+                lines = []
+                for code, t, b, d in a_rows:
+                    snip = ((b or "").replace("\n", " ").strip())[:240]
+                    lines.append(f"- [{code or '?'}] ({d or '?'}) {t or '(untitled)'}"
+                                 + (f": {snip}" if snip else ""))
+                aux_blocks.append(
+                    "[Announcements that mention this concept]\n" + "\n".join(lines)
+                )
+        except Exception:
+            pass
+
+    aux_context = "\n\n".join(aux_blocks)
+
+    if not candidates and not aux_blocks:
         return {
             "answer": (
                 f"None of your course materials directly mention "
@@ -383,22 +482,29 @@ async def chat_concept(name_key: str, body: ConceptChatRequest, request: Request
         }
 
     qvec = embed_text(question)
-    for c in candidates:
-        c["score"] = _cosine(qvec, c["embedding"])
-    candidates.sort(key=lambda x: x["score"], reverse=True)
-    top = candidates[: body.top_k]
+    if candidates:
+        for c in candidates:
+            c["score"] = _cosine(qvec, c["embedding"])
+        candidates.sort(key=lambda x: x["score"], reverse=True)
+        top = candidates[: body.top_k]
+    else:
+        top = []  # answer purely from aux signals
 
-    context = "\n\n".join(
+    chunk_context = "\n\n".join(
         f"[Source: {c['source_title'] or 'resource'}]\n{c['text'][:1800]}"
         for c in top if c["text"]
     )
+    context = "\n\n".join(s for s in [chunk_context, aux_context] if s)
     system = (
         "/no_think\n"
-        "You are a study coach focused on ONE concept. Answer the "
-        "student's question using ONLY the retrieved context. Cite the "
-        "source title where it adds meaning. If the context doesn't "
-        "cover the question, say so plainly and suggest what to look "
-        "up next. Output ONLY a JSON object: {\"answer\": \"...\"}."
+        "You are a study coach focused on ONE concept. The context "
+        "below may include reading/lecture passages, graded items tied "
+        "to this concept, related concepts that cluster with it, and "
+        "professor announcements that mention it — use ALL of them. "
+        "Cite the source / item / announcement where it adds meaning. "
+        "If the context truly doesn't cover the question, say so "
+        "plainly and suggest what to look up next. Output ONLY a JSON "
+        "object: {\"answer\": \"...\"}."
     )
     user_payload = (
         f"Concept: {concept_name}\n"
@@ -429,7 +535,7 @@ async def chat_concept(name_key: str, body: ConceptChatRequest, request: Request
              "preview": (c["text"] or "")[:240], "score": round(c["score"], 4)}
             for c in top
         ],
-        "context_used": len(top),
+        "context_used": len(top) + len(aux_blocks),
         "concept": {"name": concept_name, "key": name_key,
                     "course_code": course_code, "course_title": course_title},
     }
