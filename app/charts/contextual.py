@@ -127,6 +127,108 @@ def course_charts(*, student_email: str, course_lms_id: str) -> list[dict[str, A
             "rows": concepts,
         })
 
+    # ── Chart 3: announcement timeline ──────────────────────────────────
+    # Surfaced when the richer charts above (grades / concept coverage)
+    # couldn't fill — e.g. announcement-only courses like ACE-UE 110 or
+    # MPAMB sec 006 where the professor posts but no graded items yet
+    # exist. Buckets announcements by week, plots count per week.
+    if len(charts) < 2:
+        try:
+            from datetime import datetime, timezone
+            from collections import OrderedDict
+            res = graph.query(
+                """
+                MATCH (c:LMSCourse {lms_id: $cid})-[:HAS_ANNOUNCEMENT]->(an:LMSAnnouncement)
+                WHERE an.posted_at IS NOT NULL
+                RETURN an.posted_at ORDER BY an.posted_at ASC
+                """,
+                {"cid": course_lms_id},
+            )
+            posted_dates = []
+            for row in res.result_set:
+                p = row[0]
+                if not p:
+                    continue
+                try:
+                    posted_dates.append(datetime.fromisoformat(
+                        str(p).replace("Z", "+00:00")
+                    ).date())
+                except Exception:
+                    continue
+            if posted_dates:
+                # Bucket by Monday-of-iso-week label "mm.dd"
+                from datetime import timedelta
+                def _week_key(d):
+                    mon = d - timedelta(days=d.weekday())
+                    return mon
+                bucket: dict = OrderedDict()
+                first_mon = _week_key(posted_dates[0])
+                last_mon = _week_key(posted_dates[-1])
+                cur = first_mon
+                while cur <= last_mon:
+                    bucket[cur] = 0
+                    cur = cur + timedelta(days=7)
+                for d in posted_dates:
+                    bucket[_week_key(d)] += 1
+                rows = [
+                    {"label": f"{k.month:02d}.{k.day:02d}",
+                     "value": v}
+                    for k, v in bucket.items()
+                ]
+                charts.append({
+                    "id": "announcement-timeline",
+                    "type": "bars",
+                    "title": "// when the professor posts",
+                    "subtitle": f"{len(posted_dates)} announcement"
+                                + ("" if len(posted_dates) == 1 else "s")
+                                + f" across {len(rows)} week"
+                                + ("" if len(rows) == 1 else "s"),
+                    "rows": rows,
+                })
+        except Exception as e:
+            logger.debug("course_charts.announcement_timeline: %s", e)
+
+    # ── Chart 4 (last resort): per-type inventory ────────────────────────
+    # If we still have nothing — module-shell-only courses like MPAMB sec
+    # 001 — surface what little is there so the strip isn't empty.
+    if len(charts) == 0:
+        try:
+            res = graph.query(
+                """
+                MATCH (c:LMSCourse {lms_id: $cid})
+                OPTIONAL MATCH (c)-[:HAS_MODULE]->(m)
+                OPTIONAL MATCH (m)-[:HAS_ITEM]->(r:LMSResource)
+                OPTIONAL MATCH (c)-[:HAS_ANNOUNCEMENT]->(an)
+                OPTIONAL MATCH (c)-[:HAS_ASSIGNMENT]->(a)
+                OPTIONAL MATCH (c)-[:HAS_GRADE]->(g)
+                OPTIONAL MATCH (c)-[:HAS_DISCUSSION]->(d)
+                OPTIONAL MATCH (c)-[:HAS_QUIZ]->(q)
+                RETURN count(DISTINCT m), count(DISTINCT r), count(DISTINCT an),
+                       count(DISTINCT a), count(DISTINCT g), count(DISTINCT d),
+                       count(DISTINCT q)
+                """,
+                {"cid": course_lms_id},
+            )
+            if res.result_set:
+                mm, rr, an, ass, gr, di, qz = res.result_set[0]
+                rows = [
+                    ("modules", mm), ("items", rr), ("announce", an),
+                    ("assigns", ass), ("grades", gr),
+                    ("discuss", di), ("quizzes", qz),
+                ]
+                rows = [{"label": k, "value": int(v or 0)} for k, v in rows]
+                # Always include the chart — empty bars communicate "the
+                # crawler ran but the LMS exposes nothing" honestly.
+                charts.append({
+                    "id": "course-inventory",
+                    "type": "bars",
+                    "title": "// what we've ingested",
+                    "subtitle": "everything we know about this course, by type",
+                    "rows": rows,
+                })
+        except Exception as e:
+            logger.debug("course_charts.inventory: %s", e)
+
     return charts
 
 
