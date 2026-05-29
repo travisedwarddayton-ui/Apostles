@@ -3,19 +3,18 @@
 Replaces the procedural composition that used to live in
 app/api/today.py:get_today. Now structured as a LangGraph so:
 
-  • Each composition step is named, traceable, and replaceable. A
-    later iteration can swap in a Qwen step between `score_concepts`
-    and `compose_brief` without touching the API endpoint or the
-    caller's contract.
-  • State is checkpointed in MongoDB per (student_email, date). Two
-    requests within the same calendar day return the same brief
-    without re-scoring — both because composition is deterministic
-    (no Qwen on the brief path) and because the checkpointer
-    short-circuits the second invocation.
-  • Idempotent across re-runs: every node is read-only against the
-    student's FalkorDB graph. The graph emits a brief; it never
-    writes :LMSConcept or :LMSCourse data back. Safe to invoke from
-    a request handler, a worker sweep, or a manual debug session.
+  • Each composition step is named, traceable, and replaceable.
+  • Every user-visible prose surface (brief text, engineered_today
+    plan) is Qwen-synthesised per
+    `feedback_dio_no_static_prose` — no template switches, no
+    hardcoded fallbacks, no string-constant footnotes.  Caching lives
+    at the synthesis layer (Mongo content-hash on each Qwen call's
+    inputs), so the same student with the same data returns the same
+    cached prose for free, and any data drift produces fresh prose
+    automatically.
+  • Idempotent across re-runs: every loader node is read-only
+    against the student's FalkorDB graph.  The graph emits a brief;
+    it never writes :LMSConcept or :LMSCourse data back.
 
 Scale notes (10k students):
   • Per-student-graph queries — one student doesn't see another's
@@ -23,8 +22,9 @@ Scale notes (10k students):
   • Result sets bounded by the concept count for one student
     (typically hundreds, sometimes ~2000 for content-rich tracks).
   • No fan-out: today is one student × one date × one brief.
-  • Mongo thread_id is `today-{email}-{YYYY-MM-DD}`, so
-    LangGraph's checkpointer dedupes identical runs.
+  • No graph-level checkpointer — the read-only view composer
+    contract.  See the refactor commit that dropped the
+    AsyncMongoDBSaver from view graphs.
 
 Term-relevance rule (the bug this graph is fixing):
   • `active_term_prefixes` = the term codes considered "active" for
@@ -497,19 +497,17 @@ async def compose_brief(state: TodayState) -> dict:
         logger.warning("brief prose synthesis failed: %s", e)
         brief_text = None
 
+    # Dio is agentic: every user-visible prose surface comes from Qwen
+    # synthesis, never from hardcoded strings or template switches.
+    # If synthesis is unavailable, brief_text stays empty and the
+    # frontend renders a loading / unavailable state — we do NOT
+    # substitute a stub sentence.  Same posture for the footnote:
+    # methodology explanations are prose and therefore synthesised.
+    # See feedback_dio_no_static_prose memory.
     if not brief_text:
-        # Stub — never the bulk of the today view, but ensures the
-        # envelope still ships if Qwen is unreachable.
-        if hc is None:
-            brief_text = ("No concepts indexed yet — open a course thread "
-                          "to seed the semantic layer.")
-        else:
-            brief_text = f"Today, the work that matters is <em>{hc['name']}</em>."
+        brief_text = ""
 
-    footnote = (
-        "Headline picked by yield: weakness × upcoming-assessment × "
-        f"signal density × recency. Active terms: {', '.join(prefixes) or '—'}."
-    )
+    footnote = ""
     return {
         "brief": {
             "date": state["today_iso"],
