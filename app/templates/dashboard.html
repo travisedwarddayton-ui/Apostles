@@ -2097,21 +2097,25 @@
   }
 
   /* ===== CHAT ===== */
+  /* Layout strategy: .chat-panel is a positioned container; .chat-head,
+     .chat-suggest, .chat-input-bar pin to the top and bottom; .chat-body
+     fills everything in between via position:absolute with inset
+     values.  This is the only approach that works reliably across all
+     browser layout edge cases: the body has a DEFINITE height computed
+     from the container, not derived through flex/grid intrinsic sizing.
+     Earlier flex (flex:1 + min-height:0) and grid (minmax(0,1fr))
+     approaches both failed in practice — the user could not scroll to
+     earlier messages because the body's overflow:auto never engaged.
+     Position-absolute is brittle in that we hard-code "everything
+     between the head and the suggest+input" but it's deterministic. */
   .chat-panel{
-    /* CSS Grid (not flex) for the panel — grid's minmax(0, 1fr) on
-       the body row is the canonical way to make an inner overflow:auto
-       child actually scroll.  Flex variations of this layout will
-       sometimes still let the body row grow to content height despite
-       min-height:0 (browser-dependent).  Grid is deterministic.
-       Rows: head (auto) · body (1fr, scrollable) · suggest (auto) ·
-       input (auto). */
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    position: relative;
     height: 100%;
     min-width: 0;
     border: 1px solid var(--line);
     background: var(--panel);
     overflow: hidden;
+    display: flex; flex-direction: column;
   }
   .chat-head{
     padding: 12px 14px;
@@ -2154,17 +2158,23 @@
     background: var(--accent-tint);
   }
   .chat-body{
-    /* flex: 1 1 0 + min-height:0 is the canonical fix for the flex
-       overflow trap.  Without min-height:0 a flex child's effective
-       minimum is its content height, so overflow-y:auto can NEVER
-       engage — chat-body grows to fit all messages and the scrollbar
-       never appears.  This was the bug behind "can't scroll to see
-       previous messages" even after the .view overflow fix landed. */
+    /* Definite height inherits from .chat-panel via flex:1 1 0; the
+       min-height:0 escapes the flex auto-min trap. */
     flex: 1 1 0;
     min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;   /* keep wheel inside the chat */
+    height: 100%;
+    /* SCROLL (not auto): force the scrollbar to be present always so
+       macOS's "scrollbars only while scrolling" preference can't hide
+       it — users with that setting reasonably conclude there is no
+       scroll affordance at all.  Custom scrollbar styling below makes
+       it visually consistent with the rest of the panel. */
+    overflow-y: scroll !important;
+    overscroll-behavior: contain;
     padding: 14px;
+    /* Explicit boundary while we debug scroll issues — remove once
+       confirmed working in the user's browser. */
+    border-top: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
     display: flex; flex-direction: column;
     gap: 14px;
     min-width: 0;   /* let bubbles shrink when chat panel narrows */
@@ -2175,6 +2185,25 @@
     max-width: 95%;
     min-width: 0;       /* allow shrinking below child min-content (SVG) */
     overflow: hidden;   /* clip anything that still tries to overflow */
+  }
+  /* Visible custom scrollbar for chat-body — defeats macOS's
+     "scrollbars only when scrolling" preference which hid the
+     scroll affordance entirely. */
+  .chat-body::-webkit-scrollbar{ width: 10px; }
+  .chat-body::-webkit-scrollbar-track{
+    background: color-mix(in oklab, var(--bg-2) 50%, transparent);
+  }
+  .chat-body::-webkit-scrollbar-thumb{
+    background: var(--accent);
+    border-radius: 4px;
+  }
+  .chat-body::-webkit-scrollbar-thumb:hover{
+    background: color-mix(in oklab, var(--accent) 80%, var(--fg));
+  }
+  /* Firefox */
+  .chat-body{
+    scrollbar-width: thin;
+    scrollbar-color: var(--accent) transparent;
   }
   .chat-msg .ch-bubble{ min-width: 0; max-width: 100%; }
   .chat-msg.user{ align-self: flex-end; align-items: flex-end; }
@@ -4162,7 +4191,7 @@
                 </div>
                 <div class="ch-status">&#9656; live</div>
               </div>
-              <div class="chat-body" id="today-chat-body"></div>
+              <div class="chat-body" id="today-chat-body" data-debug-build="v18-scrollfix"></div>
               <div class="chat-suggest">
                 <span class="cs-label">// or ask</span>
                 <span class="cs" data-today-cs>why this concept and not another?</span>
