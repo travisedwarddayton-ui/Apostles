@@ -3335,6 +3335,33 @@
     color: var(--muted); letter-spacing: 0.18em; text-transform: uppercase;
     font-weight: 500;
   }
+  /* Honest empty state on the course-detail view when ContentExtractor
+     hasn't run on any resources for this course.  Shows real data
+     counts + a re-sync button. */
+  .course-empty-state{
+    display: flex; flex-direction: column;
+    align-items: flex-start; gap: 12px;
+    padding: 22px 18px;
+    border: 1px dashed var(--line); border-radius: 6px;
+    background: color-mix(in oklab, var(--bg-2) 70%, var(--panel));
+  }
+  .course-empty-state .ces-counts{
+    font-family: var(--mono); font-size: 12px;
+    color: var(--muted); letter-spacing: 0.04em;
+  }
+  .course-empty-state .ces-counts b{ color: var(--fg); font-weight: 600; }
+  .course-empty-state .ces-resync{
+    background: transparent; color: var(--accent);
+    border: 1px solid var(--accent); border-radius: 4px;
+    padding: 6px 14px; font-family: var(--mono); font-size: 12px;
+    letter-spacing: 0.06em; cursor: pointer;
+  }
+  .course-empty-state .ces-resync:hover{
+    background: color-mix(in oklab, var(--accent) 10%, transparent);
+  }
+  .course-empty-state .ces-resync:disabled{
+    opacity: 0.6; cursor: default;
+  }
   .enrich-frame{
     font-family: var(--serif); font-style: italic; font-size: 13.5px;
     color: var(--fg-dim); line-height: 1.55; margin-top: 2px;
@@ -5757,7 +5784,27 @@
               }
               return blocks.join('');
             })()}
-            <div class="doors">${doors.map(renderDoor).join('') || `<div class="em-loading" style="grid-column:1 / -1;">no concepts indexed yet.</div>`}</div>
+            ${doors.length ? `<div class="doors">${doors.map(renderDoor).join('')}</div>` : (function(){
+              // Honest empty state — no doors means ContentExtractor
+              // hasn't run on any LMSResource for this course (the
+              // course-graph couldn't surface concepts).  Show what we
+              // DO have as data counts + a re-sync button so the student
+              // can trigger ingestion.  No platform narration.
+              const annN = (data.announcements || []).length;
+              const grdN = (data.grades || []).length;
+              const modN = (data.modules || []).length;
+              const resN = data.resource_count || 0;
+              const counts = [
+                modN ? `<b>${modN}</b> module${modN === 1 ? '' : 's'}` : '',
+                resN ? `<b>${resN}</b> resource${resN === 1 ? '' : 's'}` : '',
+                annN ? `<b>${annN}</b> announcement${annN === 1 ? '' : 's'}` : '',
+                grdN ? `<b>${grdN}</b> graded item${grdN === 1 ? '' : 's'}` : '',
+              ].filter(Boolean).join(' &middot; ');
+              return `<div class="course-empty-state">
+                <div class="ces-counts">${counts || 'nothing indexed yet'}</div>
+                <button class="ces-resync" id="ces-resync" data-lms-id="${esc(c.lms_id)}">↻ trigger re-sync</button>
+              </div>`;
+            })()}
             ${(data.weak_grades || []).length ? `
               <div class="concept-section">
                 <h5>// grades on the line in this course</h5>
@@ -5834,6 +5881,29 @@
       view.querySelectorAll('.door').forEach((el, i) => {
         el.addEventListener('click', () => sendChat('course', lmsId, `Help me understand ${doors[i].name}.`, view.querySelector('#cd-chat-body')));
       });
+      // Wire re-sync button on the honest empty state.  Calls the
+      // ContentExtractor endpoint for this course; UI flips to a
+      // "queued" state and the next page-load picks up whatever the
+      // sync produced.
+      const resyncBtn = view.querySelector('#ces-resync');
+      if (resyncBtn){
+        resyncBtn.addEventListener('click', async () => {
+          if (resyncBtn.disabled) return;
+          resyncBtn.disabled = true;
+          const originalText = resyncBtn.textContent;
+          resyncBtn.textContent = '… queueing';
+          try {
+            const r = await fetch('/api/sync/extract-content?course_lms_id='
+                                  + encodeURIComponent(lmsId),
+                                  {method: 'POST', credentials: 'same-origin'});
+            resyncBtn.textContent = r.ok
+              ? '✓ re-sync queued · refresh in a few minutes'
+              : `failed (HTTP ${r.status})`;
+          } catch (err){
+            resyncBtn.textContent = 'failed · ' + (err.message || err).slice(0, 40);
+          }
+        });
+      }
       // Wire chat form + suggestions
       view.querySelector('#cd-chat-form').addEventListener('submit', e => {
         e.preventDefault();

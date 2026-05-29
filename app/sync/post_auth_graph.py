@@ -356,6 +356,19 @@ async def fetch_courses(state: State) -> dict[str, Any]:
             except Exception:
                 logging.getLogger(__name__).exception(
                     "discussion deadlines failed for %s", email)
+            # Announcement-derived concept extraction — closes the
+            # langgraph defect where courses with announcements-only
+            # data had zero :LMSConcept and zero engineered surface
+            # to work with.  Qwen sweeps each announcement body,
+            # MERGEs :LMSConcept onto the course, projects each concept.
+            try:
+                from app.sync.announcement_concept_extraction import (
+                    extract_announcement_concepts,
+                )
+                await extract_announcement_concepts(email)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "announcement concept extraction failed for %s", email)
             await _asyncio.sleep(60)
             await enqueue_study_coach(student_email=email)
 
