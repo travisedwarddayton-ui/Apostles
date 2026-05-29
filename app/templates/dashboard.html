@@ -2098,6 +2098,13 @@
 
   /* ===== CHAT ===== */
   .chat-panel{
+    /* Explicit height:100% + min-height:0 so the panel reliably fills
+       its grid row and propagates that constraint to .chat-body.  The
+       previous flex:column + min-height:0 was correct in theory but
+       browser layout would size .chat-panel to its content when grid
+       row height was indeterminate in some Chromium layout paths. */
+    height: 100%;
+    min-height: 0;
     border: 1px solid var(--line);
     background: var(--panel);
     display: flex; flex-direction: column;
@@ -2145,7 +2152,16 @@
     background: var(--accent-tint);
   }
   .chat-body{
-    flex: 1; overflow-y: auto;
+    /* flex: 1 1 0 + min-height:0 is the canonical fix for the flex
+       overflow trap.  Without min-height:0 a flex child's effective
+       minimum is its content height, so overflow-y:auto can NEVER
+       engage — chat-body grows to fit all messages and the scrollbar
+       never appears.  This was the bug behind "can't scroll to see
+       previous messages" even after the .view overflow fix landed. */
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;   /* keep wheel inside the chat */
     padding: 14px;
     display: flex; flex-direction: column;
     gap: 14px;
