@@ -582,8 +582,15 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
     retrieval_mode: str
     if chunk_rows.result_set:
         retrieval_mode = "chunks+rerank"
+        # Conversation-aware retrieval: when history exists, compose the
+        # embedded string from prior topic + question so follow-ups like
+        # "why" / "tell me more" hit the right neighbourhood of the
+        # syllabus instead of generic word vectors.  Same shape as the
+        # today / course / concept fix.
+        from app.chat.retrieval_query import compose_retrieval_query
+        retrieval_str = compose_retrieval_query(question, body.history)
         try:
-            qvec = await _embed_question(question)
+            qvec = await _embed_question(retrieval_str)
         except (httpx.HTTPError, KeyError) as e:
             raise HTTPException(503, f"Embed service unavailable: {e}")
         # Stage 1 — cosine pool the top 50 candidates (cheap, ~1800 chunks

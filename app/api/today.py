@@ -406,20 +406,30 @@ async def chat_today(body: TodayChatRequest, request: Request):
     aux_context = "\n\n".join(aux_blocks)
 
     if not candidates and not aux_blocks:
+        # Empty-context branch — Qwen-synthesised, content-hash cached
+        # per feedback_dio_no_static_prose.  Signals are all zero, so
+        # the synthesizer will produce an honest re-sync nudge.
+        from app.chat.fallback_synthesis import synthesize_fallback_answer
+        synth = await synthesize_fallback_answer(
+            student_email=email, surface="today", question=question,
+            signals={
+                "chunks_count": 0, "announcements_count": 0,
+                "grades_count": 0, "upcoming_count": 0,
+                "all_zero": True,
+            },
+        )
         return {
-            "answer": (
-                "I don't have any of your course materials to draw from "
-                "yet — no readings, lectures, or slides are in the "
-                "graph. I can still talk about what's been announced, "
-                "what's due, or how your grades are tracking. Hit "
-                "re-sync from the dock if you just authenticated, then "
-                "ask again."
-            ),
+            "answer": synth or "",
             "citations": [],
             "context_used": 0,
         }
 
-    qvec = embed_text(question)
+    # Conversation-aware retrieval: when there's history, embed the
+    # trailing turns + question, not just the bare question.  Otherwise
+    # follow-ups like "why" return chunks about the WORD "why" instead
+    # of the prior topic.
+    from app.chat.retrieval_query import compose_retrieval_query
+    qvec = embed_text(compose_retrieval_query(question, body.history))
     if candidates:
         for c in candidates:
             c["score"] = _cosine(qvec, c["embedding"])
@@ -443,8 +453,18 @@ async def chat_today(body: TodayChatRequest, request: Request):
         "course code + source/item when it adds meaning. If the "
         "question requires the student to decide between options, "
         "be direct. If the context truly doesn't cover the question, "
-        "say so plainly. Output ONLY a JSON object: {\"answer\": "
-        "\"...\"}. No reasoning, no preamble, no code fences."
+        "say so plainly.\n\n"
+        "FORMATTING (critical for readability):\n"
+        "- Break the answer into 2-4 short paragraphs separated by a "
+        "  blank line.  No paragraph longer than ~3 sentences.\n"
+        "- Lead with the direct answer, then ground it in the context, "
+        "  then end with a concrete next step or implication.\n"
+        "- Use a markdown bullet list when enumerating 3+ items.\n"
+        "- Use **bold** sparingly for the 1-2 phrases that matter most.\n"
+        "- Use \\n\\n (literal blank lines in the JSON string) between "
+        "  paragraphs.\n\n"
+        "Output ONLY a JSON object: {\"answer\": \"...\"}. "
+        "No reasoning, no preamble, no code fences."
     )
     user_payload = (
         f"Retrieved context (across the student's whole graph):\n"

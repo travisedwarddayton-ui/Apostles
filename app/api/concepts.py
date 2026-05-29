@@ -466,22 +466,27 @@ async def chat_concept(name_key: str, body: ConceptChatRequest, request: Request
     aux_context = "\n\n".join(aux_blocks)
 
     if not candidates and not aux_blocks:
+        from app.chat.fallback_synthesis import synthesize_fallback_answer
+        synth = await synthesize_fallback_answer(
+            student_email=email, surface="concept", question=question,
+            signals={
+                "chunks_count": 0, "announcements_count": 0,
+                "grades_count": 0, "upcoming_count": 0,
+                "course_title": course_title, "course_code": course_code,
+                "concept_name": concept_name,
+                "all_zero": True,
+            },
+        )
         return {
-            "answer": (
-                f"None of your course materials directly mention "
-                f"{concept_name!r} yet. I can still help — tell me what "
-                f"you're stuck on and I'll work through it from first "
-                f"principles. Hit re-sync from the dock if you've just "
-                f"authenticated to pull anything new your professor "
-                f"posted."
-            ),
+            "answer": synth or "",
             "citations": [],
             "context_used": 0,
             "concept": {"name": concept_name, "key": name_key,
                         "course_code": course_code, "course_title": course_title},
         }
 
-    qvec = embed_text(question)
+    from app.chat.retrieval_query import compose_retrieval_query
+    qvec = embed_text(compose_retrieval_query(question, body.history))
     if candidates:
         for c in candidates:
             c["score"] = _cosine(qvec, c["embedding"])
@@ -503,8 +508,17 @@ async def chat_concept(name_key: str, body: ConceptChatRequest, request: Request
         "professor announcements that mention it — use ALL of them. "
         "Cite the source / item / announcement where it adds meaning. "
         "If the context truly doesn't cover the question, say so "
-        "plainly and suggest what to look up next. Output ONLY a JSON "
-        "object: {\"answer\": \"...\"}."
+        "plainly and suggest what to look up next.\n\n"
+        "FORMATTING (critical for readability):\n"
+        "- Break the answer into 2-4 short paragraphs separated by a "
+        "  blank line.  No paragraph longer than ~3 sentences.\n"
+        "- Lead with the direct answer, then ground it in the context, "
+        "  then end with a concrete next step.\n"
+        "- Use a markdown bullet list when enumerating 3+ items.\n"
+        "- Use **bold** sparingly for the 1-2 phrases that matter most.\n"
+        "- Use \\n\\n (literal blank lines in the JSON string) between "
+        "  paragraphs.\n\n"
+        "Output ONLY a JSON object: {\"answer\": \"...\"}."
     )
     user_payload = (
         f"Concept: {concept_name}\n"

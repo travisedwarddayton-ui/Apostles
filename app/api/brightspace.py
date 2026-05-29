@@ -638,7 +638,8 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         raise HTTPException(404, "Course not found")
     title, code = course_row[0]
 
-    qvec = embed_text(question)
+    from app.chat.retrieval_query import compose_retrieval_query
+    qvec = embed_text(compose_retrieval_query(question, body.history))
 
     chunks_res = graph.query(
         """
@@ -722,16 +723,46 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
     aux_context = "\n\n".join(aux_blocks)
 
     if not candidates and not aux_blocks:
+        from app.chat.fallback_synthesis import synthesize_fallback_answer
+        # Re-derive whatever counters we have so the synthesizer can
+        # name them concretely.  Each query is guarded — same idempotency
+        # contract as the upstream aux_blocks pulls.
+        email = _student_email(request)
+        ann_n = grade_n = upcoming_n = 0
+        try:
+            from app.neo4j_driver import get_student_graph
+            g_ = get_student_graph(email)
+            r1 = g_.query(
+                "MATCH (c:LMSCourse {lms_id:$cid})"
+                "-[:HAS_ANNOUNCEMENT]->(a) RETURN count(a)",
+                {"cid": lms_id}).result_set
+            ann_n = int((r1 and r1[0] and r1[0][0]) or 0)
+            r2 = g_.query(
+                "MATCH (c:LMSCourse {lms_id:$cid})-[:HAS_GRADE]->(g)"
+                " RETURN count(g)",
+                {"cid": lms_id}).result_set
+            grade_n = int((r2 and r2[0] and r2[0][0]) or 0)
+            r3 = g_.query(
+                "MATCH (c:LMSCourse {lms_id:$cid})"
+                "-[:HAS_ASSIGNMENT]->(a) WHERE a.due_date IS NOT NULL"
+                " RETURN count(a)",
+                {"cid": lms_id}).result_set
+            upcoming_n = int((r3 and r3[0] and r3[0][0]) or 0)
+        except Exception:
+            pass
+        synth = await synthesize_fallback_answer(
+            student_email=email, surface="course", question=question,
+            signals={
+                "chunks_count": 0,
+                "announcements_count": ann_n,
+                "grades_count": grade_n,
+                "upcoming_count": upcoming_n,
+                "course_title": title, "course_code": code,
+                "all_zero": (ann_n + grade_n + upcoming_n) == 0,
+            },
+        )
         return {
-            "answer": (
-                f"I don't have any course materials to draw from for "
-                f"{title or 'this course'} yet — no lecture notes, "
-                f"readings, or slides have made it into the graph. "
-                f"I can still help: ask me what's been announced, "
-                f"what's coming up on the schedule, or how your grade "
-                f"trajectory looks. If your professor has just posted "
-                f"new content, hit re-sync from the dock and try again."
-            ),
+            "answer": synth or "",
             "citations": [],
             "context_used": 0,
             "course": {"title": title, "code": code},
@@ -771,7 +802,17 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         "course. The retrieved context below may include reading/"
         "lecture passages, professor announcements, graded items, and "
         "assignment due dates — use ALL of them. Answer the student's "
-        "question using ONLY this context. Be concrete; cite the "
+        "question using ONLY this context.\n\n"
+        "FORMATTING (critical for readability):\n"
+        "- Break the answer into 2-4 short paragraphs separated by a "
+        "  blank line.  No paragraph longer than ~3 sentences.\n"
+        "- Lead with the direct answer, then ground it in the context, "
+        "  then end with a concrete next step.\n"
+        "- Use a markdown bullet list when enumerating 3+ items.\n"
+        "- Use **bold** sparingly for the 1-2 phrases that matter most.\n"
+        "- Use \\n\\n (literal blank lines in the JSON string) between "
+        "  paragraphs.\n\n"
+        "Be concrete; cite the "
         "specific announcement / passage / item you drew from. If the "
         "context truly doesn't cover the question, say so plainly and "
         "suggest what to look up next. "

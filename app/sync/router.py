@@ -82,6 +82,30 @@ async def trigger_extract_content(request: Request, background_tasks: Background
     return {"queued": True, "student_email": email, "course_lms_id": course_lms_id}
 
 
+@router.post("/course")
+async def trigger_course_sync(request: Request, background_tasks: BackgroundTasks,
+                              course_lms_id: str,
+                              student_email: str | None = None):
+    """Spawn course_sync_graph — the canonical, idempotent unit of LMS work.
+
+    Pipeline (all course-scoped, all MERGE/tombstone-backed):
+        agents /session/sync-courses  →  ContentExtractor
+        →  projection  →  announcement concepts  →  resource concepts
+        →  course_sync_runs tombstone
+
+    Safe to call repeatedly.  Unchanged inputs yield zero LLM calls and
+    zero duplicate graph writes."""
+    email = student_email or request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Not signed in")
+    if not course_lms_id:
+        raise HTTPException(400, "course_lms_id is required")
+    from app.sync.course_sync_graph import enqueue_course_sync
+    background_tasks.add_task(enqueue_course_sync, email, course_lms_id)
+    return {"queued": True, "student_email": email,
+            "course_lms_id": course_lms_id}
+
+
 @router.post("/syllabus-resources")
 async def trigger_syllabus_resources(request: Request,
                                      background_tasks: BackgroundTasks,

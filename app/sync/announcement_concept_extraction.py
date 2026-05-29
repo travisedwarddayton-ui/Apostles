@@ -107,20 +107,33 @@ async def _tombstone_set(student_email: str, ann_lms_id: str,
     )
 
 
-async def extract_announcement_concepts(student_email: str) -> dict:
+async def extract_announcement_concepts(
+    student_email: str,
+    course_lms_id: str | None = None,
+) -> dict:
     """Sweep every :LMSAnnouncement for the student, extract concepts,
-    MERGE :LMSConcept onto the course, project as :LMSChunk."""
+    MERGE :LMSConcept onto the course, project as :LMSChunk.
+
+    When course_lms_id is set, the sweep is scoped to a single course —
+    used by course_sync_graph so a course-scoped re-sync doesn't iterate
+    every announcement for the student."""
     graph = get_student_graph(student_email)
-    rows = graph.query(
+    cypher = (
         "MATCH (c:LMSCourse {student_email: $email})"
         "  -[:HAS_ANNOUNCEMENT]->(a:LMSAnnouncement) "
+    )
+    params: dict = {"email": student_email}
+    if course_lms_id:
+        cypher += "WHERE c.lms_id = $cid "
+        params["cid"] = course_lms_id
+    cypher += (
         "RETURN a.lms_id, "
         "       coalesce(c.lms_id, '') AS course_lms_id, "
         "       coalesce(c.code, '') AS course_code, "
         "       coalesce(a.title, '') AS title, "
-        "       coalesce(a.body, '') AS body",
-        {"email": student_email},
-    ).result_set
+        "       coalesce(a.body, '') AS body"
+    )
+    rows = graph.query(cypher, params).result_set
 
     processed = 0
     skipped = 0

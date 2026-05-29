@@ -50,12 +50,20 @@ const FETCHER_NODES = [
 ] as const
 
 // list_courses fans out N × F Sends — one per (course, fetcher) pair.
+// When courseIdFilter is set, only the matching course's fetchers dispatch.
 function dispatchPerCourseFetcher(state: CourseState) {
   if (!state.courses || state.courses.length === 0) {
     return 'emit_complete'
   }
+  const filter = state.courseIdFilter
+  const targets = filter
+    ? state.courses.filter((c) => c.lms_id === filter)
+    : state.courses
+  if (targets.length === 0) {
+    return 'emit_complete'
+  }
   const sends: Send[] = []
-  for (const c of state.courses) {
+  for (const c of targets) {
     for (const fetcher of FETCHER_NODES) {
       sends.push(new Send(fetcher, { ...state, __courseId: c.lms_id }))
     }
@@ -99,6 +107,7 @@ export async function runCourseGraph(args: {
   universityDomain: string
   portalBaseUrl: string
   platform: 'd2l' | 'canvas' | 'blackboard' | 'moodle' | 'schoology' | 'unknown'
+  courseIdFilter?: string
 }) {
   const graph = buildCourseGraph()
   const invocationId = `${Date.now()}`
@@ -109,6 +118,7 @@ export async function runCourseGraph(args: {
     portalBaseUrl:    args.portalBaseUrl,
     platform:         args.platform,
     invocationId,
+    courseIdFilter:   args.courseIdFilter,
     courses:          [],
     modules:          [],
     assignments:      [],
@@ -123,6 +133,6 @@ export async function runCourseGraph(args: {
     trace:            [],
     errors:           [],
   }, config)
-  console.log(`[course-graph] FINAL outcome=${JSON.stringify(result.outcome)} trace_len=${(result.trace ?? []).length}`)
+  console.log(`[course-graph] FINAL outcome=${JSON.stringify(result.outcome)} trace_len=${(result.trace ?? []).length} filter=${args.courseIdFilter ?? 'none'}`)
   return result
 }

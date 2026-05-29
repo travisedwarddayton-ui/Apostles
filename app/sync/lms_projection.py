@@ -58,15 +58,18 @@ def _ids_already_projected(graph, source_kind: str) -> set[str]:
     return {r[0] for r in rows if r and r[0]}
 
 
-def _course_records(graph, student_email: str) -> list[ProjectionRecord]:
+def _course_records(graph, student_email: str,
+                    course_lms_id: str | None = None) -> list[ProjectionRecord]:
     done = _ids_already_projected(graph, "lms_course")
-    rows = graph.query(
-        "MATCH (c:LMSCourse {student_email: $email}) "
-        "RETURN c.lms_id, coalesce(c.code, '') AS code, "
-        "       coalesce(c.title, '') AS title, "
-        "       coalesce(c.term, '') AS term",
-        {"email": student_email},
-    ).result_set
+    cypher = "MATCH (c:LMSCourse {student_email: $email}) "
+    params: dict = {"email": student_email}
+    if course_lms_id:
+        cypher += "WHERE c.lms_id = $cid "
+        params["cid"] = course_lms_id
+    cypher += ("RETURN c.lms_id, coalesce(c.code, '') AS code, "
+               "       coalesce(c.title, '') AS title, "
+               "       coalesce(c.term, '') AS term")
+    rows = graph.query(cypher, params).result_set
     out: list[ProjectionRecord] = []
     for lms_id, code, title, term in rows:
         if not lms_id or lms_id in done:
@@ -81,15 +84,20 @@ def _course_records(graph, student_email: str) -> list[ProjectionRecord]:
     return out
 
 
-def _module_records(graph, student_email: str) -> list[ProjectionRecord]:
+def _module_records(graph, student_email: str,
+                    course_lms_id: str | None = None) -> list[ProjectionRecord]:
     done = _ids_already_projected(graph, "lms_module")
-    rows = graph.query(
+    cypher = (
         "MATCH (c:LMSCourse {student_email: $email})"
         "  -[:HAS_MODULE*1..3]->(m:LMSModule {student_email: $email}) "
-        "RETURN m.lms_id, coalesce(c.code, '') AS code, "
-        "       coalesce(m.title, '') AS title",
-        {"email": student_email},
-    ).result_set
+    )
+    params: dict = {"email": student_email}
+    if course_lms_id:
+        cypher += "WHERE c.lms_id = $cid "
+        params["cid"] = course_lms_id
+    cypher += ("RETURN m.lms_id, coalesce(c.code, '') AS code, "
+               "       coalesce(m.title, '') AS title")
+    rows = graph.query(cypher, params).result_set
     out: list[ProjectionRecord] = []
     seen: set[str] = set()
     for lms_id, code, title in rows:
@@ -106,23 +114,28 @@ def _module_records(graph, student_email: str) -> list[ProjectionRecord]:
     return out
 
 
-def _grade_records(graph, student_email: str) -> list[ProjectionRecord]:
+def _grade_records(graph, student_email: str,
+                   course_lms_id: str | None = None) -> list[ProjectionRecord]:
     """LMSGrade canonical fields per the TS persist layer:
         item_name, points_earned, points_possible, letter_grade,
         last_crawled_at.  No `item` / `title` / `date` fields.  Letter
         grade is appended to the projection text when present so a
         chat query like "what did I get a B on" can find them."""
     done = _ids_already_projected(graph, "lms_grade")
-    rows = graph.query(
+    cypher = (
         "MATCH (c:LMSCourse {student_email: $email})"
         "  -[:HAS_GRADE]->(g:LMSGrade {student_email: $email}) "
-        "RETURN g.lms_id, coalesce(c.code, '') AS code, "
-        "       coalesce(g.item_name, '') AS item, "
-        "       g.points_earned, g.points_possible, "
-        "       coalesce(g.letter_grade, '') AS letter, "
-        "       coalesce(g.last_crawled_at, '') AS when_iso",
-        {"email": student_email},
-    ).result_set
+    )
+    params: dict = {"email": student_email}
+    if course_lms_id:
+        cypher += "WHERE c.lms_id = $cid "
+        params["cid"] = course_lms_id
+    cypher += ("RETURN g.lms_id, coalesce(c.code, '') AS code, "
+               "       coalesce(g.item_name, '') AS item, "
+               "       g.points_earned, g.points_possible, "
+               "       coalesce(g.letter_grade, '') AS letter, "
+               "       coalesce(g.last_crawled_at, '') AS when_iso")
+    rows = graph.query(cypher, params).result_set
     out: list[ProjectionRecord] = []
     for lms_id, code, item, earned, possible, letter, when_iso in rows:
         if not lms_id or lms_id in done:
@@ -210,19 +223,37 @@ def _deadline_records(graph, student_email: str) -> list[ProjectionRecord]:
     return out
 
 
-def _calendar_event_records(graph, student_email: str) -> list[ProjectionRecord]:
+def _calendar_event_records(graph, student_email: str,
+                            course_lms_id: str | None = None) -> list[ProjectionRecord]:
     done = _ids_already_projected(graph, "lms_calendar_event")
-    rows = graph.query(
-        "MATCH (e:LMSCalendarEvent {student_email: $email}) "
-        "OPTIONAL MATCH (c:LMSCourse {student_email: $email})"
-        "  -[:HAS_CALENDAR_EVENT|HAS_MODULE*0..2]->(e) "
-        "RETURN e.lms_id, coalesce(c.code, '') AS code, "
-        "       coalesce(toString(e.start), '') AS start, "
-        "       coalesce(toString(e.end), '') AS endi, "
-        "       coalesce(e.title, '') AS title, "
-        "       coalesce(e.location, '') AS location",
-        {"email": student_email},
-    ).result_set
+    # When course-scoped, switch OPTIONAL MATCH to required and filter by
+    # course lms_id — events without a course anchor are excluded.
+    if course_lms_id:
+        cypher = (
+            "MATCH (c:LMSCourse {student_email: $email})"
+            "  -[:HAS_CALENDAR_EVENT|HAS_MODULE*0..2]->"
+            "  (e:LMSCalendarEvent {student_email: $email}) "
+            "WHERE c.lms_id = $cid "
+            "RETURN e.lms_id, coalesce(c.code, '') AS code, "
+            "       coalesce(toString(e.start), '') AS start, "
+            "       coalesce(toString(e.end), '') AS endi, "
+            "       coalesce(e.title, '') AS title, "
+            "       coalesce(e.location, '') AS location"
+        )
+        params = {"email": student_email, "cid": course_lms_id}
+    else:
+        cypher = (
+            "MATCH (e:LMSCalendarEvent {student_email: $email}) "
+            "OPTIONAL MATCH (c:LMSCourse {student_email: $email})"
+            "  -[:HAS_CALENDAR_EVENT|HAS_MODULE*0..2]->(e) "
+            "RETURN e.lms_id, coalesce(c.code, '') AS code, "
+            "       coalesce(toString(e.start), '') AS start, "
+            "       coalesce(toString(e.end), '') AS endi, "
+            "       coalesce(e.title, '') AS title, "
+            "       coalesce(e.location, '') AS location"
+        )
+        params = {"email": student_email}
+    rows = graph.query(cypher, params).result_set
     out: list[ProjectionRecord] = []
     seen: set[str] = set()
     for lms_id, code, start, endi, title, location in rows:
@@ -248,27 +279,45 @@ def _calendar_event_records(graph, student_email: str) -> list[ProjectionRecord]
 # ── Public sweep ───────────────────────────────────────────────────────
 
 
-async def project_lms_nodes(student_email: str) -> dict:
+async def project_lms_nodes(
+    student_email: str,
+    course_lms_id: str | None = None,
+) -> dict:
     """Project all unprojected LMS-side nodes for one student.
 
     Returns per-kind counts.  Idempotent: nodes already projected are
     skipped via _ids_already_projected.
+
+    When course_lms_id is set, scope to one course — only the
+    course-bound kinds (lms_course, lms_module, lms_grade,
+    lms_calendar_event) run; action_item / email_deadline are skipped
+    because they aren't course-keyed in the graph.
     """
     graph = get_student_graph(student_email)
 
-    spec = [
+    course_scoped_spec = [
         ("lms_course", _course_records),
         ("lms_module", _module_records),
         ("lms_grade", _grade_records),
         ("lms_calendar_event", _calendar_event_records),
-        ("action_item", _action_item_records),
-        ("email_deadline", _deadline_records),
     ]
+    if course_lms_id:
+        spec = course_scoped_spec
+    else:
+        spec = course_scoped_spec + [
+            ("action_item", _action_item_records),
+            ("email_deadline", _deadline_records),
+        ]
 
     results: dict[str, dict] = {}
     for kind, fn in spec:
         try:
-            records = fn(graph, student_email)
+            # Course-scoped builders accept the filter; the email-mined ones
+            # don't (they aren't course-keyed) — selected out of `spec` above.
+            if course_lms_id:
+                records = fn(graph, student_email, course_lms_id=course_lms_id)
+            else:
+                records = fn(graph, student_email)
         except Exception as e:
             logger.exception("[lms-proj:%s] %s fetch failed: %s",
                              student_email, kind, e)

@@ -431,8 +431,10 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
 
     citations: list[dict] = []
     if chunks:
+        from app.chat.retrieval_query import compose_retrieval_query
         try:
-            qvec = await _embed_question(question)
+            qvec = await _embed_question(
+                compose_retrieval_query(question, body.history))
         except (httpx.HTTPError, KeyError) as e:
             raise HTTPException(503, f"Embed service unavailable: {e}")
         scored = [

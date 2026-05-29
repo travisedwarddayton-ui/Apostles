@@ -345,8 +345,10 @@ async def assignment_chat(lms_id: str, body: AssignmentChatRequest, request: Req
     candidates = _candidate_chunks(email=email, lms_id=lms_id)
     citations: list[dict] = []
     if candidates:
+        from app.chat.retrieval_query import compose_retrieval_query
         try:
-            qvec = await _embed_question(question)
+            qvec = await _embed_question(
+                compose_retrieval_query(question, body.history))
         except (httpx.HTTPError, KeyError) as e:
             raise HTTPException(503, f"Embed service unavailable: {e}")
         scored = [

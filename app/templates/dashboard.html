@@ -1014,9 +1014,18 @@
     position: absolute; inset: 0;
     display: none;
     flex-direction: column;
-    overflow-y: auto;
-    overflow-x: hidden;
+    /* CRITICAL: outer overflow MUST be hidden so inner scroll
+       containers (.today-main, .chat-body, .week-grid, etc.)
+       actually engage their own overflow-y:auto.  When this was
+       overflow-y:auto, the whole view would scroll instead and
+       chat-body's flex:1 would never bound its height — meaning
+       chat messages piled up below the viewport with no scroll. */
+    overflow: hidden;
   }
+  /* Views that don't have their own internal scrollers (mostly
+     simple settings/empty pages) opt back into page-level scroll
+     by setting data-scrollable="true" on the view element. */
+  .view[data-scrollable="true"]{ overflow-y: auto; overflow-x: hidden; }
   .view.active, .view-empty.active{
     display: flex;
     opacity: 1;
@@ -5893,7 +5902,10 @@
           const originalText = resyncBtn.textContent;
           resyncBtn.textContent = '… queueing';
           try {
-            const r = await fetch('/api/sync/extract-content?course_lms_id='
+            // course_sync_graph is the canonical idempotent pipeline:
+            // agents pull → ContentExtractor → projection → concept sweeps.
+            // Handles shell courses (no resources) AND chunks-without-concepts.
+            const r = await fetch('/sync/course?course_lms_id='
                                   + encodeURIComponent(lmsId),
                                   {method: 'POST', credentials: 'same-origin'});
             resyncBtn.textContent = r.ok
@@ -6064,6 +6076,22 @@
   }
 
   // ─────────── Generic chat sender. `kind` ∈ {course, concept, syllabus, today, week} ───────────
+  //
+  // Conversation continuity: every chat surface (today / week / course-X /
+  // concept-Y / syllabus) gets its own rolling history under
+  // window.dio.chatHistory[threadKey].  Each turn appends {role,content}
+  // for the user question and the agent answer, and the next request
+  // sends the last 6 turns so follow-ups like "why" / "go deeper" /
+  // "what about the other one?" actually resolve against prior context.
+  // Without this, every turn was a one-shot retrieval against just the
+  // question and follow-ups would retrieve unrelated chunks.
+  window.dio = window.dio || {};
+  window.dio.chatHistory = window.dio.chatHistory || {};
+
+  function _threadKey(kind, id){
+    return (kind === 'today' || kind === 'week') ? kind : `${kind}:${id}`;
+  }
+
   async function sendChat(kind, id, question, bodyEl){
     if (!bodyEl) return;
     const url = (
@@ -6084,15 +6112,29 @@
     bodyEl.insertAdjacentHTML('beforeend',
       `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
     requestAnimationFrame(() => { bodyEl.scrollTop = bodyEl.scrollHeight; });
+
+    // Resolve per-surface rolling history; backend slices last 6 turns.
+    const tkey = _threadKey(kind, id);
+    const hist = (window.dio.chatHistory[tkey] ||= []);
+    hist.push({role: 'user', content: question});
+
     try {
       const r = await fetch(url, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         credentials: 'same-origin',
-        body: JSON.stringify({question, top_k: 6, history: []}),
+        // Send the trailing window only — backend caps at last 6 anyway,
+        // and trimming here keeps payloads small over time.
+        body: JSON.stringify({question, top_k: 6, history: hist.slice(-12)}),
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
+      // Persist the assistant reply so the next turn carries it.
+      if (d.answer) hist.push({role: 'assistant', content: d.answer});
+      // Cap stored history so a long thread doesn't bloat memory; we
+      // only ever send the trailing window anyway.
+      if (hist.length > 30) hist.splice(0, hist.length - 30);
+
       const pending = bodyEl.querySelector('#' + pendingId);
       if (pending){
         const ansHtml = renderAgentMarkdown(d.answer || '');

@@ -149,6 +149,15 @@ export const CourseStateAnnotation = Annotation.Root({
   platform:          Annotation<LmsPlatform>(),
   invocationId:      Annotation<string>(),
 
+  // Optional course-scope filter — when set, list_courses still fetches the
+  // whole course list (cheap, one request) but dispatchPerCourseFetcher only
+  // fans out fetchers for the matching lms_id.  Lets a single course
+  // re-sync run in O(F) Sends instead of O(N×F).
+  courseIdFilter:    Annotation<string | undefined>({
+    reducer: (_p, n) => n,
+    default: () => undefined,
+  }),
+
   // Discovery
   courses:           Annotation<CourseRecord[]>({ reducer: (_p, n) => n, default: () => [] }),
 

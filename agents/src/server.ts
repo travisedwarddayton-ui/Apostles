@@ -1428,7 +1428,7 @@ router.post('/session/login', async (req: Request, res: Response) => {
  * LLM in the loop. Persists incrementally to Falkor via lms_graph_write.
  */
 router.post('/session/sync-courses', async (req: Request, res: Response) => {
-  const { student_email, university_domain, portal_base_url, platform } = req.body ?? {}
+  const { student_email, university_domain, portal_base_url, platform, course_lms_id } = req.body ?? {}
   if (!student_email || !university_domain || !portal_base_url) {
     res.status(400).json({ error: 'student_email, university_domain, and portal_base_url are required' })
     return
@@ -1439,6 +1439,9 @@ router.post('/session/sync-courses', async (req: Request, res: Response) => {
       universityDomain: university_domain,
       portalBaseUrl:    portal_base_url,
       platform:         platform ?? 'd2l',
+      courseIdFilter:   typeof course_lms_id === 'string' && course_lms_id.length > 0
+        ? course_lms_id
+        : undefined,
     })
     res.json({
       success: true,

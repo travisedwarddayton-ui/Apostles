@@ -296,81 +296,67 @@ async def fetch_courses(state: State) -> dict[str, Any]:
     #      Qwen-classifies every resource.
     #   3. StudyCoach — needs :LMSConcept rows from the extractor.
     async def _detect_then_extract_then_coach():
+        # 1. Fast heuristic syllabus tag so the syllabus tab populates
+        #    immediately — needs no Qwen, no chunks.
         try:
             await enqueue_syllabus_detector(email, use_llm=False)
         except Exception:
             pass  # defensive; enqueue already swallows
+
+        # 2. Per-course enrichment fan-out — THE canonical idempotent
+        #    pipeline.  Each course runs course_sync_graph with
+        #    skip_agents_pull=True (global pull already landed above):
+        #      ContentExtractor → projection → announcement concepts →
+        #      resource concepts → course_sync_runs tombstone.
+        #    Bounded concurrency keeps vLLM from melting.  Per-course
+        #    tombstones make the post-auth state observable at the
+        #    granularity the resync button operates on.
         try:
-            await enqueue_content_extractor(student_email=email)
-        finally:
-            # After extractor populates :LMSChunk, re-run the detector with
-            # use_llm=True so courses that had no title/module/filename
-            # signal can be classified from chunk text.
-            try:
-                await enqueue_syllabus_detector(email, use_llm=True)
-            except Exception:
-                pass
-            # Syllabus Resource Pipeline — extract + fetch + embed every
-            # URL / book / video referenced in a syllabus's "Additional
-            # Resources" sections. Idempotent via Mongo dedup so same URL
-            # across many students is processed once.
-            try:
-                from app.sync.syllabus_resource_pipeline.graph import (
-                    run_for_student as _run_srp,
-                )
-                await _run_srp(email)
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "syllabus resource pipeline failed for %s", email)
-            # Syllabus Calendar Pipeline — extract recurring meetings +
-            # dated events from each syllabus and surface them in the
-            # // orient rail and the weekly grid. Mongo tombstone makes
-            # re-runs cheap on unchanged syllabi.
-            try:
-                from app.sync.syllabus_calendar_pipeline.graph import (
-                    run_for_student as _run_scp,
-                )
-                await _run_scp(email)
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "syllabus calendar pipeline failed for %s", email)
-            # LMS projection sweep — project every LMSCourse / LMSModule /
-            # LMSGrade / LMSCalendarEvent (written by the TS agents
-            # service without embeddings) into :LMSChunk via the
-            # universal agent_projection contract.  Idempotent — only
-            # un-projected nodes get embedded.
-            try:
-                from app.sync.lms_projection import project_lms_nodes
-                await project_lms_nodes(email)
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "lms projection sweep failed for %s", email)
-            # Discussion deadline extraction (G1) — Qwen sweeps each
-            # :LMSDiscussion for due-date phrases and writes them as
-            # :SyllabusEvent. Mongo tombstone keeps re-runs cheap.
-            try:
-                from app.sync.discussion_deadlines import (
-                    extract_discussion_deadlines,
-                )
-                await extract_discussion_deadlines(email)
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "discussion deadlines failed for %s", email)
-            # Announcement-derived concept extraction — closes the
-            # langgraph defect where courses with announcements-only
-            # data had zero :LMSConcept and zero engineered surface
-            # to work with.  Qwen sweeps each announcement body,
-            # MERGEs :LMSConcept onto the course, projects each concept.
-            try:
-                from app.sync.announcement_concept_extraction import (
-                    extract_announcement_concepts,
-                )
-                await extract_announcement_concepts(email)
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "announcement concept extraction failed for %s", email)
-            await _asyncio.sleep(60)
-            await enqueue_study_coach(student_email=email)
+            from app.sync.course_sync_graph import (
+                enqueue_all_courses_enrichment,
+            )
+            await enqueue_all_courses_enrichment(email, max_concurrency=4)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "per-course enrichment fanout failed for %s", email)
+
+        # 3. LLM-aware syllabus detector — needs the :LMSChunks the
+        #    enrichment chain just wrote.
+        try:
+            await enqueue_syllabus_detector(email, use_llm=True)
+        except Exception:
+            pass
+
+        # 4. Whole-student sweeps that aren't yet course-scopable.
+        #    Each is internally idempotent via Mongo tombstones.
+        try:
+            from app.sync.syllabus_resource_pipeline.graph import (
+                run_for_student as _run_srp,
+            )
+            await _run_srp(email)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "syllabus resource pipeline failed for %s", email)
+        try:
+            from app.sync.syllabus_calendar_pipeline.graph import (
+                run_for_student as _run_scp,
+            )
+            await _run_scp(email)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "syllabus calendar pipeline failed for %s", email)
+        try:
+            from app.sync.discussion_deadlines import (
+                extract_discussion_deadlines,
+            )
+            await extract_discussion_deadlines(email)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "discussion deadlines failed for %s", email)
+
+        # 5. StudyCoach — needs concepts from step 2.
+        await _asyncio.sleep(60)
+        await enqueue_study_coach(student_email=email)
 
     _asyncio.create_task(_detect_then_extract_then_coach())
 
