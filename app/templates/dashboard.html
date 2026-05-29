@@ -4692,16 +4692,11 @@
           const cls = g.weak ? 'gp-weak' : (g.pct != null && g.pct >= 90 ? 'gp-strong' : 'gp-mid');
           return `<span class="grade-pill ${cls}" title="${esc(g.item || '')}">${esc(pct)} · ${esc((g.item || '').slice(0, 32))}</span>`;
         }).join('');
-        const verdict = grades.every(g => g.pct != null && g.pct >= 90)
-          ? `You've mastered the assessments tied to <em>${esc(hcName)}</em>. Deepen, don't repeat.`
-          : grades.some(g => g.weak)
-          ? `<em>${esc(hcName)}</em> is where you've been bleeding points. Fix the pattern, not the symptom.`
-          : `<em>${esc(hcName)}</em> shows up in graded work. Stay sharp.`;
+        // No prose verdict — the grade pills tell the story on their own.
         partsHtml.push(`
           <div class="enrich-block">
             <h5>// grades on the line</h5>
             <div class="grade-pill-row">${gradesH}</div>
-            <div class="enrich-frame">${verdict}</div>
           </div>`);
       }
       if (mats.length){
@@ -4730,7 +4725,6 @@
           <div class="enrich-block">
             <h5>// concepts that cluster with it</h5>
             <div class="cluster-row">${relH}</div>
-            <div class="enrich-frame">Mastering <em>${esc(hcName)}</em> usually shifts these too — they show up in the same course materials.</div>
           </div>`);
       }
       enrich.innerHTML = partsHtml.join('');
@@ -5099,8 +5093,7 @@
             <div class="enrich-block">
               <h5>// the headline concept this week</h5>
               <div class="enrich-frame">
-                Anchor the week around <em>${esc(hc.name)}</em>${hc.weak ? ' — you\'ve been bleeding points on it' : ''}.
-                <span class="cluster-chip${hc.weak ? ' weak' : ''}" data-th-jump="concept-${esc(hc.key)}" style="margin-left:8px;">open ${esc(hc.name)}<small>score ${hc.score}</small></span>
+                <span class="cluster-chip${hc.weak ? ' weak' : ''}" data-th-jump="concept-${esc(hc.key)}">open <em>${esc(hc.name)}</em><small>score ${hc.score}</small></span>
               </div>
             </div>`);
         }
@@ -5771,7 +5764,6 @@
                 <div class="grade-pill-row">${(data.weak_grades || []).map(g => `
                   <span class="grade-pill gp-weak" title="${esc(g.item || '')}">${esc(g.pct + '%')} · ${esc((g.item || '').slice(0, 32))}</span>
                 `).join('')}</div>
-                <div class="enrich-frame">Fixing these is where the biggest grade movement happens — the doors above tell you the concepts behind them.</div>
               </div>` : ''}
             ${(data.high_leverage_materials || []).length ? `
               <div class="concept-section">
@@ -5785,7 +5777,6 @@
                     <div class="mt-title">${esc(r.title)}</div>
                     <div class="mt-go">open →</div>
                   </a>`).join('')}</div>
-                <div class="enrich-frame">These resources cover multiple doors. Opening one teaches several headline ideas at once.</div>
               </div>` : ''}
             ${(data.announcements || []).length ? `
               <div class="concept-section">
@@ -5798,7 +5789,6 @@
                     <span class="wb-tag">announce</span>
                   </div>`;
                 }).join('')}</div>
-                <div class="enrich-frame">When a course hasn't posted modules or graded items yet, announcements are the live signal — read these to know what's actually happening in class.</div>
               </div>` : ''}
             <div class="ci-footnote">${esc((function(){
               const gItems = (intel.footnote && intel.footnote.graded_items) || 0;
