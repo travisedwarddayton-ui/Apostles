@@ -459,9 +459,19 @@ async def load_asks(state: TodayState) -> dict:
 
 
 async def compose_brief(state: TodayState) -> dict:
-    """Deterministic brief composition from the headline + signals.
-    No Qwen on this path — fast, reproducible. Open-ended commentary
-    lives on the today/chat side.
+    """Compose the today brief.
+
+    The prose used to be a switch over 4 hardcoded templates — same
+    headline + same flags → byte-identical string every refresh.  That
+    made today feel frozen even after the underlying data drifted.
+
+    Now: Qwen3-30B synthesises the brief prose from the same signals,
+    with the same Mongo content-hash cache contract as every other
+    engineered surface.  Same data → cached prose (free).  Any input
+    drifts (new grade, new headline, new deadline, rollover to
+    tomorrow) → hash changes → fresh prose synthesised.  Falls back
+    to a single-line stub when synthesis is unavailable so the
+    deterministic envelope still ships.
     """
     hc = state.get("headline_concept")
     reason = state.get("fallback_reason")
@@ -469,52 +479,36 @@ async def compose_brief(state: TodayState) -> dict:
     schedule = state.get("schedule") or []
     upcoming = state.get("upcoming") or []
     asks = state.get("asks_waiting") or []
+    grade_signals = state.get("grade_signals") or []
 
-    if hc is None:
-        brief_text = (
-            "No concepts indexed yet. Open a course thread to start "
-            "building the semantic layer — the daily brief gets sharper "
-            "the more material is ingested."
+    try:
+        from app.today.brief_prose_synthesis import synthesize_brief_prose
+        brief_text = await synthesize_brief_prose(
+            student_email=state["student_email"],
+            today_iso=state["today_iso"],
+            headline_concept=hc,
+            fallback_reason=reason,
+            active_term_prefixes=prefixes,
+            schedule=schedule,
+            upcoming=upcoming,
+            grade_signals=grade_signals,
         )
-    elif reason == "no_active_term_concepts":
-        course = (hc.get("course_code") or "").upper() or hc.get("course_title") or ""
-        brief_text = (
-            f"You're between terms — nothing's been indexed yet for "
-            f"{', '.join(prefixes) or 'this term'}. The most recent concept "
-            f"you've worked on is <em>{hc['name']}</em>"
-            + (f" from {course}" if course else "")
-            + (". Revisit it while the new term spins up, or open a course thread to seed the next batch.")
-        )
-    else:
-        course = (hc.get("course_code") or "").upper() or ""
-        course_phrase = f" ({course})" if course else ""
-        if hc.get("weak"):
-            why = (
-                f" You've lost points on it before — same pattern each time. "
-                f"Fix the pattern now and it stops bleeding points on every "
-                f"future assessment in this course."
-            )
-        elif hc.get("has_assessment"):
-            why = (
-                f" It's already shown up in graded work in this course, and "
-                f"the rest of today builds on it."
-            )
-        elif hc.get("score", 0) >= 5:
-            why = (
-                f" It shows up across {int(hc['score'])} signals in your "
-                f"indexed material — load-bearing for the work in front of you."
-            )
+    except Exception as e:
+        logger.warning("brief prose synthesis failed: %s", e)
+        brief_text = None
+
+    if not brief_text:
+        # Stub — never the bulk of the today view, but ensures the
+        # envelope still ships if Qwen is unreachable.
+        if hc is None:
+            brief_text = ("No concepts indexed yet — open a course thread "
+                          "to seed the semantic layer.")
         else:
-            why = " It's the freshest signal in your indexed material right now."
-        brief_text = (
-            f"Today, the work that matters is <em>{hc['name']}</em>{course_phrase}.{why}"
-        )
+            brief_text = f"Today, the work that matters is <em>{hc['name']}</em>."
 
     footnote = (
-        "I composed this brief by reading across your courses: gradebook, "
-        "indexed materials, schedule. Headline picked by yield: "
-        "weakness × upcoming-assessment × signal density × recency. "
-        f"Active terms today: {', '.join(prefixes) or '—'}."
+        "Headline picked by yield: weakness × upcoming-assessment × "
+        f"signal density × recency. Active terms: {', '.join(prefixes) or '—'}."
     )
     return {
         "brief": {
