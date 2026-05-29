@@ -4069,97 +4069,31 @@
           <div class="today-wrap">
             <div class="today-main">
 
-              <div class="today-stamp">tuesday &middot; september 08 &middot; week 3</div>
-              <h1 class="today-greeting">today, the work that matters is <em>modus tollens.</em></h1>
-              <p class="today-frame">
-                Pset 02 for <b>PHIL-UA 70</b> is due tonight at 23:59, and you got modus tollens wrong four times out of seven on pset 01 &mdash; same fallacy each time. If you fix that pattern today, the rest of pset 02 falls into place and you stop bleeding points on every future logic exam.
-              </p>
+              <!-- Skeleton only. Every prose surface populated by loadToday()
+                   from /api/today (Qwen-synthesised + content-hash cached).
+                   No hardcoded placeholder strings — see
+                   feedback_dio_no_static_prose memory. -->
+              <div class="today-stamp" id="today-stamp"></div>
+              <h1 class="today-greeting"></h1>
+              <p class="today-frame"></p>
 
               <div class="today-focus">
                 <div class="tf-tag">&#9670; one thing</div>
-                <div class="tf-name">spend 25 minutes inside <em>modus tollens</em></div>
-                <div class="tf-frame">
-                  Open the concept. We'll walk through where you flipped it on pset 01, drill five clean examples, then look at the three pset 02 problems that depend on it. By the time we close the thread, you'll feel the difference between <i>denying the antecedent</i> and <i>modus tollens</i> without thinking about it.
-                </div>
+                <div class="tf-name"></div>
                 <div class="tf-actions">
-                  <button class="tf-act primary" data-th-jump="concept-modus-tollens">open the concept &rarr;</button>
-                  <button class="tf-act">later · 14:45 block</button>
-                  <button class="tf-act">show me the pset 01 mistakes</button>
+                  <button class="tf-act primary" data-th-jump="">open the concept &rarr;</button>
                 </div>
               </div>
 
               <div class="today-rest">
                 <h5>// the rest of today</h5>
-                <div class="today-row">
-                  <div class="tr-time">09:00</div>
-                  <div class="tr-name">data 200 &middot; pandas lab pre-read<small>read 2.3&ndash;2.5 &middot; sketch lab outline</small></div>
-                  <div class="tr-kind focus">focus</div>
-                </div>
-                <div class="today-row">
-                  <div class="tr-time">11:00</div>
-                  <div class="tr-name">psych 25 &middot; cognitive neuroscience<small>silver 718 &middot; carrasco lecture 07: imaging</small></div>
-                  <div class="tr-kind class">class</div>
-                </div>
-                <div class="today-row">
-                  <div class="tr-time">12:30</div>
-                  <div class="tr-name">phil 70 &middot; logic<small>silver 207 &middot; field lecture: inference rules</small></div>
-                  <div class="tr-kind class">class</div>
-                </div>
-                <div class="today-row">
-                  <div class="tr-time">14:45</div>
-                  <div class="tr-name">modus tollens drill<small>scheduled by study coach &middot; 25 min</small></div>
-                  <div class="tr-kind focus">focus</div>
-                </div>
-                <div class="today-row">
-                  <div class="tr-time">16:00</div>
-                  <div class="tr-name">music 9 &middot; materials of music<small>silver 414 &middot; iverson lecture: baroque texture</small></div>
-                  <div class="tr-kind class">class</div>
-                </div>
-                <div class="today-row">
-                  <div class="tr-time">18:30</div>
-                  <div class="tr-name">cog 25 &middot; concept ladder<small>chapters 3 &amp; 4 &middot; visual + summary</small></div>
-                  <div class="tr-kind review">review</div>
-                </div>
-                <div class="today-row">
-                  <div class="tr-time">20:00</div>
-                  <div class="tr-name">cog 25 &middot; midterm sim<small>45 min &middot; mirrors fri exam &middot; closed book</small></div>
-                  <div class="tr-kind review">review</div>
-                </div>
-                <div class="today-row">
-                  <div class="tr-time">22:00</div>
-                  <div class="tr-name">submit pset 02 &middot; phil 70<small>after the modus tollens drill, this writes itself</small></div>
-                  <div class="tr-kind focus">submit</div>
-                </div>
               </div>
 
               <div class="today-asks">
-                <h5>// asks &middot; 2 decisions waiting</h5>
-                <div class="today-ask">
-                  <div class="ta-q">
-                    Your last response in <b>MUSIC-UA 9</b> dropped 3 points. Want me to add a weekly 90-min listening block?
-                    <small>study coach &middot; tied to rubric line "3+ period-specific features"</small>
-                  </div>
-                  <div class="ta-acts">
-                    <span class="ta-act yes">yes, add it</span>
-                    <span class="ta-act">not yet</span>
-                  </div>
-                </div>
-                <div class="today-ask">
-                  <div class="ta-q">
-                    Friday gym (17:00) overlaps with the <b>PSYCH-UA 25</b> mock exam I scheduled. Which one wins?
-                    <small>calendar &middot; conflict held since this morning</small>
-                  </div>
-                  <div class="ta-acts">
-                    <span class="ta-act">keep gym</span>
-                    <span class="ta-act">move gym</span>
-                    <span class="ta-act yes">move the mock</span>
-                  </div>
-                </div>
+                <h5>// asks waiting</h5>
               </div>
 
-              <p class="today-footnote">
-                I composed this morning's brief by reading across all 4 courses: <b>your gradebook</b>, <b>graded psets with GSI comments</b>, <b>this week's lecture transcripts</b>, your <b>calendar</b>, and the last <b>14 things you opened</b> in Dio. The one-thing recommendation is based on yield &mdash; modus tollens shows up in pset 02, the midterm, and <i>three</i> of Field's prior finals.
-              </p>
+              <p class="today-footnote"></p>
 
             </div>
 
@@ -4649,9 +4583,28 @@
       const r = await fetch('/api/today', {credentials: 'same-origin'});
       if (!r.ok) return;
       const d = await r.json();
+      // ── today-stamp: live date · weekday · ISO week
+      const stamp = view.querySelector('#today-stamp');
+      if (stamp && d.date){
+        const dt = new Date(d.date + 'T00:00:00');
+        if (!isNaN(dt)){
+          const dow = dt.toLocaleDateString('en-US', {weekday: 'long'}).toLowerCase();
+          const mon = dt.toLocaleDateString('en-US', {month: 'long'}).toLowerCase();
+          const day = String(dt.getDate()).padStart(2, '0');
+          // ISO week number — Mon-anchored, matching the rest of the app
+          const t = new Date(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()));
+          const dayNum = t.getUTCDay() || 7;
+          t.setUTCDate(t.getUTCDate() + 4 - dayNum);
+          const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+          const week = Math.ceil((((t - yearStart) / 86400000) + 1) / 7);
+          stamp.textContent = `${dow} · ${mon} ${day} · week ${week}`;
+        }
+      }
       const greet = view.querySelector('.today-greeting');
       if (greet && d.headline_concept){
         greet.innerHTML = `today, the work that matters is <em>${esc(d.headline_concept.name)}.</em>`;
+      } else if (greet){
+        greet.innerHTML = '';
       }
       const frame = view.querySelector('.today-frame');
       if (frame && d.brief){
