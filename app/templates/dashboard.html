@@ -4062,7 +4062,7 @@
           <div class="engage-glyph">&#9671;</div>
           <div class="engage-meta">
             <div class="engage-name">dio<span class="engage-status">&#9656; today's brief</span></div>
-            <div class="engage-action">composed at 06:00 &middot; reading across all 4 courses &middot; <b>1 thing matters most today</b></div>
+            <div class="engage-action" id="today-engage-action"></div>
           </div>
         </div>
         <div class="view-body">
@@ -4133,7 +4133,7 @@
           <div class="engage-glyph">&#9638;</div>
           <div class="engage-meta">
             <div class="engage-name">this week<span class="engage-status">&#9656; weekly breakdown</span></div>
-            <div class="engage-action" id="reports-engage-action">your deadlines and grades, week by week &middot; loading…</div>
+            <div class="engage-action" id="reports-engage-action"></div>
           </div>
         </div>
         <div class="view-body">
@@ -4190,7 +4190,7 @@
           <div class="engage-glyph">&#9638;</div>
           <div class="engage-meta">
             <div class="engage-name">calendar<span class="engage-status">&#9656; composing</span></div>
-            <div class="engage-action" id="week-engage-action">your class meetings, your assignment deadlines, one grid &middot; loading…</div>
+            <div class="engage-action" id="week-engage-action"></div>
           </div>
         </div>
         <div class="view-body">
@@ -4228,7 +4228,7 @@
                 <div class="ch-glyph">&#9638;</div>
                 <div class="ch-name">
                   calendar
-                  <small>grounded in your real class meetings and due dates</small>
+                  <small></small>
                 </div>
                 <div class="ch-status">&#9656; live</div>
               </div>
@@ -4258,7 +4258,7 @@
           <div class="engage-glyph">▣</div>
           <div class="engage-meta">
             <div class="engage-name" id="cd-engage-name">course</div>
-            <div class="engage-action" id="cd-engage-action">your readings, notes, psets, and lectures · all in the conversation · ask anything</div>
+            <div class="engage-action" id="cd-engage-action"></div>
           </div>
         </div>
         <div class="view-body" id="cd-body">
@@ -4298,7 +4298,7 @@
           <div class="engage-glyph">○</div>
           <div class="engage-meta">
             <div class="engage-name" id="cn-engage-name">concept<span class="engage-status">▸ concept</span></div>
-            <div class="engage-action" id="cn-engage-action">grounded in your readings, notes, and graded work</div>
+            <div class="engage-action" id="cn-engage-action"></div>
           </div>
         </div>
         <div class="view-body" id="cn-body">
@@ -4606,6 +4606,13 @@
       } else if (greet){
         greet.innerHTML = '';
       }
+      // engage-action: surface the engineered_today.headline (already
+      // Qwen-synthesised + content-hash cached).  No hardcoded prose.
+      const tea = view.querySelector('#today-engage-action');
+      if (tea){
+        const et = d.engineered_today || {};
+        tea.textContent = et.headline || '';
+      }
       const frame = view.querySelector('.today-frame');
       if (frame && d.brief){
         // Brief from today_graph may include limited HTML (<em>…</em>
@@ -4654,7 +4661,13 @@
       }
       const tfName = view.querySelector('.today-focus .tf-name');
       if (tfName && d.headline_concept){
-        tfName.innerHTML = `spend 25 minutes inside <em>${esc(d.headline_concept.name)}</em>`;
+        // tfName carries the engineered headline if synthesis succeeded,
+        // otherwise just the concept name.  No hardcoded "spend 25 minutes"
+        // — duration is the student's call, not ours to invent.
+        const etHead = (d.engineered_today && d.engineered_today.headline) || '';
+        tfName.innerHTML = etHead
+          ? esc(etHead)
+          : `<em>${esc(d.headline_concept.name)}</em>`;
       }
       // ───────── Enrichment: grades + materials + related concepts ─────────
       // Surfaced after the "one thing" focus card so the student sees
@@ -4760,7 +4773,7 @@
           const empty = document.createElement('div');
           empty.className = 'today-empty-row';
           empty.style.cssText = 'padding:18px 4px;color:var(--muted);font-family:var(--mono);font-size:11px;letter-spacing:0.06em;line-height:1.6;';
-          empty.innerHTML = `No classes, due dates, or scheduled blocks for today.<br/>Open a concept or course thread on the left — that's where the work is.`;
+          empty.textContent = 'No scheduled work today.';
           rest.appendChild(empty);
         }
       }
@@ -4789,15 +4802,9 @@
 
       // Seed the today chat with a welcome bubble that reflects the
       // composed brief (only if the chat-body is currently empty —
-      // don't trample an active conversation on re-loads).
-      const cb = view.querySelector('#today-chat-body');
-      if (cb && cb.children.length === 0){
-        const hc = d.headline_concept;
-        const greeting = hc
-          ? `Good morning. Today's one thing is <b>${esc(hc.name)}</b> — ask me <i>why this</i>, or pull me into any specific course thread.`
-          : `Good morning. Ask me anything across your enrolled courses — I'll read across every reading, lecture, and grade to answer.`;
-        cb.innerHTML = chatBubbleHtml('agent', `dio · ${nowHM()}`, greeting, []);
-      }
+      // Empty chat — no seed bubble.  The student types when they want
+      // to; we never put words in the platform's mouth that aren't
+      // Qwen-synthesised against their data.
     } catch (err){
       console.warn('today load failed:', err);
     }
@@ -4825,9 +4832,11 @@
       const weeks = d.weeks || [];
       const term = (d.active_term || '').toLowerCase();
       if (engageEl){
+        // Data-driven label only — no methodology prose ("grounded in
+        // your graph" etc.) per feedback_dio_no_static_prose.
         engageEl.innerHTML = d.course_count
-          ? `<b>${d.course_count}</b> active course${d.course_count === 1 ? '' : 's'} this term &middot; weekly breakdown &middot; grounded in your graph`
-          : `no active courses in the current term &middot; ingestion pending or between terms`;
+          ? `<b>${d.course_count}</b> active course${d.course_count === 1 ? '' : 's'} this term`
+          : '';
       }
       if (!weeks.length){
         if (titleEl) titleEl.textContent = term ? `${term}` : 'this week';
@@ -5057,14 +5066,14 @@
           .replace(/&lt;b&gt;/g, '<b>').replace(/&lt;\/b&gt;/g, '</b>');
         summary.innerHTML = safe;
       }
-      // Replace static engage-action with real counts so the line under
-      // "calendar" never reads "3.5 hr/day study target ..." boilerplate.
+      // Data-driven counts only — no methodology prose tail per
+      // feedback_dio_no_static_prose.
       const engage = view.querySelector('#week-engage-action');
       if (engage){
         const counts = d.counts || {total: 0, classes: 0, assessments: 0};
         engage.innerHTML = counts.total
-          ? `<b>${counts.classes}</b> class meeting${counts.classes === 1 ? '' : 's'} &middot; <b>${counts.assessments}</b> deadline${counts.assessments === 1 ? '' : 's'} &middot; one grid, one source`
-          : `no class meetings or deadlines in this week's graph — between terms or awaiting next ingest`;
+          ? `<b>${counts.classes}</b> class meeting${counts.classes === 1 ? '' : 's'} &middot; <b>${counts.assessments}</b> deadline${counts.assessments === 1 ? '' : 's'}`
+          : '';
       }
       // Day headers — replace the MON 09.07 / TUE 09.08 / ... boilerplate
       // with the real Mon-Sun dates for this week.
@@ -5166,11 +5175,7 @@
     const wBody = document.getElementById('week-chat-body');
     if (wForm && !wForm.dataset.wired){
       wForm.dataset.wired = '1';
-      // Seed welcome bubble once
-      if (wBody && wBody.children.length === 0){
-        wBody.innerHTML = chatBubbleHtml('agent', 'calendar',
-          `I read across your week. Ask me <i>protect a block</i>, <i>why is wednesday light</i>, or <i>what should I move</i> — I answer from your readings, gradebook, and the schedule.`, []);
-      }
+      // Empty week chat — no hardcoded seed prose.
       wForm.addEventListener('submit', e => {
         e.preventDefault();
         const inp = document.getElementById('week-chat-input');
@@ -5427,37 +5432,13 @@
   //      N announcements — most recent: Z. trigger re-sync."
   //   4. nothing → honest "ingestion pending" message.
   function buildCourseChatSeed(data, c){
-    const title  = '<b>' + esc(c.title || 'this course') + '</b>';
-    const intel  = data.intelligence || {};
-    const doors  = intel.doors || [];
-    const weak   = data.weak_grades || [];
-    const mats   = data.high_leverage_materials || [];
-    const anns   = data.announcements || [];
-
-    // 1. Weakness + a door that addresses it.
-    if (weak.length && doors.length){
-      const w = weak[0];
-      const d = doors[0];
-      const mat = mats[0];
-      const matLine = mat
-        ? ` The single highest-leverage material is <em>${esc(mat.title)}</em>.`
-        : '';
-      return `You're losing points on <em>${esc(w.item || 'graded work')}</em> (${esc(w.pct)}%). The next 25 minutes belong to <em>${esc(d.name)}</em> — it's the concept that lives behind that pattern.${matLine} Open the door on the left, or ask me <i>why this and not another</i>.`;
-    }
-    // 2. Doors only — pick the strongest "now" door for direction.
-    if (doors.length){
-      const d = doors.find(x => x.state === 'now') || doors[0];
-      const why = d.why ? ` ${esc(d.why)}` : '';
-      return `Focus next on <em>${esc(d.name)}</em>.${why} Open the door on the left to drill it, or ask me where it'll show up in your graded work.`;
-    }
-    // 3. Announcement-only courses (ACE-UE 110 shape).
-    if (anns.length){
-      const a = anns[0];
-      const when = a.posted_at ? new Date(a.posted_at).toLocaleDateString('en-US', {month:'short', day:'numeric'}) : '';
-      return `No syllabus or graded items are indexed for ${title} yet — but the professor posted ${anns.length} announcement${anns.length === 1 ? '' : 's'}. Most recent: <em>${esc(a.title)}</em>${when ? ` (${esc(when.toLowerCase())})` : ''}. Trigger a re-sync to pull modules + assignments, or ask me what's been posted.`;
-    }
-    // 4. Truly empty.
-    return `I have nothing indexed for ${title} yet. Trigger a re-sync from the dock to ingest, or ask me anyway — I'll tell you exactly what I'm missing.`;
+    // Seed bubble = the engineered_course_plan headline (already Qwen-
+    // synthesised + content-hash cached per the projection contract).
+    // No template switches, no hardcoded prose tails per
+    // feedback_dio_no_static_prose.  Caller skips the bubble when this
+    // returns empty.
+    const ecp = data.engineered_course_plan || {};
+    return ecp.headline ? esc(ecp.headline) : '';
   }
 
   // ─────────── Concept chat seed (proactive coaching) ───────────
@@ -5466,30 +5447,10 @@
   // differentiate) — open with the strongest one rather than reciting
   // chunk counts.
   function buildConceptChatSeed(data){
-    const c = data.concept || {};
-    const course = data.course || {};
-    const code = (course.code || '').toString();
-    const pins = data.pins || [];
-    const weak = pins.find(p => p.weak);
-    const nudges = data.nudges || [];
-    const rel = data.related_concepts || [];
-
-    const title = '<em>' + esc(c.name || 'this concept') + '</em>';
-    const courseTag = code ? ` in <b>${esc(code)}</b>` : '';
-
-    if (weak){
-      const n = nudges.find(x => x.kind === 'drill') || nudges[0];
-      const nLine = n ? ` Start with <em>${esc(n.name)}</em>: ${esc(n.frame)}` : '';
-      return `${title}${courseTag} is where you lost points on <em>${esc(weak.item)}</em> (${esc(weak.pct)}%).${nLine} Or hit a nudge on the right and I'll walk you through it.`;
-    }
-    if (nudges.length){
-      const n = nudges[0];
-      return `${title}${courseTag} is on your map.${rel.length ? ` It clusters with ${esc(rel[0].name)}${rel.length > 1 ? ' and ' + (rel.length - 1) + ' more' : ''}.` : ''} Next move: <em>${esc(n.name)}</em> — ${esc(n.frame)}`;
-    }
-    if (rel.length){
-      return `${title}${courseTag} clusters most tightly with <em>${esc(rel[0].name)}</em>. Mastering one usually shifts the other. Ask me how they connect, or pick one and we drill.`;
-    }
-    return `${title}${courseTag} — tell me where you're stuck, or ask <i>how do I tell this apart from its lookalike?</i>`;
+    // Concept doesn't yet have an engineered_concept_plan synthesis
+    // (open follow-up: add app/concepts/concept_plan_synthesis.py).
+    // Until that exists, no seed bubble — caller skips it when empty.
+    return '';
   }
 
   // ─────────── Chat-panel resize (drag the divider between content and chat) ───────────
@@ -5698,6 +5659,13 @@
         </div>`;
       };
 
+      // Course-detail invite: surface the engineered_course_plan
+      // headline (Qwen-synthesised + content-hash cached) — never a
+      // hardcoded "What do you want to understand in X this week?".
+      const ecpInline = data.engineered_course_plan || {};
+      const inviteText = ecpInline.headline || '';
+      const cdEngage = view.querySelector('#cd-engage-action');
+      if (cdEngage) cdEngage.textContent = inviteText;
       body.innerHTML = `
         <div class="ci-wrap">
           <div class="ci-main">
@@ -5706,13 +5674,10 @@
               <div class="ci-head-lite">
                 <div class="ci-code">${esc(code)}</div>
                 <h2 class="ci-title">${esc(c.title)}</h2>
-                <div class="ci-prof">${esc(c.instructor || (data.modules.length + ' modules captured'))}</div>
+                <div class="ci-prof">${esc(c.instructor || '')}</div>
               </div>
             </div>
-            <div>
-              <div class="ci-invite">What do you want to <em>understand</em> in ${esc(c.title)} this week?</div>
-              <div class="ci-invite-sub">These ${doors.length} ideas are surfacing across your course materials right now.</div>
-            </div>
+            ${inviteText ? `<div><div class="ci-invite">${esc(inviteText)}</div></div>` : ''}
             ${(function(){
               const ecp = data.engineered_course_plan || {};
               if (!ecp.headline) return '';
@@ -5849,13 +5814,17 @@
           <div class="chat-panel" id="cd-chat-panel">
             <div class="chat-head">
               <div class="ch-glyph">▣</div>
-              <div class="ch-name">${esc(code.toLowerCase())}<small>course intelligence · grounded in your material</small></div>
+              <div class="ch-name">${esc(code.toLowerCase())}<small></small></div>
               <div class="ch-status">&#9656; live</div>
             </div>
             <div class="chat-body" id="cd-chat-body">
-              ${chatBubbleHtml('agent', `${code.toLowerCase()} · just now`,
-                buildCourseChatSeed(data, c),
-                [], [/* charts attached after fetch below */])}
+              ${(function(){
+                const seed = buildCourseChatSeed(data, c);
+                return seed
+                  ? chatBubbleHtml('agent', `${code.toLowerCase()} · just now`,
+                                   seed, [], [])
+                  : '';
+              })()}
             </div>
             <div class="chat-suggest">
               <span class="cs-label">// or ask</span>
@@ -5909,7 +5878,11 @@
       const course = data.course || {};
       const code = parseCode(course.code) || '';
       engageName.innerHTML = `<span style="font-family:var(--serif);font-style:italic;font-weight:500;">${esc(c.name)}</span><span class="engage-status">▸ concept</span>`;
-      engageAction.innerHTML = `${esc((code || '').toUpperCase())} · ${esc(course.title || '')} · grounded in your indexed material`;
+      // Data-driven label only — code + course title, no prose tail.
+      engageAction.textContent = [
+        (code || '').toUpperCase(),
+        course.title || '',
+      ].filter(Boolean).join(' · ');
 
       const pinsHtml = (data.pins || []).map(p => `
         <div class="pin">
@@ -5985,9 +5958,12 @@
               <div class="ch-status">▸ live</div>
             </div>
             <div class="chat-body" id="cn-chat-body">
-              ${chatBubbleHtml('agent', `concept · just now`,
-                buildConceptChatSeed(data),
-                [], [/* charts attached after fetch below */])}
+              ${(function(){
+                const seed = buildConceptChatSeed(data);
+                return seed
+                  ? chatBubbleHtml('agent', `concept · just now`, seed, [], [])
+                  : '';
+              })()}
             </div>
             <div class="chat-suggest">
               <span class="cs-label">// or ask</span>
@@ -6341,10 +6317,8 @@
       pdfChat.hidden = false;
       emptyEl.hidden = true;
 
-      chatBody.innerHTML = chatBubbleHtml('agent',
-        'syllabus · just now',
-        `Ask me anything about the syllabus on the left — grading, deadlines, readings, policies.`,
-        []);
+      // Empty syllabus chat — no hardcoded seed prose.
+      chatBody.innerHTML = '';
       chatInput.value = '';
 
       const isPdf = isPdfResource(c);
