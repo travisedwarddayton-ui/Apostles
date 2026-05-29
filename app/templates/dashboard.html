@@ -2166,15 +2166,10 @@
     /* SCROLL (not auto): force the scrollbar to be present always so
        macOS's "scrollbars only while scrolling" preference can't hide
        it — users with that setting reasonably conclude there is no
-       scroll affordance at all.  Custom scrollbar styling below makes
-       it visually consistent with the rest of the panel. */
+       scroll affordance at all. */
     overflow-y: scroll !important;
     overscroll-behavior: contain;
     padding: 14px;
-    /* Explicit boundary while we debug scroll issues — remove once
-       confirmed working in the user's browser. */
-    border-top: 2px solid var(--accent);
-    border-bottom: 2px solid var(--accent);
     display: flex; flex-direction: column;
     gap: 14px;
     min-width: 0;   /* let bubbles shrink when chat panel narrows */
@@ -5229,6 +5224,101 @@
   }
 
   // ─────────── Today + week chat panels (broadest retrieval) ───────────
+  // ─────────── Scroll affordances for every chat-body ───────────
+  //
+  // Discovered the hard way: even with overflow-y:scroll !important,
+  // some browsers (notably Chromium on macOS with hidden scrollbars)
+  // wouldn't route wheel events to the chat-body if the wheel started
+  // outside it.  And the visible scrollbar didn't always accept drag
+  // either.  This wires explicit wheel + keyboard handlers so users
+  // can always reach earlier messages.
+  //
+  // - Wheel anywhere inside .chat-panel scrolls the chat-body.
+  // - Home / End / PageUp / PageDown when chat-body or its input has
+  //   focus does the obvious thing.
+  // - Re-runnable; per-element flag prevents double-wiring.
+  function wireChatScrollAffordances(){
+    document.querySelectorAll('.chat-body').forEach(body => {
+      if (body.dataset.scrollWired) return;
+      body.dataset.scrollWired = '1';
+
+      // Make the body explicitly focusable so keyboard nav works on it.
+      if (!body.hasAttribute('tabindex')) body.setAttribute('tabindex', '0');
+
+      // AGGRESSIVE: intercept wheel on chat-body itself with
+      // preventDefault.  This bypasses whatever is preventing native
+      // wheel from scrolling — chat-panel context menus, captured
+      // events, browser-specific quirks, anything.  We do the
+      // scrollTop math by hand.
+      body.addEventListener('wheel', (e) => {
+        const before = body.scrollTop;
+        body.scrollTop += e.deltaY;
+        // If we actually consumed a scroll, prevent the page from
+        // also scrolling — but only then.  When already at top/
+        // bottom, let the wheel propagate so parents can react.
+        if (body.scrollTop !== before){
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, {passive: false});
+
+      // Forward wheel from siblings (head / suggest / input) too.
+      const panel = body.closest('.chat-panel');
+      if (panel && !panel.dataset.wheelWired){
+        panel.dataset.wheelWired = '1';
+        panel.addEventListener('wheel', (e) => {
+          if (body.contains(e.target)) return;  // body handles its own
+          body.scrollTop += e.deltaY;
+        }, {passive: true});
+      }
+
+      // Keyboard nav (Home / End / PageUp / PageDown).
+      body.addEventListener('keydown', (e) => {
+        const h = body.clientHeight;
+        if (e.key === 'Home'){ body.scrollTop = 0; e.preventDefault(); }
+        else if (e.key === 'End'){ body.scrollTop = body.scrollHeight; e.preventDefault(); }
+        else if (e.key === 'PageUp'){ body.scrollTop -= h * 0.9; e.preventDefault(); }
+        else if (e.key === 'PageDown'){ body.scrollTop += h * 0.9; e.preventDefault(); }
+      });
+
+      // Subtle "↑ first" pill — appears only when there IS scrollable
+      // content above the current position.  Lets users reach the
+      // start of a long thread even when the scrollbar is hidden by
+      // macOS preferences.
+      const pill = document.createElement('button');
+      pill.type = 'button';
+      pill.className = 'chat-jumpup';
+      pill.textContent = '↑ first';
+      pill.style.cssText = (
+        'position:absolute; top:8px; right:14px; z-index:10; ' +
+        'font-family:var(--mono); font-size:9.5px; letter-spacing:0.14em; ' +
+        'text-transform:uppercase; padding:4px 9px; ' +
+        'background:transparent; color:var(--accent); ' +
+        'border:1px solid var(--accent); cursor:pointer; ' +
+        'opacity:0; transition:opacity 180ms; pointer-events:none;'
+      );
+      pill.addEventListener('click', () => { body.scrollTop = 0; });
+      if (panel) panel.appendChild(pill);
+      const updatePill = () => {
+        const showAt = body.clientHeight * 0.6;
+        const show = body.scrollTop > showAt;
+        pill.style.opacity = show ? '1' : '0';
+        pill.style.pointerEvents = show ? 'auto' : 'none';
+      };
+      body.addEventListener('scroll', updatePill, {passive: true});
+      const obs = new MutationObserver(updatePill);
+      obs.observe(body, {childList: true, subtree: false});
+      updatePill();
+
+      // Rehydrate from localStorage if this surface has prior history.
+      // Idempotent — rehydrateChatBody no-ops if the body already has
+      // .chat-msg children, so course/concept loaders that lazy-mount
+      // and then re-call don't double-render.
+      const tkey = body.dataset.threadKey || _threadKeyFromId(body.id);
+      if (tkey) rehydrateChatBody(body, tkey);
+    });
+  }
+
   function wireTopLevelChat(){
     // Today
     const tForm = document.getElementById('today-chat-form');
@@ -5910,7 +6000,7 @@
               <div class="ch-name">${esc(code.toLowerCase())}<small></small></div>
               <div class="ch-status">&#9656; live</div>
             </div>
-            <div class="chat-body" id="cd-chat-body">
+            <div class="chat-body" id="cd-chat-body" data-thread-key="course:${lmsId}">
               ${(function(){
                 const seed = buildCourseChatSeed(data, c);
                 return seed
@@ -6076,7 +6166,7 @@
               <div class="ch-name">${esc(c.name)}<small>concept · drilled by your material</small></div>
               <div class="ch-status">▸ live</div>
             </div>
-            <div class="chat-body" id="cn-chat-body">
+            <div class="chat-body" id="cn-chat-body" data-thread-key="concept:${key}">
               ${(function(){
                 const seed = buildConceptChatSeed(data);
                 return seed
@@ -6139,6 +6229,88 @@
     return (kind === 'today' || kind === 'week') ? kind : `${kind}:${id}`;
   }
 
+  // Static-HTML chat bodies (today / week / reports) have known IDs;
+  // dynamic ones (course-detail, concept-detail) get their key set as
+  // data-thread-key by the loader since the lmsId / name-key isn't
+  // in the ID.
+  function _threadKeyFromId(elId){
+    if (elId === 'today-chat-body') return 'today';
+    if (elId === 'week-chat-body')  return 'week';
+    return null;
+  }
+
+  // ─── Conversation persistence (localStorage) ───────────────────
+  //
+  // Why: window.dio.chatHistory is in-memory only, so a page refresh
+  // wiped every prior turn from the visible chat-body AND from the
+  // history sent to the next /chat request.  The user could see only
+  // the latest exchange, with no scrollback — which they correctly
+  // identified as "I cannot see the initial message".  Persisting
+  // here closes the gap on both the visual side (rehydrate bubbles
+  // into the DOM on load) and the retrieval side (the rehydrated
+  // history goes back into window.dio.chatHistory so the next
+  // /chat call has full continuity).
+  //
+  // Per-surface key.  7-day TTL — old conversations decay; this
+  // is a study assistant, not a long-term thread archive.  Capped at
+  // 60 turns so storage stays small.
+
+  const DIO_HISTORY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+  const DIO_HISTORY_MAX_TURNS = 60;
+
+  function _historyStorageKey(threadKey){
+    return 'dio.chat.' + threadKey;
+  }
+
+  function loadHistoryFromStorage(threadKey){
+    try {
+      const raw = localStorage.getItem(_historyStorageKey(threadKey));
+      if (!raw) return [];
+      const wrap = JSON.parse(raw);
+      if (!wrap || typeof wrap.savedAt !== 'number') return [];
+      if (Date.now() - wrap.savedAt > DIO_HISTORY_TTL_MS){
+        localStorage.removeItem(_historyStorageKey(threadKey));
+        return [];
+      }
+      return Array.isArray(wrap.turns) ? wrap.turns : [];
+    } catch { return []; }
+  }
+
+  function saveHistoryToStorage(threadKey, turns){
+    try {
+      const trimmed = turns.slice(-DIO_HISTORY_MAX_TURNS);
+      localStorage.setItem(_historyStorageKey(threadKey), JSON.stringify({
+        savedAt: Date.now(),
+        turns: trimmed,
+      }));
+    } catch {
+      // QuotaExceededError / SecurityError — non-fatal, just drop.
+    }
+  }
+
+  function rehydrateChatBody(bodyEl, threadKey){
+    if (!bodyEl || !threadKey) return;
+    // Idempotent: only fill an empty body so we don't double-render
+    // when a loader re-runs in the same session.
+    if (bodyEl.querySelector('.chat-msg')) return;
+    const turns = loadHistoryFromStorage(threadKey);
+    if (!turns.length) return;
+    // Mirror into the in-memory store so sendChat picks up where
+    // we left off — backend continuity stays intact.
+    window.dio.chatHistory[threadKey] = turns.slice();
+    const html = turns.map(t => {
+      if (t.role === 'user'){
+        return chatBubbleHtml('user', 'you', esc(t.content || ''), []);
+      }
+      return chatBubbleHtml('agent', 'restored',
+        renderAgentMarkdown(t.content || ''), [], []);
+    }).join('');
+    bodyEl.insertAdjacentHTML('afterbegin', html);
+    // Scroll to bottom so the latest restored turn is in view; the
+    // user scrolls UP to reach earlier turns (now they actually can).
+    requestAnimationFrame(() => { bodyEl.scrollTop = bodyEl.scrollHeight; });
+  }
+
   async function sendChat(kind, id, question, bodyEl){
     if (!bodyEl) return;
     const url = (
@@ -6164,6 +6336,9 @@
     const tkey = _threadKey(kind, id);
     const hist = (window.dio.chatHistory[tkey] ||= []);
     hist.push({role: 'user', content: question});
+    // Persist immediately so a network failure on the agent call
+    // still preserves the user's question across refresh.
+    saveHistoryToStorage(tkey, hist);
 
     try {
       const r = await fetch(url, {
@@ -6181,6 +6356,8 @@
       // Cap stored history so a long thread doesn't bloat memory; we
       // only ever send the trailing window anyway.
       if (hist.length > 30) hist.splice(0, hist.length - 30);
+      // Persist again after the reply lands.
+      saveHistoryToStorage(tkey, hist);
 
       const pending = bodyEl.querySelector('#' + pendingId);
       if (pending){
@@ -6281,6 +6458,13 @@
     // Wire the static-markup chat panels (today + week) and the
     // bottom-of-dock "+ new thread" CTA. Idempotent — won't double-wire.
     wireTopLevelChat();
+    wireChatScrollAffordances();
+    // Re-wire scroll affordances each time a course/concept/syllabus
+    // view lazy-loads its own chat-body — the loader inserts new
+    // .chat-body elements that need wiring too.
+    document.addEventListener('DOMNodeInserted', () => {
+      requestAnimationFrame(wireChatScrollAffordances);
+    });
     wireNewThreadCta();
     wireResyncCta();
     wireChatResizers();
