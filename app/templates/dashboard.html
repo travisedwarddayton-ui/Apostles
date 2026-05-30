@@ -1995,6 +1995,18 @@
   .view[data-view="homework-doc"] > .view-body{ padding: 0; }
   .hwd-wrap{ display: flex; height: 100%; min-height: 0; }
   .hwd-chat{ width: 38%; min-width: 280px; display: flex; min-height: 0; }
+  .hwd-chat-head{
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 14px; border-bottom: 1px solid var(--line);
+    background: var(--panel); flex: 0 0 auto;
+  }
+  .hwd-chat-title{ font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--muted); font-weight: 700; }
+  .hwd-clear{
+    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+    font-size: 11.5px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+  }
+  .hwd-clear:hover{ border-color: var(--accent); color: var(--accent); }
   .hwd-chat .chat-panel{ flex: 1; border: none;
     border-right: 1px solid var(--line); min-height: 0; }
   .hwd-paper{ flex: 1; display: flex; flex-direction: column;
@@ -2445,143 +2457,57 @@
     gap: 14px;
     min-width: 0;   /* let bubbles shrink when chat panel narrows */
   }
+  /* ───── basic, readable chat (stripped of the heavy themed styling
+     that kept causing contrast/readability problems) ───── */
   .chat-msg{
-    display: flex; flex-direction: column;
-    gap: 5px;
-    max-width: 95%;
-    min-width: 0;       /* allow shrinking below child min-content (SVG) */
-    overflow: hidden;   /* clip anything that still tries to overflow */
+    display: flex; flex-direction: column; gap: 3px;
+    max-width: 100%; min-width: 0; margin-bottom: 10px;
   }
-  /* Visible custom scrollbar for chat-body — defeats macOS's
-     "scrollbars only when scrolling" preference which hid the
-     scroll affordance entirely. */
+  /* keep the scrollbar visible (macOS hides it otherwise) */
   .chat-body::-webkit-scrollbar{ width: 10px; }
-  .chat-body::-webkit-scrollbar-track{
-    background: color-mix(in oklab, var(--bg-2) 50%, transparent);
-  }
-  .chat-body::-webkit-scrollbar-thumb{
-    background: var(--accent);
-    border-radius: 4px;
-  }
-  .chat-body::-webkit-scrollbar-thumb:hover{
-    background: color-mix(in oklab, var(--accent) 80%, var(--fg));
-  }
-  /* Firefox */
-  .chat-body{
-    scrollbar-width: thin;
-    scrollbar-color: var(--accent) transparent;
-  }
-  .chat-msg .ch-bubble{ min-width: 0; max-width: 100%; }
-  .chat-msg.user{ align-self: flex-end; align-items: flex-end; }
-  .chat-msg.agent{ align-self: flex-start; }
+  .chat-body::-webkit-scrollbar-thumb{ background: var(--line); border-radius: 4px; }
+  .chat-body{ scrollbar-width: thin; }
+
   .chat-msg .ch-from{
-    font-family: var(--mono);
-    font-size: 9px;
-    color: var(--muted);
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    font-size: 11px; color: var(--muted); font-weight: 600;
   }
+  .chat-msg .ch-bubble{
+    font-family: var(--body); font-size: 14px; line-height: 1.6;
+    color: var(--fg); max-width: 100%; min-width: 0; overflow-wrap: anywhere;
+  }
+  /* user message: light neutral bubble; agent: plain readable text */
   .chat-msg.user .ch-bubble{
-    background: var(--accent);
-    color: var(--accent-ink);
-    padding: 9px 12px;
-    font-size: 13px;
-    line-height: 1.5;
-    font-family: var(--body);
-    border-radius: 0;
+    background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 8px 12px;
   }
-  .chat-msg.agent .ch-bubble{
-    background: var(--bg-2);
-    color: var(--fg);
-    border: 1px solid var(--line);
-    padding: 14px 16px;
-    font-size: 14px;
-    line-height: 1.65;
-    font-family: var(--body);
-    /* Comfortable line length (~70ch) so long answers don't stretch
-       across the whole chat panel and become impossible to scan. */
-    max-width: min(70ch, 100%);
-    min-width: 0;
-    overflow-wrap: anywhere;
-    word-break: normal;
-  }
-  /* Paragraphs — generous spacing so blocks of prose breathe like a
-     GPT / Claude.ai reply, not a wall of <br/>s.  First/last p strip
-     their margin so the bubble padding owns the boundary. */
-  .chat-msg.agent .ch-bubble p{
-    margin: 0 0 12px 0;
-  }
+  .chat-msg.agent .ch-bubble p{ margin: 0 0 10px 0; }
   .chat-msg.agent .ch-bubble p:first-child{ margin-top: 0; }
   .chat-msg.agent .ch-bubble p:last-child{ margin-bottom: 0; }
   .chat-msg.agent .ch-bubble b,
-  .chat-msg.agent .ch-bubble strong{ color: var(--fg); font-weight: 600; }
-  .chat-msg.agent .ch-bubble em{ font-style: italic; color: var(--fg); }
-  /* Lists — match GPT's indented list look. */
-  .chat-msg.agent .ch-bubble .ch-list{
-    margin: 4px 0 12px 0;
-    padding-left: 22px;
-  }
-  .chat-msg.agent .ch-bubble .ch-list:last-child{ margin-bottom: 0; }
-  .chat-msg.agent .ch-bubble .ch-list li{
-    margin: 4px 0;
-    padding-left: 2px;
-  }
-  /* Inline code + fenced code blocks. */
+  .chat-msg.agent .ch-bubble strong{ font-weight: 700; }
+  .chat-msg.agent .ch-bubble em{ font-style: italic; }
+  .chat-msg.agent .ch-bubble .ch-list{ margin: 4px 0 10px 0; padding-left: 20px; }
+  .chat-msg.agent .ch-bubble .ch-list li{ margin: 3px 0; }
   .chat-msg.agent .ch-bubble code{
-    font-family: var(--mono);
-    font-size: 0.92em;
-    padding: 1px 5px;
-    background: color-mix(in oklab, var(--bg-2) 70%, var(--muted));
-    border-radius: 3px;
-    color: var(--fg);
+    font-family: var(--mono); font-size: 0.9em; padding: 0 4px;
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 3px;
   }
   .chat-msg.agent .ch-bubble .ch-code{
-    margin: 8px 0 12px 0;
-    padding: 10px 12px;
-    background: color-mix(in oklab, var(--bg-2) 60%, var(--muted));
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    overflow-x: auto;
-    font-size: 12.5px;
-    line-height: 1.5;
+    margin: 8px 0; padding: 10px 12px; background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 4px; overflow-x: auto;
+    font-size: 12.5px; line-height: 1.5;
   }
-  .chat-msg.agent .ch-bubble .ch-code code{
-    background: transparent;
-    padding: 0;
-    font-size: inherit;
-  }
+  .chat-msg.agent .ch-bubble .ch-code code{ background: transparent; border: none; padding: 0; }
   .chat-msg.agent .ch-bubble .pdf-quote{
-    display: block;
-    border-left: 2px solid var(--accent);
-    padding: 6px 10px;
-    margin: 8px 0;
-    font-family: var(--display);
-    font-style: italic;
-    font-size: 12px;
-    color: var(--fg);
-    background: var(--violet-tint);
+    display: block; border-left: 3px solid var(--line); padding: 4px 10px;
+    margin: 8px 0; font-style: italic; color: var(--fg);
   }
-  .chat-msg .citations{
-    display: flex; flex-wrap: wrap; gap: 4px;
-  }
+  .chat-msg .citations{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   .chat-msg .cite{
-    display: inline-flex; align-items: center; gap: 4px;
-    font-family: var(--mono);
-    font-size: 9px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    border: 1px solid var(--line-2);
-    padding: 2px 7px;
-    color: var(--accent);
-    cursor: pointer;
-    background: var(--panel);
-    font-weight: 600;
+    font-size: 11px; color: var(--accent); cursor: pointer;
+    text-decoration: underline; text-underline-offset: 2px;
   }
-  .chat-msg .cite:hover{
-    background: var(--violet-tint);
-    border-color: var(--accent);
-  }
-  .chat-msg .cite::before{ content: "§"; opacity: 0.7; }
+  .chat-msg .cite:hover{ opacity: 0.75; }
 
   /* Inline chart cards inside chat bubbles — graphics + illustrations
      are what make a reply "informative". The charts live in the agent's
@@ -4675,6 +4601,10 @@
           <div class="hwd-wrap">
             <div class="hwd-chat">
               <div class="chat-panel">
+                <div class="hwd-chat-head">
+                  <span class="hwd-chat-title">chat</span>
+                  <button type="button" class="hwd-clear" id="hwd-clear" title="clear the conversation and start over">&#8635; start over</button>
+                </div>
                 <div class="chat-body" id="hwd-chat-body"></div>
                 <form class="chat-input-bar" id="hwd-chat-form" style="cursor:text;">
                   <span class="cib-prompt">&gt;</span>
@@ -7366,12 +7296,30 @@
     if (wrap) wrap.innerHTML = '<span class="cc-done">&#10003; all sections committed to the document</span>';
   }
 
+  async function hwClearChat(){
+    const docId = window.dio.hw.docId;
+    if (!docId) return;
+    const body = document.getElementById('hwd-chat-body');
+    try {
+      await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/clear-chat',
+        { method: 'POST', credentials: 'same-origin' });
+    } catch (_){}
+    if (body) body.innerHTML = '';
+    window.dio.hw.staged = {};
+    clearTimeout(window.dio.hw.draftTimer);
+    window.dio.hw.drafting = false;
+    const input = document.getElementById('hwd-chat-input');
+    if (input) input.focus();
+  }
+
   (function wireHomeworkWorkspace(){
     const form  = document.getElementById('hwd-chat-form');
     const input = document.getElementById('hwd-chat-input');
     const docEl = document.getElementById('hwd-doc');
     const titleEl = document.getElementById('hwd-title');
     const dl    = document.getElementById('hwd-download');
+    const clearBtn = document.getElementById('hwd-clear');
+    if (clearBtn) clearBtn.addEventListener('click', hwClearChat);
     if (form && input){
       form.addEventListener('submit', (e) => {
         e.preventDefault();

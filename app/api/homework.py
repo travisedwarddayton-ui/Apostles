@@ -419,6 +419,22 @@ async def create_or_open_doc(body: CreateDocRequest, request: Request):
     return doc
 
 
+@router.post("/homework/doc/{doc_id}/clear-chat")
+async def clear_chat(doc_id: str, request: Request):
+    """Start the conversation over: wipe the chat history (and any in-flight
+    draft run state).  The document, framework, sources, and commits are
+    left intact."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    get_student_graph(email).query(
+        "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+        "SET d.chat_json = '[]', d.draft_run_json = NULL, d.updated_at = $now",
+        {"e": email, "id": doc_id, "now": _now()})
+    return {"ok": True, "doc_id": doc_id}
+
+
 @router.get("/homework/doc/{doc_id}")
 async def get_doc(doc_id: str, request: Request):
     email = _student_email(request)
