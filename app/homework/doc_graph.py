@@ -314,6 +314,46 @@ async def converse_node(state: DocState) -> dict:
         for c in coursework
     ) or "  (no course materials retrieved for this turn)"
 
+    # ── Question / Explain mode ─────────────────────────────────────────
+    # The reply IS the answer — give the full explanation, never a terse "I
+    # did X" confirmation, and never stage a change.
+    if state.get("suppress_commit"):
+        cw_block = "\n".join(f'- "{c["title"]}": {c.get("excerpt", "")[:240]}'
+                             for c in coursework)
+        sys_q = (
+            "/no_think\n"
+            "You are a sharp study and writing tutor. Answer the student's "
+            "question about their document clearly, specifically, and in full — "
+            "this answer is shown in the chat and is the whole point of the "
+            "turn, so never reply with a one-line 'I explained it' confirmation; "
+            "give the actual explanation. Ground it in the student's course "
+            "material when relevant. Do NOT change the document.\n"
+            "Output ONLY a JSON object: {\"reply\": \"<your full answer>\"}. "
+            "No code fences."
+        )
+        user_q = (
+            f"Document title: {state.get('title') or '(untitled)'}\n\n"
+            + (f"Relevant course material:\n{cw_block}\n\n" if cw_block else "")
+            + f"Current document:\n{doc_text}\n\n"
+            + f"Student asks: {state.get('message') or ''}\n\n"
+            "Return ONLY {\"reply\": \"...\"} with the full answer."
+        )
+        reply = ""
+        try:
+            b = await chat_json([{"role": "system", "content": sys_q},
+                                 {"role": "user", "content": user_q}],
+                                max_tokens=1400, temperature=0.4)
+            if isinstance(b, dict):
+                reply = str(b.get("reply") or "").strip()
+        except QwenError as e:
+            logger.warning("converse(explain) failed: %s", e)
+            reply = "I couldn't reach the model just now — try again in a moment."
+        if not reply:
+            reply = "I'm not sure how to explain that — could you rephrase?"
+        trace = list(state.get("trace") or [])
+        trace.append("converse: explain (no commit)")
+        return {"reply": reply, "staged_commit": None, "trace": trace}
+
     system = (
         "/no_think\n"
         "You are the student's writing assistant. The document only changes "
