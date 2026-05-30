@@ -31,6 +31,31 @@ from app.qwen import QwenError, chat_json
 
 logger = logging.getLogger(__name__)
 
+# Citation priority tiers (lower = preferred for the bibliography):
+#   1 = direct learning resource (the student's coursework)
+#   2 = scholarly source (book / journal / academic site)
+#   3 = general open web (study guides, blogs, etc.)
+_TIER_LABEL = {1: "learning resource", 2: "scholarly", 3: "web"}
+
+_SCHOLARLY_DOMAINS = {
+    "jstor.org", "doi.org", "ncbi.nlm.nih.gov", "pubmed.ncbi.nlm.nih.gov",
+    "sciencedirect.com", "springer.com", "link.springer.com",
+    "onlinelibrary.wiley.com", "tandfonline.com", "cambridge.org",
+    "academic.oup.com", "oup.com", "sagepub.com", "researchgate.net",
+    "semanticscholar.org", "arxiv.org", "scholar.google.com",
+    "muse.jhu.edu", "proquest.com", "nature.com", "plos.org", "jstor",
+}
+
+
+def _web_tier(url: str) -> int:
+    """Scholarly web (journals, .edu, .gov) = tier 2; everything else = 3."""
+    dom = urlparse(url).netloc.replace("www.", "").lower()
+    if dom in _SCHOLARLY_DOMAINS or dom.endswith((".edu", ".gov", ".ac.uk")):
+        return 2
+    if any(s in dom for s in ("jstor", "springer", "wiley", "tandfonline", "oup")):
+        return 2
+    return 3
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # coursework
@@ -55,6 +80,7 @@ async def find_coursework(*, email: str, text: str, course_lms_id: str | None,
     src = {k: v for k, v in cw[0].items() if k != "excerpt"}
     return {
         "provider": "coursework",
+        "tier": 1, "tier_label": _TIER_LABEL[1],
         "score": round(float(top["score"]), 3),
         "snippet": (top.get("preview") or "")[:180],
         "source": normalize_source(src) | {"id": src.get("id")},
@@ -92,6 +118,7 @@ async def find_known_work(*, text: str) -> dict | None:
         return None
     return {
         "provider": "knowledge",
+        "tier": 2, "tier_label": _TIER_LABEL[2],
         "score": 0.5,
         "snippet": "",
         "source": normalize_source(s),
@@ -137,8 +164,10 @@ async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
         if not t or not url.startswith("http"):
             continue
         domain = urlparse(url).netloc.replace("www.", "")
+        tier = _web_tier(url)
         out.append({
             "provider": "web",
+            "tier": tier, "tier_label": _TIER_LABEL[tier],
             "score": 0.3,
             "snippet": "",
             "source": normalize_source({
@@ -172,10 +201,9 @@ async def find_citations(*, email: str, text: str, course_lms_id: str | None,
         candidates.append(known)
     if isinstance(web, list):
         candidates.extend(web)
-    # stable order: coursework, knowledge, web (providers already ordered)
-    _rank = {"coursework": 0, "knowledge": 1, "web": 2}
-    candidates.sort(key=lambda c: (_rank.get(c["provider"], 9), -c.get("score", 0)))
-    return candidates[:5]
+    # Priority order: learning resource (1) → scholarly (2) → web (3).
+    candidates.sort(key=lambda c: (c.get("tier", 3), -c.get("score", 0)))
+    return candidates[:6]
 
 
 async def predict_citation(*, email: str, text: str, course_lms_id: str | None,
@@ -194,7 +222,7 @@ async def predict_citation(*, email: str, text: str, course_lms_id: str | None,
     for i, c in enumerate(candidates):
         s = c["source"]
         auth = ", ".join(a.get("family", "") for a in s.get("authors", []) if a.get("family"))
-        bits = [f'{i}: [{c["provider"]}] "{c["label"]}"']
+        bits = [f'{i}: [tier {c.get("tier", 3)} · {c.get("tier_label", "web")}] "{c["label"]}"']
         if auth:
             bits.append(f"by {auth}")
         if c.get("snippet"):
@@ -204,10 +232,16 @@ async def predict_citation(*, email: str, text: str, course_lms_id: str | None,
     system = (
         "/no_think\n"
         "You pick the single best source to cite for a highlighted passage of "
-        "a student's paper. Choose the one that genuinely supports the passage. "
-        "Prefer the student's own course materials when they truly fit, then a "
-        "specific known work, then a web source. If NONE is a credible match, "
-        "choose -1 (do not force a citation). Output ONLY JSON: "
+        "a student's paper. Pick the HIGHEST-PRIORITY candidate that genuinely "
+        "supports the passage, by this strict priority:\n"
+        "  tier 1 — a direct learning resource (the student's own course "
+        "material): use it whenever it genuinely fits;\n"
+        "  tier 2 — a scholarly source (book, journal article, academic site): "
+        "use only if no tier-1 source fits;\n"
+        "  tier 3 — a general web page: use only as a last resort.\n"
+        "Never jump to a lower-priority tier when a higher one genuinely "
+        "supports the passage. If NONE genuinely supports it, choose -1 (do not "
+        "force a citation). Output ONLY JSON: "
         '{"choice": int, "locator": "page/section if known else empty", '
         '"why": "short reason"}.'
     )
