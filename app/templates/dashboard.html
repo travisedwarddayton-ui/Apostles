@@ -7196,7 +7196,28 @@
     window.dio.hw.saveTimer = setTimeout(hwSaveEdits, 1200);
   }
 
-  async function sendHomeworkChat(question){
+  // Turn a highlighted passage into an Explain (chat answer) or Elaborate
+  // (staged expansion) request, routed through the normal chat pipeline.
+  function hwSelectionAction(kind){
+    const text = window.dio.hw.selText || '';
+    if (!text) return;
+    let msg, label;
+    if (kind === 'explain'){
+      label = 'Explain the highlighted passage';
+      msg = 'Explain this passage from my document in plain terms — what it '
+          + 'means and why it matters.\n\n"' + text + '"';
+    } else {
+      label = 'Elaborate on the highlighted passage';
+      msg = 'Elaborate on and expand this passage with more depth, detail, and '
+          + 'supporting reasoning grounded in my coursework, and stage it as an '
+          + 'update to the document.\n\n"' + text + '"';
+    }
+    const input = document.getElementById('hwd-chat-input');
+    if (input) input.focus();
+    sendHomeworkChat(msg, label, { suppressCommit: kind === 'explain' });
+  }
+
+  async function sendHomeworkChat(question, displayText, opts){
     const docId = window.dio.hw.docId;
     const body  = document.getElementById('hwd-chat-body');
     const docEl = document.getElementById('hwd-doc');
@@ -7205,7 +7226,7 @@
     // latest text as the base for what it proposes.
     if (window.dio.hw.dirty){ clearTimeout(window.dio.hw.saveTimer); await hwSaveEdits(); }
 
-    body.insertAdjacentHTML('beforeend', hwMsg('user', 'you', esc(question)));
+    body.insertAdjacentHTML('beforeend', hwMsg('user', 'you', esc(displayText || question)));
     const pendingId = 'hwd-pending-' + Date.now();
     body.insertAdjacentHTML('beforeend',
       hwMsg('dio', 'dio', '<span class="blink">…</span>', pendingId));
@@ -7215,7 +7236,8 @@
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/chat', {
         method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ message: question, blocks: hwDomToBlocks(docEl) }),
+        body: JSON.stringify({ message: question, blocks: hwDomToBlocks(docEl),
+                               suppress_commit: !!(opts && opts.suppressCommit) }),
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
@@ -7500,10 +7522,15 @@
         e.preventDefault();
         saveSel();
         window.dio.hw.selText = text;
-        ctx.innerHTML = `<div class="ctx-item" data-act="cite">&#10024; Cite this selection
-          <span class="ctx-dim">dio predicts the source</span></div>`;
+        ctx.innerHTML = `
+          <div class="ctx-item" data-act="cite">&#10024; Cite this selection
+            <span class="ctx-dim">dio predicts the source</span></div>
+          <div class="ctx-item" data-act="explain">&#128172; Explain this
+            <span class="ctx-dim">dio explains it in the chat</span></div>
+          <div class="ctx-item" data-act="elaborate">&#9998; Elaborate / expand
+            <span class="ctx-dim">dio expands it into the document</span></div>`;
         const x = Math.min(e.clientX, window.innerWidth - 250);
-        const y = Math.min(e.clientY, window.innerHeight - 70);
+        const y = Math.min(e.clientY, window.innerHeight - 160);
         ctx.style.left = x + 'px'; ctx.style.top = y + 'px';
         ctx.hidden = false;
       });
@@ -7512,7 +7539,9 @@
         const item = e.target.closest('.ctx-item');
         if (!item) return;
         hideCtx();
-        if (item.dataset.act === 'cite') hwCiteSelectionToast();
+        const act = item.dataset.act;
+        if (act === 'cite') hwCiteSelectionToast();
+        else if (act === 'explain' || act === 'elaborate') hwSelectionAction(act);
       });
       document.addEventListener('click', hideCtx);
       document.addEventListener('scroll', hideCtx, true);

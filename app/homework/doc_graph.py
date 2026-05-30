@@ -56,6 +56,7 @@ class DocState(TypedDict, total=False):
     framework: Optional[dict]    # paper-molding framework (objective/sections/…)
     sources: list[dict]          # existing citation sources on the doc
     citation_style: str          # mla|apa|chicago|harvard
+    suppress_commit: bool        # Explain: chat-only, never stage a commit
     # ── working ───────────────────────────────────────────────────────
     action: str
     needs_grounding: bool
@@ -412,7 +413,7 @@ async def converse_node(state: DocState) -> dict:
         bundle = await chat_json(messages, max_tokens=3200, temperature=0.4)
         if isinstance(bundle, dict):
             reply = str(bundle.get("reply") or "").strip()
-            commit = bundle.get("commit")
+            commit = None if state.get("suppress_commit") else bundle.get("commit")
             if isinstance(commit, dict):
                 cblocks = _normalise_blocks(commit.get("blocks"))
                 ops = _normalise_ops(commit.get("ops"))
@@ -565,9 +566,13 @@ async def run_turn(
     framework: dict | None = None,
     sources: list[dict] | None = None,
     citation_style: str = "mla",
+    suppress_commit: bool = False,
 ) -> dict:
     """Run one conversational turn.  Returns
     {reply, staged_commit, citations, coursework_sources, trace}.
+
+    suppress_commit forces a chat-only answer (no staged commit / no ops) —
+    used by "Explain", where the document must not change.
 
     The document is NOT changed here — a staged_commit (if any) is applied
     only when the caller hits /commit.  Pure: persistence is the caller's job.
@@ -585,6 +590,7 @@ async def run_turn(
         "framework": framework,
         "sources": sources or [],
         "citation_style": citation_style or "mla",
+        "suppress_commit": suppress_commit,
         "trace": [],
     })
     return {

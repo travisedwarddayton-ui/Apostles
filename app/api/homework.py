@@ -534,6 +534,7 @@ async def save_doc(doc_id: str, body: SaveDocRequest, request: Request):
 class DocChatRequest(BaseModel):
     message: str
     blocks: list[dict] | None = None  # client's current view (authoritative if sent)
+    suppress_commit: bool = False     # Explain: chat-only, never touch the doc
 
 
 @router.post("/homework/doc/{doc_id}/chat")
@@ -573,6 +574,7 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
         framework=doc.get("framework"),
         sources=doc_sources,
         citation_style=doc.get("citation_style") or "mla",
+        suppress_commit=bool(body.suppress_commit),
     )
 
     # Resolve the staged commit (if any) into a ready-to-apply form: assign
