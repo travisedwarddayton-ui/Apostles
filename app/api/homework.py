@@ -980,6 +980,50 @@ async def elaborate_selection(doc_id: str, body: ElaborateRequest, request: Requ
     return {"ok": True, "elaboration": elaboration}
 
 
+class RewriteRequest(BaseModel):
+    text: str
+    mode: str   # summarize | concise
+
+
+@router.post("/homework/doc/{doc_id}/rewrite")
+async def rewrite_selection(doc_id: str, body: RewriteRequest, request: Request):
+    """Transform a highlighted passage in place. mode=summarize condenses it;
+    mode=concise tightens it without changing the claims. The client replaces
+    the selection with the result."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    text = (body.text or "").strip()
+    mode = (body.mode or "").strip().lower()
+    if len(text) < 8:
+        raise HTTPException(400, "Select a sentence or phrase first")
+    instr = {
+        "summarize": ("Summarize this passage into a brief, faithful summary "
+                      "(roughly a third of the length). Keep the key point(s), "
+                      "drop the detail, and preserve the academic voice."),
+        "concise": ("Rewrite this passage to be more concise and tightly "
+                    "worded WITHOUT changing its meaning or claims. Remove "
+                    "redundancy and filler; keep the same content and voice."),
+    }.get(mode)
+    if not instr:
+        raise HTTPException(400, "mode must be 'summarize' or 'concise'")
+
+    from app.qwen import QwenError, chat_json
+    system = ("/no_think\nYou edit a passage from a student's paper. " + instr
+              + " Output ONLY a JSON object {\"rewrite\": \"<the rewritten "
+              "passage>\"} — just the passage, no preamble or quotes around it.")
+    user = f'Passage:\n"{text}"\n\nReturn ONLY {{"rewrite": "..."}}.'
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content": user}],
+                            max_tokens=700, temperature=0.3)
+    except QwenError as e:
+        raise HTTPException(503, f"Model unavailable: {e}")
+    rewrite = str(b.get("rewrite") or "").strip() if isinstance(b, dict) else ""
+    return {"ok": True, "rewrite": rewrite}
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Export — a real .docx.
 # ─────────────────────────────────────────────────────────────────────────

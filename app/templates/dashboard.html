@@ -7240,6 +7240,37 @@
     }
   }
 
+  // Summarize / Make concise → REPLACE the selection with the rewrite.
+  async function hwRewriteSelection(mode){
+    const docId = window.dio.hw.docId;
+    const text = window.dio.hw.selText || '';
+    if (!docId || !text) return;
+    hwCiteToast(mode === 'summarize' ? 'summarizing…' : 'tightening…', 'pending');
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/rewrite', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ text, mode }),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const out = (d.rewrite || '').trim();
+      if (!out){ hwCiteToast('no change', 'warn'); return; }
+      const docEl = document.getElementById('hwd-doc');
+      docEl.focus();
+      const sel = window.getSelection();
+      if (window.dio.hw.savedRange){
+        // restore the FULL selection (not collapsed) so insertText replaces it
+        sel.removeAllRanges(); sel.addRange(window.dio.hw.savedRange.cloneRange());
+      }
+      document.execCommand('insertText', false, out);
+      hwScheduleSave();
+      hwCiteToast(mode === 'summarize' ? '&#10003; summarized' : '&#10003; made concise', 'ok');
+    } catch (err){
+      hwCiteToast(mode + ' failed', 'err');
+    }
+  }
+
   async function sendHomeworkChat(question, displayText, opts){
     const docId = window.dio.hw.docId;
     const body  = document.getElementById('hwd-chat-body');
@@ -7551,9 +7582,13 @@
           <div class="ctx-item" data-act="explain">&#128172; Explain this
             <span class="ctx-dim">dio explains it in the chat</span></div>
           <div class="ctx-item" data-act="elaborate">&#9998; Elaborate / expand
-            <span class="ctx-dim">dio expands it into the document</span></div>`;
+            <span class="ctx-dim">dio expands it in place</span></div>
+          <div class="ctx-item" data-act="summarize">&#128220; Summarize
+            <span class="ctx-dim">replace with a short summary</span></div>
+          <div class="ctx-item" data-act="concise">&#9986; Make concise
+            <span class="ctx-dim">tighten the wording</span></div>`;
         const x = Math.min(e.clientX, window.innerWidth - 250);
-        const y = Math.min(e.clientY, window.innerHeight - 160);
+        const y = Math.min(e.clientY, window.innerHeight - 260);
         ctx.style.left = x + 'px'; ctx.style.top = y + 'px';
         ctx.hidden = false;
       });
@@ -7566,6 +7601,7 @@
         if (act === 'cite') hwCiteSelectionToast();
         else if (act === 'explain') hwSelectionAction('explain');
         else if (act === 'elaborate') hwElaborate();
+        else if (act === 'summarize' || act === 'concise') hwRewriteSelection(act);
       });
       document.addEventListener('click', hideCtx);
       document.addEventListener('scroll', hideCtx, true);
