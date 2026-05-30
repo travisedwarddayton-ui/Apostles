@@ -2224,6 +2224,39 @@
     display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .cite-done b{ font-weight: 700; }
   .cite-why{ flex-basis: 100%; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+  /* right-click context menu */
+  .hwd-ctx{
+    position: fixed; z-index: 100; min-width: 220px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.22);
+    padding: 4px;
+  }
+  .hwd-ctx .ctx-item{
+    display: flex; flex-direction: column; gap: 1px;
+    padding: 8px 10px; border-radius: 6px; cursor: pointer;
+    font-size: 13px; color: var(--fg);
+  }
+  .hwd-ctx .ctx-item:hover{ background: var(--accent); color: #fff; }
+  .hwd-ctx .ctx-item:hover .ctx-dim{ color: rgba(255,255,255,0.8); }
+  .ctx-dim{ font-size: 11px; color: var(--muted); }
+
+  /* citation toast (right-click flow) */
+  .hwd-toast{
+    position: fixed; right: 18px; bottom: 18px; z-index: 120;
+    max-width: 320px; padding: 10px 14px; border-radius: 8px;
+    background: var(--panel); color: var(--fg); border: 1px solid var(--line);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.2); font-size: 12.5px;
+    opacity: 0; transform: translateY(8px); pointer-events: none;
+    transition: opacity .15s ease, transform .15s ease;
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .hwd-toast.show{ opacity: 1; transform: translateY(0); }
+  .hwd-toast.ok{ border-color: #1f7a4d; }
+  .hwd-toast.warn{ border-color: #b8860b; }
+  .hwd-toast.err{ border-color: var(--red); }
+  .hwd-toast .tt-badge{ font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+    color: #fff; padding: 2px 6px; border-radius: 999px; }
   .hwd-cite-form{ border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px;
     display: flex; flex-direction: column; gap: 5px; }
   .hwd-cite-form input, .hwd-cite-form select{
@@ -7454,6 +7487,36 @@
         document.execCommand('insertText', false, '\t');
         hwScheduleSave();
       });
+
+      // ── right-click → "cite this selection" context menu ────────────
+      const ctx = document.createElement('div');
+      ctx.className = 'hwd-ctx'; ctx.hidden = true;
+      document.body.appendChild(ctx);
+      const hideCtx = () => { ctx.hidden = true; };
+      docEl.addEventListener('contextmenu', (e) => {
+        const s = window.getSelection();
+        const text = (s && !s.isCollapsed) ? s.toString().trim() : '';
+        if (!text){ hideCtx(); return; }   // no selection → native menu
+        e.preventDefault();
+        saveSel();
+        window.dio.hw.selText = text;
+        ctx.innerHTML = `<div class="ctx-item" data-act="cite">&#10024; Cite this selection
+          <span class="ctx-dim">dio predicts the source</span></div>`;
+        const x = Math.min(e.clientX, window.innerWidth - 250);
+        const y = Math.min(e.clientY, window.innerHeight - 70);
+        ctx.style.left = x + 'px'; ctx.style.top = y + 'px';
+        ctx.hidden = false;
+      });
+      ctx.addEventListener('mousedown', (e) => e.preventDefault());  // keep selection
+      ctx.addEventListener('click', (e) => {
+        const item = e.target.closest('.ctx-item');
+        if (!item) return;
+        hideCtx();
+        if (item.dataset.act === 'cite') hwCiteSelectionToast();
+      });
+      document.addEventListener('click', hideCtx);
+      document.addEventListener('scroll', hideCtx, true);
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtx(); });
     }
     if (titleEl){
       titleEl.addEventListener('input', hwScheduleSave);
@@ -7696,36 +7759,68 @@
     hwScheduleSave();
   }
 
-  // Highlight → dio PREDICTS the best citation and inserts it. Falls back to
-  // a manual candidate list only when it isn't confident.
-  async function hwCiteSelection(){
+  // Shared core: predict the best citation for `text` and insert it.
+  // Returns {chosen, candidates, _inserted}.
+  async function hwRunCitePrediction(text){
     const docId = window.dio.hw.docId;
+    if (!docId || !text) return null;
+    const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/cite-selection', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ text }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (d && d.chosen){
+      const sid = await hwSourceAdd(d.chosen.source);
+      if (sid){ hwInsertCitation(sid, d.chosen.locator || ''); d._inserted = true; }
+    }
+    return d;
+  }
+
+  // Small corner toast for the right-click flow.
+  function hwCiteToast(msg, kind){
+    let t = document.getElementById('hwd-toast');
+    if (!t){ t = document.createElement('div'); t.id = 'hwd-toast'; t.className = 'hwd-toast'; document.body.appendChild(t); }
+    t.innerHTML = msg;
+    t.className = 'hwd-toast show' + (kind ? ' ' + kind : '');
+    clearTimeout(window.dio.hw.toastTimer);
+    if (kind !== 'pending'){
+      window.dio.hw.toastTimer = setTimeout(() => { t.className = 'hwd-toast'; }, 2800);
+    }
+  }
+
+  async function hwCiteSelectionToast(){
+    const text = window.dio.hw.selText || '';
+    if (!text) return;
+    hwCiteToast('dio is predicting a citation…', 'pending');
+    try {
+      const d = await hwRunCitePrediction(text);
+      if (d && d._inserted){
+        hwCiteToast(`&#10003; cited <b>${esc(d.chosen.label || 'source')}</b> <span class="tt-badge cand-${esc(d.chosen.provider)}">${esc(d.chosen.provider)}</span>`, 'ok');
+      } else {
+        hwCiteToast('No confident source — open the &#128279; cite menu to pick one', 'warn');
+      }
+    } catch (err){ hwCiteToast('citation failed', 'err'); }
+  }
+
+  // Popover flow: predict + insert, falling back to a manual candidate list.
+  async function hwCiteSelection(){
     const text = window.dio.hw.selText || '';
     const host = document.getElementById('hwd-cite-cands');
-    if (!docId || !text || !host) return;
+    if (!text || !host) return;
     host.innerHTML = '<div class="hwd-cite-empty">dio is predicting the best citation…</div>';
     try {
-      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/cite-selection', {
-        method: 'POST', credentials: 'same-origin',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ text }),
-      });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const d = await r.json();
-      if (d.chosen){
+      const d = await hwRunCitePrediction(text);
+      if (d && d._inserted){
         const c = d.chosen;
-        const sid = await hwSourceAdd(c.source);
-        if (sid){
-          hwInsertCitation(sid, c.locator || '');
-          host.innerHTML = `<div class="cite-done">&#10003; cited <b>${esc(c.label || 'source')}</b>
-            <span class="cand-badge cand-${esc(c.provider)}">${esc(c.provider)}</span>
-            ${c.why ? `<div class="cite-why">${esc(c.why)}</div>` : ''}</div>`;
-          setTimeout(() => { const p = document.getElementById('hwd-cite-pop'); if (p) p.hidden = true; }, 1700);
-        }
+        host.innerHTML = `<div class="cite-done">&#10003; cited <b>${esc(c.label || 'source')}</b>
+          <span class="cand-badge cand-${esc(c.provider)}">${esc(c.provider)}</span>
+          ${c.why ? `<div class="cite-why">${esc(c.why)}</div>` : ''}</div>`;
+        setTimeout(() => { const p = document.getElementById('hwd-cite-pop'); if (p) p.hidden = true; }, 1700);
         return;
       }
-      // not confident → let the student pick from what was found
-      const cands = d.candidates || [];
+      const cands = (d && d.candidates) || [];
       window.dio.hw.candCache = {};
       if (!cands.length){
         host.innerHTML = '<div class="hwd-cite-empty">No credible source found — add one manually below.</div>';
