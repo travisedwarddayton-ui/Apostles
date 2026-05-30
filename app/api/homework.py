@@ -911,9 +911,10 @@ class CiteSelectionRequest(BaseModel):
 
 @router.post("/homework/doc/{doc_id}/cite-selection")
 async def cite_selection(doc_id: str, body: CiteSelectionRequest, request: Request):
-    """Return ranked citation candidates for a highlighted passage. Does not
-    modify the document — the client adds the chosen source via /sources and
-    inserts the in-text token at the selection."""
+    """Predict the best citation for a highlighted passage: gather candidates
+    (coursework / known work / web) and let the model pick the one that
+    genuinely supports it. Returns {chosen, candidates}; the client adds the
+    chosen source via /sources and inserts the token at the selection."""
     email = _student_email(request)
     doc = _load_doc(email, doc_id)
     if not doc:
@@ -921,12 +922,12 @@ async def cite_selection(doc_id: str, body: CiteSelectionRequest, request: Reque
     text = (body.text or "").strip()
     if len(text) < 8:
         raise HTTPException(400, "Select a sentence or phrase to cite")
-    from app.homework.cite_finder import find_citations
-    candidates = await find_citations(
+    from app.homework.cite_finder import predict_citation
+    result = await predict_citation(
         email=email, text=text,
         course_lms_id=doc["course_lms_id"],
         assignment_lms_id=doc["assignment_lms_id"])
-    return {"ok": True, "candidates": candidates}
+    return {"ok": True, **result}
 
 
 # ─────────────────────────────────────────────────────────────────────────

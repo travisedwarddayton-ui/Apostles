@@ -2220,6 +2220,10 @@
   .cand-web{ background: #2563a8; }
   .cand-label{ flex: 1; min-width: 0; overflow: hidden;
     text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+  .cite-done{ font-size: 12.5px; color: var(--fg); padding: 8px;
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cite-done b{ font-weight: 700; }
+  .cite-why{ flex-basis: 100%; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
   .hwd-cite-form{ border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px;
     display: flex; flex-direction: column; gap: 5px; }
   .hwd-cite-form input, .hwd-cite-form select{
@@ -7560,7 +7564,7 @@
       const sel = window.dio.hw.selText || '';
       const findHtml = sel ? `
         <div class="cp-h">cite your selection</div>
-        <div class="hwd-cite-find" id="hwd-find-sources">&#128269; find a source for &ldquo;${esc(sel.slice(0, 40))}${sel.length > 40 ? '…' : ''}&rdquo;</div>
+        <div class="hwd-cite-find" id="hwd-find-sources">&#10024; cite &ldquo;${esc(sel.slice(0, 36))}${sel.length > 36 ? '…' : ''}&rdquo; &mdash; dio predicts the source</div>
         <div id="hwd-cite-cands"></div>` : '';
       pop.innerHTML = `
         ${findHtml}
@@ -7599,7 +7603,7 @@
         if (!e.target.closest('input,select,button')) e.preventDefault();
       });
       pop.addEventListener('click', async (e) => {
-        if (e.target.closest('#hwd-find-sources')){ hwFindSources(); return; }
+        if (e.target.closest('#hwd-find-sources')){ hwCiteSelection(); return; }
         const cand = e.target.closest('.hwd-cite-cand');
         if (cand){
           const c = (window.dio.hw.candCache || {})[cand.dataset.cand];
@@ -7692,12 +7696,14 @@
     hwScheduleSave();
   }
 
-  async function hwFindSources(){
+  // Highlight → dio PREDICTS the best citation and inserts it. Falls back to
+  // a manual candidate list only when it isn't confident.
+  async function hwCiteSelection(){
     const docId = window.dio.hw.docId;
     const text = window.dio.hw.selText || '';
     const host = document.getElementById('hwd-cite-cands');
     if (!docId || !text || !host) return;
-    host.innerHTML = '<div class="hwd-cite-empty">searching coursework, known works, and the web…</div>';
+    host.innerHTML = '<div class="hwd-cite-empty">dio is predicting the best citation…</div>';
     try {
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/cite-selection', {
         method: 'POST', credentials: 'same-origin',
@@ -7706,21 +7712,35 @@
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
+      if (d.chosen){
+        const c = d.chosen;
+        const sid = await hwSourceAdd(c.source);
+        if (sid){
+          hwInsertCitation(sid, c.locator || '');
+          host.innerHTML = `<div class="cite-done">&#10003; cited <b>${esc(c.label || 'source')}</b>
+            <span class="cand-badge cand-${esc(c.provider)}">${esc(c.provider)}</span>
+            ${c.why ? `<div class="cite-why">${esc(c.why)}</div>` : ''}</div>`;
+          setTimeout(() => { const p = document.getElementById('hwd-cite-pop'); if (p) p.hidden = true; }, 1700);
+        }
+        return;
+      }
+      // not confident → let the student pick from what was found
       const cands = d.candidates || [];
       window.dio.hw.candCache = {};
       if (!cands.length){
-        host.innerHTML = '<div class="hwd-cite-empty">No sources found for that selection.</div>';
+        host.innerHTML = '<div class="hwd-cite-empty">No credible source found — add one manually below.</div>';
         return;
       }
-      host.innerHTML = cands.map((c, i) => {
-        window.dio.hw.candCache[i] = c;
-        return `<div class="hwd-cite-cand" data-cand="${i}">
-          <span class="cand-badge cand-${esc(c.provider)}">${esc(c.provider)}</span>
-          <span class="cand-label">${esc(c.label || '(source)')}</span>
-        </div>`;
-      }).join('');
+      host.innerHTML = '<div class="hwd-cite-empty">dio wasn’t sure — pick a source:</div>'
+        + cands.map((c, i) => {
+            window.dio.hw.candCache[i] = c;
+            return `<div class="hwd-cite-cand" data-cand="${i}">
+              <span class="cand-badge cand-${esc(c.provider)}">${esc(c.provider)}</span>
+              <span class="cand-label">${esc(c.label || '(source)')}</span>
+            </div>`;
+          }).join('');
     } catch (err){
-      host.innerHTML = '<div class="hwd-cite-empty" style="color:var(--red);">search failed</div>';
+      host.innerHTML = '<div class="hwd-cite-empty" style="color:var(--red);">prediction failed</div>';
     }
   }
 

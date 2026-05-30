@@ -176,3 +176,57 @@ async def find_citations(*, email: str, text: str, course_lms_id: str | None,
     _rank = {"coursework": 0, "knowledge": 1, "web": 2}
     candidates.sort(key=lambda c: (_rank.get(c["provider"], 9), -c.get("score", 0)))
     return candidates[:5]
+
+
+async def predict_citation(*, email: str, text: str, course_lms_id: str | None,
+                           assignment_lms_id: str | None) -> dict:
+    """Highlight → the model PREDICTS the single best citation and returns it
+    ready to insert.  Gathers candidates (coursework/known/web), then asks the
+    model to pick the one that genuinely supports the passage (or -1 if none
+    is credible).  Returns {chosen, candidates}."""
+    candidates = await find_citations(
+        email=email, text=text, course_lms_id=course_lms_id,
+        assignment_lms_id=assignment_lms_id)
+    if not candidates:
+        return {"chosen": None, "candidates": []}
+
+    lines = []
+    for i, c in enumerate(candidates):
+        s = c["source"]
+        auth = ", ".join(a.get("family", "") for a in s.get("authors", []) if a.get("family"))
+        bits = [f'{i}: [{c["provider"]}] "{c["label"]}"']
+        if auth:
+            bits.append(f"by {auth}")
+        if c.get("snippet"):
+            bits.append(f'— excerpt: {c["snippet"][:160]}')
+        lines.append(" ".join(bits))
+
+    system = (
+        "/no_think\n"
+        "You pick the single best source to cite for a highlighted passage of "
+        "a student's paper. Choose the one that genuinely supports the passage. "
+        "Prefer the student's own course materials when they truly fit, then a "
+        "specific known work, then a web source. If NONE is a credible match, "
+        "choose -1 (do not force a citation). Output ONLY JSON: "
+        '{"choice": int, "locator": "page/section if known else empty", '
+        '"why": "short reason"}.'
+    )
+    user = (f"Passage:\n{text[:800]}\n\nCandidate sources:\n"
+            + "\n".join(lines) + "\n\nReturn ONLY the JSON object.")
+    choice, locator, why = 0, "", ""
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content": user}],
+                            max_tokens=200, temperature=0.1)
+        if isinstance(b, dict):
+            ci = b.get("choice")
+            if isinstance(ci, int) and (ci == -1 or 0 <= ci < len(candidates)):
+                choice = ci
+            locator = str(b.get("locator") or "").strip()
+            why = str(b.get("why") or "").strip()
+    except QwenError as e:
+        logger.debug("predict_citation pick failed: %s", e)
+
+    chosen = None if choice == -1 else {
+        **candidates[choice], "locator": locator, "why": why}
+    return {"chosen": chosen, "candidates": candidates}
