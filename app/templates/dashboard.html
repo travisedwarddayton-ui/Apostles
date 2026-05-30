@@ -1949,6 +1949,277 @@
   .view[data-view="syllabus"] .pdf-viewer{ border-top: none; border-bottom: none; border-left: none; }
   .view[data-view="syllabus"] .chat-panel{ border-top: none; border-right: none; border-bottom: none; border-left: 1px solid var(--line); }
 
+  /* ============== Homework: tiles landing ============== */
+  .view[data-view="homework"] > .view-body{ padding: 18px; overflow-y: auto; }
+  .hw-grid{
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
+  }
+  .hw-tile{
+    border: 1px solid var(--line); background: var(--panel);
+    border-radius: 8px; padding: 15px 16px; cursor: pointer;
+    display: flex; flex-direction: column; gap: 8px; min-height: 124px;
+    transition: border-color .12s ease, box-shadow .12s ease, transform .12s ease;
+  }
+  .hw-tile:hover{ border-color: var(--accent);
+    box-shadow: 0 4px 14px rgba(87,6,140,0.10); transform: translateY(-1px); }
+  .hw-tile .hwt-course{
+    font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--accent); font-weight: 700;
+  }
+  .hw-tile .hwt-title{
+    font-family: var(--serif); font-size: 16px; font-weight: 500;
+    line-height: 1.25; color: var(--fg);
+  }
+  .hw-tile .hwt-meta{ margin-top: auto; display: flex; gap: 10px;
+    flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
+  .hw-tile .hwt-badge{
+    align-self: flex-start; font-size: 10.5px; font-weight: 700;
+    padding: 2px 7px; border-radius: 999px;
+    background: var(--accent); color: #fff; letter-spacing: .03em;
+  }
+  .hw-tile .hwt-badge.continue{ background: #1f7a4d; }
+  .hw-tile.hw-new{
+    border-style: dashed; background: transparent;
+    align-items: center; justify-content: center; text-align: center;
+    color: var(--muted); gap: 6px;
+  }
+  .hw-tile.hw-new:hover{ color: var(--accent); }
+  .hw-tile.hw-new .hwt-plus{ font-size: 26px; line-height: 1; }
+  .hw-group-h{
+    font-size: 11px; letter-spacing: .06em; color: var(--muted);
+    margin: 4px 0 12px; text-transform: lowercase;
+  }
+
+  /* ============== Homework: document workspace ============== */
+  .view[data-view="homework-doc"] > .view-body{ padding: 0; }
+  .hwd-wrap{ display: flex; height: 100%; min-height: 0; }
+  .hwd-chat{ width: 38%; min-width: 280px; display: flex; min-height: 0; }
+  .hwd-chat .chat-panel{ flex: 1; border: none;
+    border-right: 1px solid var(--line); min-height: 0; }
+  .hwd-paper{ flex: 1; display: flex; flex-direction: column;
+    min-width: 0; min-height: 0; background: var(--panel-2); }
+  .hwd-toolbar{
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 16px; border-bottom: 1px solid var(--line);
+    background: var(--panel); flex: 0 0 auto;
+  }
+  .hwd-back{ cursor: pointer; color: var(--muted); font-size: 12px; }
+  .hwd-back:hover{ color: var(--accent); }
+  .hwd-status{ font-size: 11px; color: var(--muted); margin-left: auto;
+    font-variant-numeric: tabular-nums; }
+  .hwd-status.saving{ color: var(--accent); }
+  .hwd-dl{
+    border: 1px solid var(--line); background: var(--panel);
+    color: var(--fg); font-size: 12px; font-weight: 600;
+    padding: 5px 12px; border-radius: 6px; cursor: pointer;
+  }
+  .hwd-dl:hover{ border-color: var(--accent); color: var(--accent); }
+  .hwd-page{ flex: 1; overflow-y: auto; padding: 34px 18px 80px;
+    display: flex; flex-direction: column; align-items: center; }
+  .hwd-title, .hwd-doc{
+    width: 100%; max-width: 720px; background: #fff;
+    color: #1a1a1a; outline: none;
+  }
+  .hwd-title{
+    font-family: var(--serif); font-size: 28px; font-weight: 600;
+    line-height: 1.2; padding: 40px 64px 0; border-radius: 4px 4px 0 0;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.10);
+  }
+  .hwd-doc{
+    font-family: var(--serif); font-size: 16px; line-height: 1.7;
+    padding: 18px 64px 64px; min-height: 520px;
+    border-radius: 0 0 4px 4px; box-shadow: 0 4px 18px rgba(0,0,0,0.10);
+  }
+  .hwd-doc h1{ font-size: 22px; font-weight: 700; margin: 22px 0 8px; }
+  .hwd-doc h2{ font-size: 18px; font-weight: 700; margin: 18px 0 6px; }
+  .hwd-doc h3{ font-size: 16px; font-weight: 700; margin: 14px 0 4px; }
+  .hwd-doc p{ margin: 0 0 12px; }
+  .hwd-doc .hwd-fresh{ animation: hwdFlash 1.4s ease; }
+  @keyframes hwdFlash{
+    0%{ background: rgba(87,6,140,0.14); }
+    100%{ background: transparent; }
+  }
+  [data-placeholder]:empty:before{
+    content: attr(data-placeholder); color: #9a9a9a; pointer-events: none;
+  }
+
+  /* ---- paper-molding framework strip ---- */
+  .hwd-framework{
+    width: 100%; max-width: 720px; margin-bottom: 16px;
+    border: 1px solid var(--accent); border-radius: 8px;
+    background: var(--panel); overflow: hidden;
+  }
+  .hwd-fw-head{
+    display: flex; align-items: center; gap: 10px; cursor: pointer;
+    padding: 11px 16px; background: rgba(87,6,140,0.06);
+    border-bottom: 1px solid var(--line);
+  }
+  .hwd-fw-tag{ font-size: 10.5px; letter-spacing: .06em; font-weight: 700;
+    text-transform: uppercase; color: var(--accent); }
+  .hwd-fw-deliv{ font-size: 12px; color: var(--muted); }
+  .hwd-fw-toggle{ margin-left: auto; font-size: 12px; color: var(--muted); }
+  .hwd-framework.collapsed .hwd-fw-body{ display: none; }
+  .hwd-fw-body{ padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .hwd-fw-objective{ font-family: var(--serif); font-size: 15px;
+    font-style: italic; color: var(--fg); line-height: 1.5; }
+  .hwd-fw-h{ font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase;
+    color: var(--muted); font-weight: 700; margin-bottom: 6px; }
+  .hwd-fw-sec{ border-left: 2px solid var(--line); padding: 2px 0 2px 12px;
+    margin-bottom: 10px; }
+  .hwd-fw-sec .s-title{ font-weight: 700; font-size: 13.5px; color: var(--fg); }
+  .hwd-fw-sec .s-purpose{ font-size: 12.5px; color: var(--muted); margin: 2px 0 5px; }
+  .hwd-fw-sec .s-line{ font-size: 12px; color: var(--fg); margin: 2px 0;
+    display: flex; gap: 6px; }
+  .hwd-fw-sec .s-key{ color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .hwd-fw-sec .s-write{ display: inline-block; margin-top: 5px; cursor: pointer;
+    font-size: 11.5px; font-weight: 600; color: var(--accent); }
+  .hwd-fw-sec .s-write:hover{ text-decoration: underline; }
+  .hwd-fw-proc{ counter-reset: step; padding: 0; margin: 0; list-style: none; }
+  .hwd-fw-proc li{ font-size: 12.5px; color: var(--fg); margin: 4px 0;
+    padding-left: 22px; position: relative; line-height: 1.45; }
+  .hwd-fw-proc li:before{ counter-increment: step; content: counter(step);
+    position: absolute; left: 0; top: 0; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--accent); color: #fff;
+    font-size: 10px; font-weight: 700; display: flex;
+    align-items: center; justify-content: center; }
+  .hwd-fw-proc li b{ font-weight: 700; }
+  .hwd-fw-q{ list-style: none; padding: 0; margin: 0; }
+  .hwd-fw-q li{ font-size: 12.5px; color: var(--fg); margin: 4px 0;
+    padding-left: 16px; position: relative; }
+  .hwd-fw-q li:before{ content: '?'; position: absolute; left: 0;
+    color: var(--accent); font-weight: 700; }
+
+  /* ---- editing toolbar ---- */
+  .hwd-toolbar{ flex-wrap: wrap; }
+  .hwd-tools{ display: flex; align-items: center; gap: 2px; }
+  .hwd-spacer{ flex: 1; }
+  .hwd-tb{
+    border: 1px solid transparent; background: transparent; cursor: pointer;
+    color: var(--fg); font-size: 12.5px; min-width: 26px; height: 26px;
+    padding: 0 6px; border-radius: 5px; line-height: 1;
+  }
+  .hwd-tb:hover{ background: var(--panel-2); border-color: var(--line); }
+  .hwd-tb.active{ background: rgba(87,6,140,0.12); border-color: var(--accent);
+    color: var(--accent); }
+  .hwd-tb-sep{ width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
+  .hwd-style-lbl{ font-size: 11px; color: var(--muted); display: flex;
+    align-items: center; gap: 5px; }
+  .hwd-style{ font-size: 11.5px; padding: 3px 6px; border: 1px solid var(--line);
+    border-radius: 5px; background: var(--panel); color: var(--fg); cursor: pointer; }
+  .hwd-cite-wrap{ position: relative; }
+  .hwd-cite-pop{
+    position: absolute; top: 30px; left: 0; z-index: 40; width: 320px;
+    max-height: 360px; overflow-y: auto; background: var(--panel);
+    border: 1px solid var(--accent); border-radius: 8px;
+    box-shadow: 0 8px 26px rgba(0,0,0,0.18); padding: 8px;
+  }
+  .hwd-cite-pop .cp-h{ font-size: 10.5px; letter-spacing: .05em;
+    text-transform: uppercase; color: var(--muted); font-weight: 700;
+    margin: 4px 4px 6px; }
+  .hwd-cite-src{ display: flex; align-items: flex-start; gap: 8px;
+    padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+  .hwd-cite-src:hover{ background: var(--panel-2); }
+  .hwd-cite-src .cs-x{ margin-left: auto; color: var(--muted); cursor: pointer;
+    font-size: 14px; line-height: 1; }
+  .hwd-cite-src .cs-x:hover{ color: var(--red); }
+  .hwd-cite-empty{ font-size: 12px; color: var(--muted); padding: 6px 8px; }
+  .hwd-cite-form{ border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px;
+    display: flex; flex-direction: column; gap: 5px; }
+  .hwd-cite-form input, .hwd-cite-form select{
+    font-size: 12px; padding: 5px 7px; border: 1px solid var(--line);
+    border-radius: 5px; background: var(--bg); color: var(--fg); width: 100%; }
+  .hwd-cite-form .cf-add{ background: var(--accent); color: #fff; border: none;
+    font-weight: 600; cursor: pointer; padding: 6px; border-radius: 5px; }
+
+  /* ---- in-text citation marks ---- */
+  .cite-mark{ color: var(--accent); cursor: default; white-space: nowrap;
+    background: rgba(87,6,140,0.07); border-radius: 3px; padding: 0 2px; }
+  .hwd-doc ul, .hwd-doc ol{ margin: 0 0 12px; padding-left: 26px; }
+  .hwd-doc li{ margin: 3px 0; }
+  .hwd-doc blockquote{ margin: 0 0 12px; padding: 4px 0 4px 16px;
+    border-left: 3px solid var(--line); color: #333; font-style: italic; }
+  .hwd-doc strong{ font-weight: 700; } .hwd-doc em{ font-style: italic; }
+
+  /* ---- generated bibliography ---- */
+  .hwd-biblio{
+    width: 100%; max-width: 720px; background: #fff; color: #1a1a1a;
+    font-family: var(--serif); padding: 22px 64px 48px;
+    border-radius: 0 0 4px 4px; box-shadow: 0 4px 18px rgba(0,0,0,0.10);
+    margin-top: -4px;
+  }
+  .hwd-biblio h3{ font-size: 16px; font-weight: 700; text-align: center;
+    margin: 0 0 14px; }
+  .hwd-biblio .bib-entry{ font-size: 14px; line-height: 1.6;
+    padding-left: 28px; text-indent: -28px; margin-bottom: 10px; }
+  .hwd-biblio em{ font-style: italic; }
+
+  /* ---- staged commit card (in chat) ---- */
+  .hwd-commit{
+    border: 1px solid var(--accent); border-radius: 8px; margin: 8px 0 4px;
+    background: rgba(87,6,140,0.04); overflow: hidden;
+  }
+  .hwd-commit.committed{ border-color: #1f7a4d; background: rgba(31,122,77,0.06); opacity: .92; }
+  .cc-head{ display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; }
+  .cc-tag{ font-size: 10.5px; font-weight: 700; letter-spacing: .05em;
+    text-transform: uppercase; color: var(--accent); }
+  .cc-sect{ font-size: 11.5px; color: var(--muted); }
+  .cc-msg{
+    width: calc(100% - 24px); margin: 6px 12px; padding: 6px 8px;
+    border: 1px solid var(--line); border-radius: 5px; background: var(--panel);
+    color: var(--fg); font-size: 13px; font-weight: 600; font-family: var(--body);
+  }
+  .cc-preview{
+    margin: 0 12px 10px; padding: 10px 14px; background: #fff; color: #1a1a1a;
+    border-radius: 5px; max-height: 220px; overflow-y: auto;
+    font-size: 13px; line-height: 1.55; box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .cc-preview h2, .cc-preview h3{ font-size: 14px; margin: 6px 0 3px; }
+  .cc-actions{ display: flex; gap: 8px; padding: 0 12px 12px; align-items: center; }
+  .cc-commit{ background: var(--accent); color: #fff; border: none; cursor: pointer;
+    font-weight: 600; font-size: 12.5px; padding: 7px 14px; border-radius: 6px; }
+  .cc-commit:hover{ filter: brightness(1.08); }
+  .cc-discard{ background: transparent; border: none; color: var(--muted);
+    cursor: pointer; font-size: 12px; }
+  .cc-discard:hover{ color: var(--red); }
+  .cc-done{ color: #1f7a4d; font-size: 12.5px; font-weight: 600; }
+  .cc-ops{ margin: 2px 12px 8px; display: flex; flex-direction: column; gap: 4px; }
+  .cc-op{ font-size: 12.5px; color: var(--fg); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 5px; padding: 5px 9px; }
+  .cc-op b{ color: var(--accent); }
+
+  /* ---- full-paper draft: trigger + progress ---- */
+  .hwd-fw-actions{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    border-top: 1px solid var(--line); padding-top: 12px; margin-top: 2px; }
+  .hwd-fw-draft{
+    background: var(--accent); color: #fff; border: none; cursor: pointer;
+    font-size: 12.5px; font-weight: 700; padding: 8px 14px; border-radius: 6px;
+  }
+  .hwd-fw-draft:hover{ filter: brightness(1.08); }
+  .hwd-fw-draft:disabled{ opacity: .6; cursor: default; }
+  .hwd-fw-draft-note{ font-size: 11.5px; color: var(--muted); }
+  .hwd-draftcard{ border: 1px solid var(--accent); border-radius: 8px;
+    margin: 8px 0 4px; background: rgba(87,6,140,0.04); overflow: hidden; }
+  .dr-trace{ padding: 8px 12px 10px; font-family: var(--mono, monospace);
+    font-size: 11.5px; color: var(--muted); max-height: 220px; overflow-y: auto; }
+  .dr-line{ padding: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dr-done{ color: #1f7a4d; font-weight: 600; font-size: 12.5px; }
+  .hwd-commitall-wrap{ margin: 6px 0 4px; }
+  #hwd-commitall{ width: 100%; }
+
+  /* ---- commit log popover ---- */
+  .hwd-log-wrap{ position: relative; }
+  .hwd-log-pop{
+    position: absolute; top: 30px; right: 0; z-index: 40; width: 300px;
+    max-height: 340px; overflow-y: auto; background: var(--panel);
+    border: 1px solid var(--accent); border-radius: 8px;
+    box-shadow: 0 8px 26px rgba(0,0,0,0.18); padding: 8px;
+  }
+  .hwd-log-item{ padding: 7px 8px; border-radius: 6px; }
+  .hwd-log-item:hover{ background: var(--panel-2); }
+  .hwd-log-item .lg-msg{ font-size: 12.5px; color: var(--fg); font-weight: 600; }
+  .hwd-log-item .lg-meta{ font-size: 11px; color: var(--muted); margin-top: 1px; }
+
   .pdf-viewer{
     border: 1px solid var(--line);
     background: var(--bg-2);
@@ -4384,6 +4655,83 @@
         </div>
       </div>
 
+      <!-- ============== HOMEWORK (tiles landing) ============== -->
+      <div class="view" data-view="homework" data-screen-label="homework">
+        <div class="engage">
+          <div class="engage-glyph">&#9998;</div>
+          <div class="engage-meta">
+            <div class="engage-name">homework</div>
+            <div class="engage-action" id="hw-engage-action"></div>
+          </div>
+        </div>
+        <div class="view-body" id="hw-body">
+          <div class="em-loading">loading assignments…</div>
+        </div>
+      </div>
+
+      <!-- ============== HOMEWORK DOC (chat + live document) ============== -->
+      <div class="view" data-view="homework-doc" data-screen-label="document">
+        <div class="view-body">
+          <div class="hwd-wrap">
+            <div class="hwd-chat">
+              <div class="chat-panel">
+                <div class="chat-body" id="hwd-chat-body"></div>
+                <form class="chat-input-bar" id="hwd-chat-form" style="cursor:text;">
+                  <span class="cib-prompt">&gt;</span>
+                  <input id="hwd-chat-input" type="text" placeholder="tell dio what to write · grounded in your coursework" autocomplete="off"
+                         style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
+                  <span class="cib-hint">return</span>
+                </form>
+              </div>
+            </div>
+            <div class="col-resizer" data-resizer></div>
+            <div class="hwd-paper">
+              <div class="hwd-toolbar">
+                <span class="hwd-back" data-th-jump="homework">&larr; homework</span>
+                <div class="hwd-tools" id="hwd-tools">
+                  <button type="button" class="hwd-tb" data-cmd="bold" title="bold"><b>B</b></button>
+                  <button type="button" class="hwd-tb" data-cmd="italic" title="italic"><i>I</i></button>
+                  <button type="button" class="hwd-tb" data-cmd="underline" title="underline"><u>U</u></button>
+                  <span class="hwd-tb-sep"></span>
+                  <button type="button" class="hwd-tb" data-block="h2" title="heading">H2</button>
+                  <button type="button" class="hwd-tb" data-block="h3" title="subheading">H3</button>
+                  <button type="button" class="hwd-tb" data-block="p" title="body text">¶</button>
+                  <button type="button" class="hwd-tb" data-cmd="insertUnorderedList" title="bulleted list">&bull;</button>
+                  <button type="button" class="hwd-tb" data-cmd="insertOrderedList" title="numbered list">1.</button>
+                  <button type="button" class="hwd-tb" data-block="blockquote" title="quote">&ldquo;</button>
+                  <span class="hwd-tb-sep"></span>
+                  <div class="hwd-cite-wrap">
+                    <button type="button" class="hwd-tb" id="hwd-cite-btn" title="insert citation">&#128279; cite</button>
+                    <div class="hwd-cite-pop" id="hwd-cite-pop" hidden></div>
+                  </div>
+                </div>
+                <div class="hwd-spacer"></div>
+                <label class="hwd-style-lbl">style
+                  <select id="hwd-style" class="hwd-style">
+                    <option value="mla">MLA</option>
+                    <option value="apa">APA</option>
+                    <option value="chicago">Chicago</option>
+                    <option value="harvard">Harvard</option>
+                  </select>
+                </label>
+                <span class="hwd-status" id="hwd-status">saved</span>
+                <div class="hwd-log-wrap">
+                  <button type="button" class="hwd-dl" id="hwd-log-btn">&#9095; log (0)</button>
+                  <div class="hwd-log-pop" id="hwd-log-pop" hidden></div>
+                </div>
+                <button type="button" class="hwd-dl" id="hwd-download">&#8595; .docx</button>
+              </div>
+              <div class="hwd-page" id="hwd-page">
+                <div class="hwd-framework" id="hwd-framework" hidden></div>
+                <div class="hwd-title" id="hwd-title" contenteditable="true" spellcheck="false" data-placeholder="Untitled document"></div>
+                <div class="hwd-doc" id="hwd-doc" contenteditable="true" spellcheck="true" data-placeholder="Start a conversation on the left — dio will draft here, grounded in your coursework."></div>
+                <div class="hwd-biblio" id="hwd-biblio" hidden></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
 
     </div>
   </section>
@@ -4641,6 +4989,7 @@
       };
       host.innerHTML =
         sectionHtml('// orient', d.orient) +
+        sectionHtml('// homework', d.homework) +
         sectionHtml('// courses', d.courses) +
         sectionHtml('// concepts', d.concepts, true) +
         sectionHtml('// syllabi', d.syllabi);
@@ -6386,6 +6735,873 @@
     requestAnimationFrame(() => { bodyEl.scrollTop = bodyEl.scrollHeight; });
   }
 
+  // ═══════════ Homework: tiles landing + agentic doc workspace ═══════════
+  //
+  // Two surfaces:
+  //   loadHomework()       — renders assignment tiles (+ "new document").
+  //   openHomeworkDoc()    — opens the split workspace (chat | live doc),
+  //                          POSTing /api/homework/doc to create-or-open.
+  // The document is a block list <-> contenteditable DOM; the agent rewrites
+  // the whole document each turn, the student can also edit inline (debounced
+  // PUT), and either source feeds the next turn.
+
+  // --- block <-> DOM ---------------------------------------------------
+  // ── inline markup <-> markdown (incl. citation tokens) ──────────────
+  // Stored text uses **bold**, *italic*, and [[cite:ID|loc]] tokens.
+  // In the editor those become <strong>/<em> and non-editable .cite-mark
+  // spans (which render the in-text citation for the current style).
+
+  function hwInText(meta, style, loc){
+    // Mirror of citation_engine.in_text for the four styles (in-text only).
+    if (!meta) return '(?)';
+    const label = (style === 'apa') ? (meta.label_amp || meta.label) : meta.label;
+    const year = meta.year || 'n.d.';
+    loc = (loc || '').trim();
+    if (['page unknown','unknown','n/a','na','none','no page','n.p.','loc','page','tbd'].includes(loc.toLowerCase())) loc = '';
+    if (style === 'mla') return loc ? `(${label} ${loc})` : `(${label})`;
+    if (style === 'chicago') return loc ? `(${label} ${year}, ${loc})` : `(${label} ${year})`;
+    // apa / harvard
+    let page = '';
+    if (loc) page = /^\d+$/.test(loc) ? `, p. ${loc}` : `, ${loc}`;
+    return `(${label}, ${year}${page})`;
+  }
+
+  function hwCiteMark(id, loc){
+    const cits = window.dio.hw.citations || {};
+    const meta = (cits.meta || {})[id];
+    const txt = hwInText(meta, window.dio.hw.style || 'mla', loc);
+    const locAttr = loc ? ` data-loc="${esc(loc)}"` : '';
+    return `<span class="cite-mark" contenteditable="false" data-cite="${esc(id)}"${locAttr}>${esc(txt)}</span>`;
+  }
+
+  function hwMdToInline(text){
+    // escape, then expand cite tokens, **bold**, *italic*
+    let h = esc(text || '');
+    h = h.replace(/\[\[cite:([^\]\|]+?)(?:\|([^\]]*))?\]\]/g,
+      (m, id, loc) => hwCiteMark(id, loc || ''));
+    h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    h = h.replace(/\*(.+?)\*/g, '<em>$1</em>');
+    return h;
+  }
+
+  function hwInlineToMd(node){
+    // Walk a block element's children → markdown + cite tokens.
+    let out = '';
+    node.childNodes.forEach(n => {
+      if (n.nodeType === 3){ out += n.textContent; return; }
+      if (n.nodeType !== 1) return;
+      const tag = n.tagName.toLowerCase();
+      if (n.classList && n.classList.contains('cite-mark')){
+        const id = n.dataset.cite || '';
+        const loc = n.dataset.loc || '';
+        out += id ? `[[cite:${id}${loc ? '|' + loc : ''}]]` : '';
+      } else if (tag === 'strong' || tag === 'b'){
+        out += '**' + hwInlineToMd(n) + '**';
+      } else if (tag === 'em' || tag === 'i'){
+        out += '*' + hwInlineToMd(n) + '*';
+      } else if (tag === 'br'){
+        out += ' ';
+      } else {
+        out += hwInlineToMd(n);
+      }
+    });
+    return out;
+  }
+
+  function hwDocToDom(blocks){
+    // Render the canonical block list into the contenteditable surface,
+    // grouping consecutive list items into <ul>/<ol>.
+    if (!blocks || !blocks.length) return '';
+    let html = '', listTag = null;
+    const closeList = () => { if (listTag){ html += `</${listTag}>`; listTag = null; } };
+    blocks.forEach(b => {
+      const inner = hwMdToInline(b.text || '');
+      const bid = esc(b.id || '');
+      const want = b.type === 'bullet' ? 'ul' : b.type === 'number' ? 'ol' : null;
+      if (want){
+        if (listTag !== want){ closeList(); html += `<${want}>`; listTag = want; }
+        html += `<li data-bid="${bid}">${inner}</li>`;
+        return;
+      }
+      closeList();
+      if (b.type === 'heading'){
+        const lvl = Math.min(3, Math.max(1, b.level || 2));
+        html += `<h${lvl} data-bid="${bid}">${inner}</h${lvl}>`;
+      } else if (b.type === 'quote'){
+        html += `<blockquote data-bid="${bid}">${inner}</blockquote>`;
+      } else {
+        html += `<p data-bid="${bid}">${inner}</p>`;
+      }
+    });
+    closeList();
+    return html;
+  }
+
+  function hwDomToBlocks(docEl){
+    // Read the contenteditable surface back into the canonical block list.
+    // Walk DIRECT children so contenteditable's stray <div> line wrappers
+    // are captured as paragraphs and list items keep their type.
+    const out = [];
+    const push = (node, type, level) => {
+      const text = hwInlineToMd(node).replace(/\s+/g, ' ').trim();
+      if (!text) return;
+      const blk = { id: node.dataset.bid || '', type, text };
+      if (level) blk.level = level;
+      out.push(blk);
+    };
+    Array.from(docEl.children).forEach(node => {
+      const tag = node.tagName.toLowerCase();
+      if (tag === 'ul' || tag === 'ol'){
+        node.querySelectorAll(':scope > li').forEach(li =>
+          push(li, tag === 'ol' ? 'number' : 'bullet'));
+      } else if (tag.length === 2 && tag[0] === 'h'){
+        push(node, 'heading', parseInt(tag[1], 10));
+      } else if (tag === 'blockquote'){
+        push(node, 'quote');
+      } else {
+        push(node, 'paragraph');
+      }
+    });
+    return out;
+  }
+
+  window.dio = window.dio || {};
+  window.dio.hw = window.dio.hw || { docId: null, saveTimer: null, dirty: false,
+                                     citations: {}, style: 'mla', sources: [],
+                                     savedRange: null, drafting: false, draftTimer: null };
+
+  async function loadHomework(){
+    const body = document.getElementById('hw-body');
+    const action = document.getElementById('hw-engage-action');
+    if (!body) return;
+    body.innerHTML = `<div class="em-loading">loading assignments…</div>`;
+    try {
+      const r = await fetch('/api/homework/tiles', {credentials: 'same-origin'});
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      if (action){
+        action.textContent = d.count
+          ? `${d.count} assignment${d.count === 1 ? '' : 's'} · pick one to write with dio, or start blank`
+          : 'no assignments synced yet — start a blank document';
+      }
+      const tileHtml = (d.tiles || []).map(t => {
+        const due = t.due_date ? String(t.due_date).slice(0, 10) : '';
+        const pts = (t.points != null && t.points !== '') ? `${t.points} pts` : '';
+        const badge = t.has_doc
+          ? `<span class="hwt-badge continue">continue</span>`
+          : `<span class="hwt-badge">start</span>`;
+        const meta = [t.kind, due, pts].filter(Boolean).map(esc).join(' · ');
+        return `<div class="hw-tile" data-asg="${esc(t.assignment_lms_id)}"
+                     data-course="${esc(t.course_lms_id || '')}">
+          <div class="hwt-course">${esc(t.course_code || t.course_title || '')}</div>
+          <div class="hwt-title">${esc(t.title)}</div>
+          <div class="hwt-meta">${meta || 'assignment'}</div>
+          ${badge}
+        </div>`;
+      }).join('');
+      const newTile = `<div class="hw-tile hw-new" data-asg="" data-course="">
+          <div class="hwt-plus">+</div>
+          <div>new document</div>
+        </div>`;
+      body.innerHTML = `<div class="hw-grid">${newTile}${tileHtml}</div>`;
+      body.querySelectorAll('.hw-tile').forEach(el => {
+        el.addEventListener('click', () => openHomeworkDoc({
+          assignment_lms_id: el.dataset.asg || null,
+          course_lms_id: el.dataset.course || null,
+        }));
+      });
+    } catch (err){
+      body.innerHTML = `<div class="em-loading" style="color:var(--red);">couldn't load assignments — ${esc(err.message||err)}</div>`;
+    }
+  }
+
+  function hwRenderDoc(doc, opts){
+    const titleEl = document.getElementById('hwd-title');
+    const docEl   = document.getElementById('hwd-doc');
+    if (titleEl && doc.title != null) titleEl.textContent = doc.title || '';
+    // Update citation state BEFORE rendering blocks so cite-marks format
+    // for the current style. citations/style/sources travel with every
+    // doc-returning payload (load, mold, chat, style, sources).
+    if (doc.citations !== undefined) window.dio.hw.citations = doc.citations || {};
+    if (doc.citation_style){
+      window.dio.hw.style = doc.citation_style;
+      const sel = document.getElementById('hwd-style');
+      if (sel) sel.value = doc.citation_style;
+    }
+    if (doc.sources !== undefined) window.dio.hw.sources = doc.sources || [];
+    if (doc.commits !== undefined) hwRenderCommits(doc.commits || []);
+    // Only (re)render the framework when the payload carries one — chat
+    // turns send {title, blocks} only and must not wipe the strip.
+    if (doc.framework !== undefined) hwRenderFramework(doc.framework);
+    if (docEl && doc.blocks !== undefined){
+      docEl.innerHTML = hwDocToBlocks_safe(doc.blocks);
+      if (opts && opts.flash){
+        docEl.querySelectorAll('[data-bid]').forEach(n => n.classList.add('hwd-fresh'));
+      }
+    }
+    hwRenderBibliography();
+  }
+
+  function hwRenderBibliography(){
+    const host = document.getElementById('hwd-biblio');
+    if (!host) return;
+    const cits = window.dio.hw.citations || {};
+    const entries = cits.entries || [];
+    if (!entries.length){ host.hidden = true; host.innerHTML = ''; return; }
+    host.hidden = false;
+    const md = s => esc(s).replace(/\*(.+?)\*/g, '<em>$1</em>');
+    host.innerHTML = `<h3>${esc(cits.title || 'Works Cited')}</h3>`
+      + entries.map(e => `<div class="bib-entry">${md(e.text || '')}</div>`).join('');
+  }
+
+  function hwRenderFramework(fw){
+    const host = document.getElementById('hwd-framework');
+    if (!host) return;
+    if (!fw || !(fw.sections && fw.sections.length)){
+      host.hidden = true; host.innerHTML = ''; return;
+    }
+    host.hidden = false;
+    const deliv = (fw.deliverable && fw.deliverable.deliverable_type) || 'paper';
+    const secHtml = (fw.sections || []).map(s => {
+      const lines = [];
+      if (s.must_include && s.must_include.length)
+        lines.push(`<div class="s-line"><span class="s-key">include</span><span>${esc(s.must_include.join(' · '))}</span></div>`);
+      if (s.grounding && s.grounding.length)
+        lines.push(`<div class="s-line"><span class="s-key">ground in</span><span>${esc(s.grounding.join(' · '))}</span></div>`);
+      if (s.acceptance && s.acceptance.length)
+        lines.push(`<div class="s-line"><span class="s-key">done when</span><span>${esc(s.acceptance.join(' · '))}</span></div>`);
+      const wc = s.target_words ? ` · ~${s.target_words} words` : '';
+      return `<div class="hwd-fw-sec">
+        <div class="s-title">${esc(s.title)}${wc}</div>
+        ${s.purpose ? `<div class="s-purpose">${esc(s.purpose)}</div>` : ''}
+        ${lines.join('')}
+        <span class="s-write" data-write="${esc(s.title)}">&#9998; write this section</span>
+      </div>`;
+    }).join('');
+    const procHtml = (fw.process || []).map(p =>
+      `<li>${p.step ? `<b>${esc(p.step)}</b>` : ''}${(p.step && p.detail) ? ' — ' : ''}${esc(p.detail || '')}</li>`).join('');
+    const qHtml = (fw.open_questions || []).map(q => `<li>${esc(q)}</li>`).join('');
+    host.innerHTML = `
+      <div class="hwd-fw-head">
+        <span class="hwd-fw-tag">// framework</span>
+        <span class="hwd-fw-deliv">${esc(deliv)}</span>
+        <span class="hwd-fw-toggle">collapse &#9662;</span>
+      </div>
+      <div class="hwd-fw-body">
+        ${fw.objective ? `<div class="hwd-fw-objective">${esc(fw.objective)}</div>` : ''}
+        <div><div class="hwd-fw-h">sections</div>${secHtml}</div>
+        ${procHtml ? `<div><div class="hwd-fw-h">process</div><ol class="hwd-fw-proc">${procHtml}</ol></div>` : ''}
+        ${qHtml ? `<div><div class="hwd-fw-h">decisions for you</div><ul class="hwd-fw-q">${qHtml}</ul></div>` : ''}
+        <div class="hwd-fw-actions">
+          <button type="button" class="hwd-fw-draft" id="hwd-draftall">&#9889; draft full paper</button>
+          <span class="hwd-fw-draft-note">writes every section, grounded + cited, for your review</span>
+        </div>
+      </div>`;
+    const head = host.querySelector('.hwd-fw-head');
+    const tog  = host.querySelector('.hwd-fw-toggle');
+    if (head) head.addEventListener('click', (e) => {
+      if (e.target.closest('[data-write]') || e.target.closest('.hwd-fw-draft')) return;
+      host.classList.toggle('collapsed');
+      if (tog) tog.textContent = host.classList.contains('collapsed') ? 'expand ▸' : 'collapse ▾';
+    });
+    host.querySelectorAll('[data-write]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sendHomeworkChat('Write the "' + el.dataset.write + '" section.');
+      });
+    });
+    const draftBtn = host.querySelector('#hwd-draftall');
+    if (draftBtn) draftBtn.addEventListener('click', (e) => { e.stopPropagation(); hwStartDraft(); });
+  }
+
+  async function hwMold(docId){
+    const fwHost = document.getElementById('hwd-framework');
+    if (fwHost){
+      fwHost.hidden = false;
+      fwHost.innerHTML = `<div class="hwd-fw-body"><div class="em-loading">loading the requirements and molding a framework…</div></div>`;
+    }
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/mold',
+        { method: 'POST', credentials: 'same-origin' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const doc = await r.json();
+      hwRenderDoc(doc, {flash: true});
+      hwRenderChatHistory(doc.chat || []);
+      hwSetStatus('saved');
+    } catch (err){
+      if (fwHost) fwHost.innerHTML = `<div class="hwd-fw-body"><div class="em-loading" style="color:var(--red);">couldn't mold this assignment — ${esc(err.message||err)}</div></div>`;
+    }
+  }
+  // hwDocToBlocks_safe just guards against a non-array.
+  function hwDocToBlocks_safe(blocks){
+    return hwDocToDom(Array.isArray(blocks) ? blocks : []);
+  }
+
+  function hwRenderChatHistory(chat){
+    const body = document.getElementById('hwd-chat-body');
+    if (!body) return;
+    body.innerHTML = (chat || []).map(m => {
+      if (m.role === 'user') return chatBubbleHtml('user', 'you', esc(m.content||''), []);
+      const label = m.ops_summary ? `dio · ${esc(m.ops_summary)}` : 'dio';
+      return chatBubbleHtml('agent', label, renderAgentMarkdown(m.content||''), []);
+    }).join('');
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+  }
+
+  async function openHomeworkDoc(opts){
+    opts = opts || {};
+    const body = document.getElementById('hwd-chat-body');
+    if (body) body.innerHTML = `<div class="em-loading">opening…</div>`;
+    // Bring the workspace forward immediately for responsiveness.
+    window.dio.select('homework-doc');
+    try {
+      const r = await fetch('/api/homework/doc', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          assignment_lms_id: opts.assignment_lms_id || null,
+          course_lms_id: opts.course_lms_id || null,
+        }),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const doc = await r.json();
+      window.dio.hw.docId = doc.doc_id;
+      window.dio.hw.dirty = false;
+      hwRenderDoc(doc, {flash: false});
+      hwRenderChatHistory(doc.chat || []);
+      const screenTag = document.getElementById('screen-tag');
+      if (screenTag) screenTag.textContent = (doc.title || 'document').slice(0, 40);
+      hwSetStatus('saved');
+      // Paper-molding: the first thing a student sees is the framework.
+      // Run it for any assignment-tied doc that hasn't been molded yet.
+      if (!doc.molded && doc.assignment_lms_id){
+        await hwMold(doc.doc_id);
+      }
+      // Resume an in-flight autonomous draft if one is running for this doc.
+      window.dio.hw.drafting = false;
+      try {
+        const sr = await fetch('/api/homework/doc/' + encodeURIComponent(doc.doc_id) + '/draft/status',
+          { credentials: 'same-origin' });
+        const st = await sr.json();
+        if (st && st.status === 'running'){ window.dio.hw.drafting = true; hwPollDraft(); }
+      } catch (_){}
+      const input = document.getElementById('hwd-chat-input');
+      if (input) input.focus();
+    } catch (err){
+      if (body) body.innerHTML = `<div class="em-loading" style="color:var(--red);">couldn't open document — ${esc(err.message||err)}</div>`;
+    }
+  }
+  window.dio.openHomeworkDoc = openHomeworkDoc;
+
+  function hwSetStatus(state){
+    const el = document.getElementById('hwd-status');
+    if (!el) return;
+    el.classList.toggle('saving', state === 'saving');
+    el.textContent = state === 'saving' ? 'saving…' : state === 'edited' ? 'unsaved' : 'saved';
+  }
+
+  async function hwSaveEdits(){
+    const docId = window.dio.hw.docId;
+    if (!docId) return;
+    const titleEl = document.getElementById('hwd-title');
+    const docEl   = document.getElementById('hwd-doc');
+    if (!docEl) return;
+    hwSetStatus('saving');
+    try {
+      await fetch('/api/homework/doc/' + encodeURIComponent(docId), {
+        method: 'PUT', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          title: (titleEl && titleEl.textContent.trim()) || 'Untitled document',
+          blocks: hwDomToBlocks(docEl),
+        }),
+      });
+      window.dio.hw.dirty = false;
+      hwSetStatus('saved');
+    } catch (_){
+      hwSetStatus('edited');
+    }
+  }
+  function hwScheduleSave(){
+    window.dio.hw.dirty = true;
+    hwSetStatus('edited');
+    clearTimeout(window.dio.hw.saveTimer);
+    window.dio.hw.saveTimer = setTimeout(hwSaveEdits, 1200);
+  }
+
+  async function sendHomeworkChat(question){
+    const docId = window.dio.hw.docId;
+    const body  = document.getElementById('hwd-chat-body');
+    const docEl = document.getElementById('hwd-doc');
+    if (!docId || !body || !docEl) return;
+    // Flush any pending inline edits first so the agent sees the student's
+    // latest text as the base for what it proposes.
+    if (window.dio.hw.dirty){ clearTimeout(window.dio.hw.saveTimer); await hwSaveEdits(); }
+
+    body.insertAdjacentHTML('beforeend', chatBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
+    const pendingId = 'hwd-pending-' + Date.now();
+    body.insertAdjacentHTML('beforeend',
+      `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/chat', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ message: question, blocks: hwDomToBlocks(docEl) }),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      // The document does NOT change on a chat turn — we only converse.
+      const pending = body.querySelector('#' + pendingId);
+      if (pending){
+        pending.outerHTML = chatBubbleHtml('agent', 'dio',
+          renderAgentMarkdown(d.reply || ''), []);
+      }
+      // If the discussion produced something committable, offer it as a
+      // staged commit the student can push into the document.
+      if (d.staged_commit){ hwRenderCommitCard(d.staged_commit); }
+    } catch (err){
+      const pending = body.querySelector('#' + pendingId);
+      if (pending){
+        pending.outerHTML = chatBubbleHtml('agent', 'dio',
+          `<span style="color:var(--red);">${esc(err.message||err)}</span>`, []);
+      }
+    }
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+  }
+
+  function hwOpLabel(o){
+    switch ((o && o.type) || ''){
+      case 'set_title':      return `&#9998; set title &rarr; <b>${esc(o.title || '')}</b>`;
+      case 'set_style':      return `&#9998; citation style &rarr; <b>${esc((o.style||'').toUpperCase())}</b>`;
+      case 'rename_section': return `&#9998; rename section: ${esc(o.from||'')} &rarr; <b>${esc(o.to||'')}</b>`;
+      case 'add_section':    return `&#43; add section: <b>${esc(o.title||'')}</b>`;
+      case 'remove_section': return `&#8722; remove section: <b>${esc(o.title||'')}</b>`;
+      case 'reorder':        return `&#8645; reorder sections: ${esc((o.order||[]).join(' · '))}`;
+      default:               return esc(JSON.stringify(o));
+    }
+  }
+
+  // ── staged commits (the only way AI content enters the document) ─────
+  function hwRenderCommitCard(staged){
+    const body = document.getElementById('hwd-chat-body');
+    if (!body || !staged || !staged.id) return;
+    window.dio.hw.staged = window.dio.hw.staged || {};
+    window.dio.hw.staged[staged.id] = staged;
+    // Seed in-text meta for the staged sources so the preview's cite-marks
+    // format correctly before the commit lands (and is fully reloaded).
+    const cits = window.dio.hw.citations = window.dio.hw.citations || {};
+    cits.meta = cits.meta || {};
+    (staged.sources_to_add || []).forEach(s => {
+      if (s && s.id && !cits.meta[s.id]){
+        const fam = (s.authors && s.authors[0] && s.authors[0].family)
+          ? s.authors[0].family
+          : (s.title ? '"' + s.title.split(' ').slice(0, 3).join(' ') + '"' : '?');
+        cits.meta[s.id] = { label: fam, label_amp: fam, year: s.year || 'n.d.' };
+      }
+    });
+    const ops = staged.ops || [];
+    const hasBlocks = (staged.blocks || []).length > 0;
+    const preview = hasBlocks ? hwDocToDom(staged.blocks) : '';
+    const sect = hasBlocks
+      ? (staged.section_title ? `&rarr; ${esc(staged.section_title)}` : '&rarr; end of document')
+      : 'document change';
+    const opsHtml = ops.length
+      ? `<div class="cc-ops">${ops.map(o => `<div class="cc-op">${hwOpLabel(o)}</div>`).join('')}</div>`
+      : '';
+    body.insertAdjacentHTML('beforeend', `
+      <div class="hwd-commit" id="cc-${esc(staged.id)}">
+        <div class="cc-head"><span class="cc-tag">&#9095; staged commit</span>
+          <span class="cc-sect">${sect}</span></div>
+        <input class="cc-msg" value="${esc(staged.message || '')}" spellcheck="false" />
+        ${opsHtml}
+        ${hasBlocks ? `<div class="cc-preview hwd-doc">${preview}</div>` : ''}
+        <div class="cc-actions">
+          <button type="button" class="cc-commit" data-cid="${esc(staged.id)}">commit to document &#9656;</button>
+          <button type="button" class="cc-discard" data-cid="${esc(staged.id)}">discard</button>
+        </div>
+      </div>`);
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+  }
+
+  async function hwCommit(cid, btn){
+    const staged = (window.dio.hw.staged || {})[cid];
+    const docId = window.dio.hw.docId;
+    if (!staged || !docId) return;
+    const card = document.getElementById('cc-' + cid);
+    const msg = card ? (card.querySelector('.cc-msg').value || '').trim() : staged.message;
+    if (btn){ btn.disabled = true; btn.textContent = 'committing…'; }
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/commit', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ message: msg, section_title: staged.section_title,
+                               blocks: staged.blocks, sources_to_add: staged.sources_to_add }),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const doc = await r.json();
+      hwRenderDoc(doc, {flash: true});       // document, citations + bibliography update
+      hwRenderCommits(doc.commits || []);
+      if (card){
+        card.classList.add('committed');
+        const acts = card.querySelector('.cc-actions');
+        if (acts) acts.innerHTML = '<span class="cc-done">&#10003; committed to document</span>';
+      }
+      delete window.dio.hw.staged[cid];
+    } catch (err){
+      if (btn){ btn.disabled = false; btn.textContent = 'commit to document ▸'; }
+    }
+  }
+
+  function hwDiscardCommit(cid){
+    const card = document.getElementById('cc-' + cid);
+    if (card) card.remove();
+    if (window.dio.hw.staged) delete window.dio.hw.staged[cid];
+  }
+
+  function hwRenderCommits(commits){
+    window.dio.hw.commits = commits || [];
+    const btn = document.getElementById('hwd-log-btn');
+    if (btn) btn.textContent = `⎇ log (${(commits || []).length})`;
+    const pop = document.getElementById('hwd-log-pop');
+    if (pop && !pop.hidden){
+      const items = (commits || []).slice().reverse().map(c =>
+        `<div class="hwd-log-item"><div class="lg-msg">${esc(c.message || '')}</div>
+         <div class="lg-meta">${esc(c.section_title || 'document')}</div></div>`).join('')
+        || '<div class="hwd-cite-empty">No commits yet — discuss in chat, then push insights here.</div>';
+      pop.innerHTML = `<div class="cp-h">commit history</div>${items}`;
+    }
+  }
+
+  // ── autonomous full-paper draft (writing graph) ─────────────────────
+  async function hwStartDraft(){
+    const docId = window.dio.hw.docId;
+    const body  = document.getElementById('hwd-chat-body');
+    if (!docId || !body) return;
+    if (window.dio.hw.drafting){ return; }   // already running
+    window.dio.hw.drafting = true;
+    const btn = document.getElementById('hwd-draftall');
+    if (btn){ btn.disabled = true; btn.textContent = '⚡ drafting…'; }
+    if (!document.getElementById('cc-draftrun')){
+      body.insertAdjacentHTML('beforeend',
+        `<div class="hwd-draftcard" id="cc-draftrun">
+           <div class="cc-head"><span class="cc-tag">&#9889; drafting full paper</span></div>
+           <div class="dr-trace" id="dr-trace"><span class="blink">starting the writing graph…</span></div>
+         </div>`);
+      body.scrollTop = body.scrollHeight;
+    }
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/draft',
+        { method: 'POST', credentials: 'same-origin' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      hwPollDraft();
+    } catch (err){
+      window.dio.hw.drafting = false;
+      const t = document.getElementById('dr-trace');
+      if (t) t.innerHTML = `<span style="color:var(--red);">couldn't start: ${esc(err.message||err)}</span>`;
+      if (btn){ btn.disabled = false; btn.textContent = '⚡ draft full paper'; }
+    }
+  }
+
+  function hwPollDraft(){
+    const docId = window.dio.hw.docId;
+    if (!docId) return;
+    clearTimeout(window.dio.hw.draftTimer);
+    const tick = async () => {
+      try {
+        const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/draft/status',
+          { credentials: 'same-origin' });
+        const d = await r.json();
+        const traceEl = document.getElementById('dr-trace');
+        if (traceEl && Array.isArray(d.trace)){
+          traceEl.innerHTML = d.trace.slice(-14).map(t => `<div class="dr-line">${esc(t)}</div>`).join('')
+            + (d.status === 'running' ? '<span class="blink">…</span>' : '');
+          const b = document.getElementById('hwd-chat-body'); if (b) b.scrollTop = b.scrollHeight;
+        }
+        if (d.status === 'running'){ window.dio.hw.draftTimer = setTimeout(tick, 2500); return; }
+        window.dio.hw.drafting = false;
+        const btn = document.getElementById('hwd-draftall');
+        if (btn){ btn.disabled = false; btn.textContent = '⚡ draft full paper'; }
+        if (d.status === 'done'){ hwRenderDraftResult(d); }
+        else if (d.status === 'error' && traceEl){
+          traceEl.innerHTML = `<span style="color:var(--red);">draft failed: ${esc(d.error||'')}</span>`;
+        }
+      } catch (err){ window.dio.hw.draftTimer = setTimeout(tick, 3000); }
+    };
+    tick();
+  }
+
+  function hwRenderDraftResult(d){
+    const card = document.getElementById('cc-draftrun');
+    if (card){
+      const t = card.querySelector('.dr-trace');
+      const v = (d.global_critique && d.global_critique.verdict) || '';
+      if (t) t.innerHTML = `<div class="dr-done">&#10003; drafted ${d.section_count || 0} section(s)`
+        + (v ? ` · whole-doc review: ${esc(v)}` : '') + ` — review each below</div>`;
+    }
+    const body = document.getElementById('hwd-chat-body');
+    const commits = d.commits || [];
+    commits.forEach(c => hwRenderCommitCard(c));
+    if (body && commits.length > 1 && !document.getElementById('hwd-commitall-wrap')){
+      body.insertAdjacentHTML('beforeend',
+        `<div class="hwd-commitall-wrap" id="hwd-commitall-wrap">
+           <button type="button" class="cc-commit" id="hwd-commitall">commit all ${commits.length} sections &#9656;</button>
+         </div>`);
+      body.scrollTop = body.scrollHeight;
+    }
+  }
+
+  async function hwCommitAll(){
+    const staged = window.dio.hw.staged || {};
+    const ids = Object.keys(staged);
+    const allBtn = document.getElementById('hwd-commitall');
+    if (allBtn){ allBtn.disabled = true; allBtn.textContent = 'committing all…'; }
+    for (const cid of ids){
+      const card = document.getElementById('cc-' + cid);
+      const btn = card ? card.querySelector('.cc-commit') : null;
+      await hwCommit(cid, btn);
+    }
+    const wrap = document.getElementById('hwd-commitall-wrap');
+    if (wrap) wrap.innerHTML = '<span class="cc-done">&#10003; all sections committed to the document</span>';
+  }
+
+  (function wireHomeworkWorkspace(){
+    const form  = document.getElementById('hwd-chat-form');
+    const input = document.getElementById('hwd-chat-input');
+    const docEl = document.getElementById('hwd-doc');
+    const titleEl = document.getElementById('hwd-title');
+    const dl    = document.getElementById('hwd-download');
+    if (form && input){
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const q = input.value.trim();
+        if (!q) return;
+        input.value = '';
+        sendHomeworkChat(q);
+      });
+    }
+    if (docEl) docEl.addEventListener('input', hwScheduleSave);
+    if (titleEl){
+      titleEl.addEventListener('input', hwScheduleSave);
+      titleEl.addEventListener('keydown', (e) => { if (e.key === 'Enter'){ e.preventDefault(); docEl && docEl.focus(); } });
+    }
+    if (dl){
+      dl.addEventListener('click', async () => {
+        const docId = window.dio.hw.docId;
+        if (!docId) return;
+        if (window.dio.hw.dirty){ clearTimeout(window.dio.hw.saveTimer); await hwSaveEdits(); }
+        window.location.href = '/api/homework/doc/' + encodeURIComponent(docId) + '/export.docx';
+      });
+    }
+
+    // ── staged-commit actions (delegated on the chat body) ───────────
+    const chatBody = document.getElementById('hwd-chat-body');
+    if (chatBody){
+      chatBody.addEventListener('click', (e) => {
+        if (e.target.closest('#hwd-commitall')){ hwCommitAll(); return; }
+        const commitBtn = e.target.closest('.cc-commit');
+        if (commitBtn && commitBtn.dataset.cid){ hwCommit(commitBtn.dataset.cid, commitBtn); return; }
+        const discardBtn = e.target.closest('.cc-discard');
+        if (discardBtn){ hwDiscardCommit(discardBtn.dataset.cid); }
+      });
+    }
+
+    // ── commit-log popover ───────────────────────────────────────────
+    const logBtn = document.getElementById('hwd-log-btn');
+    const logPop = document.getElementById('hwd-log-pop');
+    if (logBtn && logPop){
+      logBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        logPop.hidden = !logPop.hidden;
+        if (!logPop.hidden) hwRenderCommits(window.dio.hw.commits || []);
+      });
+      document.addEventListener('click', (e) => {
+        if (!logPop.hidden && !e.target.closest('.hwd-log-wrap')) logPop.hidden = true;
+      });
+    }
+
+    // ── editing toolbar ──────────────────────────────────────────────
+    const tools = document.getElementById('hwd-tools');
+    const saveSel = () => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && docEl && docEl.contains(sel.anchorNode)){
+        window.dio.hw.savedRange = sel.getRangeAt(0).cloneRange();
+      }
+    };
+    if (docEl){
+      docEl.addEventListener('keyup', saveSel);
+      docEl.addEventListener('mouseup', saveSel);
+    }
+    if (tools){
+      tools.addEventListener('mousedown', (e) => {
+        // keep the doc selection while clicking a toolbar button
+        if (e.target.closest('.hwd-tb')) e.preventDefault();
+      });
+      tools.addEventListener('click', (e) => {
+        const btn = e.target.closest('.hwd-tb');
+        if (!btn || btn.id === 'hwd-cite-btn') return;
+        docEl && docEl.focus();
+        if (btn.dataset.cmd){
+          document.execCommand(btn.dataset.cmd, false, null);
+        } else if (btn.dataset.block){
+          const tag = btn.dataset.block;
+          document.execCommand('formatBlock', false,
+            tag === 'p' ? 'p' : tag);  // h2/h3/blockquote/p
+        }
+        hwScheduleSave();
+      });
+    }
+
+    // ── citation style switch (auto-reflows the whole document) ──────
+    const styleSel = document.getElementById('hwd-style');
+    if (styleSel){
+      styleSel.addEventListener('change', async () => {
+        const docId = window.dio.hw.docId;
+        if (!docId) return;
+        if (window.dio.hw.dirty){ clearTimeout(window.dio.hw.saveTimer); await hwSaveEdits(); }
+        hwSetStatus('saving');
+        try {
+          const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/style', {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ style: styleSel.value }),
+          });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          const doc = await r.json();
+          hwRenderDoc(doc, {flash: false});  // in-text marks + bibliography reflow
+          hwSetStatus('saved');
+        } catch (_){ hwSetStatus('edited'); }
+      });
+    }
+
+    // ── insert-citation popover (pick a source, or add a new one) ────
+    const citeBtn = document.getElementById('hwd-cite-btn');
+    const pop = document.getElementById('hwd-cite-pop');
+    const renderPop = () => {
+      const sources = window.dio.hw.sources || [];
+      const list = sources.length ? sources.map(s => {
+        const auth = (s.authors || []).map(a => a.family).filter(Boolean).join(', ');
+        const label = [auth, s.title].filter(Boolean).join(' — ') || '(untitled source)';
+        return `<div class="hwd-cite-src" data-sid="${esc(s.id)}">
+          <span>${esc(label)}</span>
+          <span class="cs-x" data-del="${esc(s.id)}" title="remove">&times;</span>
+        </div>`;
+      }).join('') : `<div class="hwd-cite-empty">No sources yet. Add one below, or let dio cite as it writes.</div>`;
+      pop.innerHTML = `
+        <div class="cp-h">insert citation</div>
+        ${list}
+        <div class="hwd-cite-form">
+          <div class="cp-h">add a source</div>
+          <input data-f="title" placeholder="title *" />
+          <input data-f="authors" placeholder="author(s), e.g. Henrik Ibsen" />
+          <input data-f="year" placeholder="year" />
+          <select data-f="type">
+            <option value="book">book</option>
+            <option value="article">journal article</option>
+            <option value="web">web page</option>
+            <option value="chapter">chapter</option>
+            <option value="other">other</option>
+          </select>
+          <input data-f="container" placeholder="journal / site / publisher (optional)" />
+          <input data-f="url" placeholder="url (optional)" />
+          <button type="button" class="cf-add">add source</button>
+        </div>`;
+    };
+    const closePop = () => { if (pop){ pop.hidden = true; } };
+    if (citeBtn && pop){
+      citeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!pop.hidden){ closePop(); return; }
+        saveSel();
+        renderPop();
+        pop.hidden = false;
+      });
+      pop.addEventListener('mousedown', (e) => {
+        // keep doc caret unless interacting with form fields
+        if (!e.target.closest('input,select,button')) e.preventDefault();
+      });
+      pop.addEventListener('click', async (e) => {
+        const del = e.target.closest('[data-del]');
+        if (del){
+          e.stopPropagation();
+          await hwSourceDelete(del.dataset.del);
+          renderPop();
+          return;
+        }
+        const pick = e.target.closest('.hwd-cite-src');
+        if (pick){
+          hwInsertCitation(pick.dataset.sid);
+          closePop();
+          return;
+        }
+        if (e.target.classList.contains('cf-add')){
+          const get = f => (pop.querySelector(`[data-f="${f}"]`) || {}).value || '';
+          const src = { title: get('title').trim(), authors: get('authors').trim(),
+                        year: get('year').trim(), type: get('type'),
+                        url: get('url').trim() };
+          const pubField = get('container').trim();
+          // For a book/chapter the publisher field is the publisher; for an
+          // article/web page it's the container (journal/site).
+          if (pubField){
+            if (src.type === 'book' || src.type === 'chapter') src.publisher = pubField;
+            else src.container = pubField;
+          }
+          if (!src.title){ return; }
+          const sid = await hwSourceAdd(src);
+          if (sid){ renderPop(); hwInsertCitation(sid); closePop(); }
+        }
+      });
+      document.addEventListener('click', (e) => {
+        if (pop && !pop.hidden && !e.target.closest('.hwd-cite-wrap')) closePop();
+      });
+    }
+  })();
+
+  async function hwSourceAdd(source){
+    const docId = window.dio.hw.docId;
+    if (!docId) return null;
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/sources', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ source }),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const doc = await r.json();
+      window.dio.hw.sources = doc.sources || [];
+      window.dio.hw.citations = doc.citations || {};
+      hwRenderBibliography();
+      return doc.new_source_id || null;
+    } catch (_){ return null; }
+  }
+
+  async function hwSourceDelete(sid){
+    const docId = window.dio.hw.docId;
+    if (!docId) return;
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId)
+        + '/source/' + encodeURIComponent(sid), { method: 'DELETE', credentials: 'same-origin' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const doc = await r.json();
+      hwRenderDoc(doc, {flash: false});
+    } catch (_){}
+  }
+
+  function hwInsertCitation(sid){
+    const docEl = document.getElementById('hwd-doc');
+    if (!docEl || !sid) return;
+    docEl.focus();
+    const sel = window.getSelection();
+    if (window.dio.hw.savedRange){
+      sel.removeAllRanges(); sel.addRange(window.dio.hw.savedRange);
+    }
+    // Insert a non-editable cite-mark at the caret.
+    const html = hwCiteMark(sid, '') + '​';
+    document.execCommand('insertHTML', false, html);
+    hwScheduleSave();
+  }
+
   // ─────────── Top-level navigation: thread clicks switch views ───────────
   (function nav(){
     const views = () => Array.from(document.querySelectorAll('.view, .view-empty'));
@@ -6414,6 +7630,13 @@
         // resource_id via window.dio.preselectSyllabus.
         window.dio.preselectSyllabus = threadId.substring('syllabus-'.length);
         loader = () => window.__syllabusAgent && window.__syllabusAgent.reload();
+      } else if (threadId === 'homework'){
+        viewId = 'homework';
+        loader = loadHomework;
+      } else if (threadId === 'homework-doc'){
+        // Activated by openHomeworkDoc() after it has rendered the doc —
+        // no loader, just bring the workspace forward.
+        viewId = 'homework-doc';
       } else if (threadId === 'today'){
         loader = loadToday;
       } else if (threadId === 'reports'){

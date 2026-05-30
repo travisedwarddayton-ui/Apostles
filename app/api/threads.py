@@ -300,9 +300,38 @@ async def list_threads(request: Request):
     except Exception as e:
         logger.debug("threads syllabi skipped: %s", e)
 
+    # ── homework (single node → opens the doc-builder tiles screen) ──────
+    # One durable entry, like the orient anchors. Its sub-line surfaces how
+    # many assignments are waiting so the rail hints at the workload without
+    # listing every tile (the tiles live in the // homework landing view).
+    # Count across ALL enrolled courses (not just active-term) so the hint
+    # matches what the tiles screen renders — the tiles fall back to all
+    # assignments when the active term has none posted yet.
+    assignment_total = 0
+    try:
+        cnt = graph.query(
+            """
+            MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(:LMSCourse)
+                  -[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+            RETURN count(a)
+            """,
+            {"email": email},
+        )
+        assignment_total = int(cnt.result_set[0][0]) if cnt.result_set else 0
+    except Exception as e:
+        logger.debug("threads homework count skipped: %s", e)
+    homework = [{
+        "id": "homework",
+        "name": "homework",
+        "sub": (f"{assignment_total} assignment{'s' if assignment_total != 1 else ''} · write with dio"
+                if assignment_total else "write a document with dio"),
+        "icon": "✑",
+    }]
+
     return {
         "student_email": email,
         "orient": orient,
+        "homework": homework,
         "courses": courses,
         "concepts": concepts,
         "syllabi": syllabi,
@@ -310,6 +339,7 @@ async def list_threads(request: Request):
             "courses": len(courses),
             "concepts": len(concepts),
             "syllabi": len(syllabi),
+            "homework": assignment_total,
         },
     }
 
