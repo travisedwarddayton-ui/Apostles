@@ -2086,6 +2086,10 @@
   .hwd-dl:hover{ border-color: var(--accent); color: var(--accent); }
   .hwd-page{ flex: 1; overflow-y: auto; padding: 34px 18px 80px;
     display: flex; flex-direction: column; align-items: center; }
+  /* never let the page children shrink — otherwise the white document box
+     collapses toward its min-height while the text overflows onto the grey
+     page background. They keep their full content height; the page scrolls. */
+  .hwd-page > *{ flex-shrink: 0; }
   .hwd-title, .hwd-doc{
     width: 100%; max-width: 720px; background: #fff;
     color: #1a1a1a; outline: none;
