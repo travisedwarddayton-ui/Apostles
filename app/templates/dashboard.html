@@ -2103,6 +2103,9 @@
     font-family: var(--serif); font-size: 16px; line-height: 1.7;
     padding: 18px 64px 64px; min-height: 520px;
     border-radius: 0 0 4px 4px; box-shadow: 0 4px 18px rgba(0,0,0,0.10);
+    /* word-processor behaviour: preserve tabs/whitespace, render Tab as
+       an indent (default contenteditable collapses both) */
+    white-space: pre-wrap; tab-size: 4; -moz-tab-size: 4;
   }
   .hwd-doc h1{ font-size: 22px; font-weight: 700; margin: 22px 0 8px; }
   .hwd-doc h2{ font-size: 18px; font-weight: 700; margin: 18px 0 6px; }
@@ -6835,8 +6838,14 @@
     // are captured as paragraphs and list items keep their type.
     const out = [];
     const push = (node, type, level) => {
-      const text = hwInlineToMd(node).replace(/\s+/g, ' ').trim();
-      if (!text) return;
+      // Preserve tabs (word-processor indents); collapse only runs of
+      // spaces/newlines and trim spaces — never strip a leading tab.
+      const text = hwInlineToMd(node)
+        .replace(/ /g, ' ')
+        .replace(/[ \n\r]+/g, ' ')
+        .replace(/ *\t */g, '\t')
+        .replace(/^ +| +$/g, '');
+      if (!text.replace(/\t/g, '')) return;   // ignore blocks that are only tabs/empty
       const blk = { id: node.dataset.bid || '', type, text };
       if (level) blk.level = level;
       out.push(blk);
@@ -7397,7 +7406,31 @@
         sendHomeworkChat(q);
       });
     }
-    if (docEl) docEl.addEventListener('input', hwScheduleSave);
+    if (docEl){
+      docEl.addEventListener('input', hwScheduleSave);
+      // Word-processor behaviour: Tab indents instead of leaving the field;
+      // Shift+Tab removes a leading tab (outdent).
+      docEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab') return;
+        e.preventDefault();
+        if (e.shiftKey){
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount){
+            const r = sel.getRangeAt(0);
+            const node = r.startContainer;
+            if (node.nodeType === 3 && r.startOffset > 0 &&
+                node.textContent[r.startOffset - 1] === '\t'){
+              r.setStart(node, r.startOffset - 1);
+              r.deleteContents();
+              hwScheduleSave();
+            }
+          }
+          return;
+        }
+        document.execCommand('insertText', false, '\t');
+        hwScheduleSave();
+      });
+    }
     if (titleEl){
       titleEl.addEventListener('input', hwScheduleSave);
       titleEl.addEventListener('keydown', (e) => { if (e.key === 'Enter'){ e.preventDefault(); docEl && docEl.focus(); } });
