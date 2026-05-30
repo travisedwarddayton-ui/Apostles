@@ -2200,6 +2200,26 @@
     font-size: 14px; line-height: 1; }
   .hwd-cite-src .cs-x:hover{ color: var(--red); }
   .hwd-cite-empty{ font-size: 12px; color: var(--muted); padding: 6px 8px; }
+  .hwd-cite-find{
+    font-size: 12.5px; color: var(--accent); cursor: pointer;
+    padding: 7px 8px; border: 1px dashed var(--accent); border-radius: 6px;
+    margin: 0 4px 6px; background: rgba(87,6,140,0.05);
+  }
+  .hwd-cite-find:hover{ background: rgba(87,6,140,0.10); }
+  .hwd-cite-cand{
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 8px; border-radius: 6px; cursor: pointer; font-size: 12.5px;
+  }
+  .hwd-cite-cand:hover{ background: var(--panel-2); }
+  .cand-badge{
+    flex: 0 0 auto; font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .04em; padding: 2px 6px; border-radius: 999px; color: #fff;
+  }
+  .cand-coursework{ background: #1f7a4d; }
+  .cand-knowledge{ background: var(--accent); }
+  .cand-web{ background: #2563a8; }
+  .cand-label{ flex: 1; min-width: 0; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
   .hwd-cite-form{ border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px;
     display: flex; flex-direction: column; gap: 5px; }
   .hwd-cite-form input, .hwd-cite-form select{
@@ -7537,7 +7557,13 @@
           <span class="cs-x" data-del="${esc(s.id)}" title="remove">&times;</span>
         </div>`;
       }).join('') : `<div class="hwd-cite-empty">No sources yet. Add one below, or let dio cite as it writes.</div>`;
+      const sel = window.dio.hw.selText || '';
+      const findHtml = sel ? `
+        <div class="cp-h">cite your selection</div>
+        <div class="hwd-cite-find" id="hwd-find-sources">&#128269; find a source for &ldquo;${esc(sel.slice(0, 40))}${sel.length > 40 ? '…' : ''}&rdquo;</div>
+        <div id="hwd-cite-cands"></div>` : '';
       pop.innerHTML = `
+        ${findHtml}
         <div class="cp-h">insert citation</div>
         ${list}
         <div class="hwd-cite-form">
@@ -7563,6 +7589,8 @@
         e.stopPropagation();
         if (!pop.hidden){ closePop(); return; }
         saveSel();
+        window.dio.hw.selText = (window.dio.hw.savedRange && !window.dio.hw.savedRange.collapsed)
+          ? window.dio.hw.savedRange.toString().trim() : '';
         renderPop();
         pop.hidden = false;
       });
@@ -7571,6 +7599,16 @@
         if (!e.target.closest('input,select,button')) e.preventDefault();
       });
       pop.addEventListener('click', async (e) => {
+        if (e.target.closest('#hwd-find-sources')){ hwFindSources(); return; }
+        const cand = e.target.closest('.hwd-cite-cand');
+        if (cand){
+          const c = (window.dio.hw.candCache || {})[cand.dataset.cand];
+          if (c && c.source){
+            const sid = await hwSourceAdd(c.source);
+            if (sid){ hwInsertCitation(sid); closePop(); }
+          }
+          return;
+        }
         const del = e.target.closest('[data-del]');
         if (del){
           e.stopPropagation();
@@ -7637,18 +7675,53 @@
     } catch (_){}
   }
 
-  function hwInsertCitation(sid){
+  function hwInsertCitation(sid, locator){
     const docEl = document.getElementById('hwd-doc');
     if (!docEl || !sid) return;
     docEl.focus();
     const sel = window.getSelection();
     if (window.dio.hw.savedRange){
-      sel.removeAllRanges(); sel.addRange(window.dio.hw.savedRange);
+      // Collapse to the END of the saved range so a citation lands AFTER a
+      // highlighted passage (rather than replacing the selection).
+      const r = window.dio.hw.savedRange.cloneRange();
+      r.collapse(false);
+      sel.removeAllRanges(); sel.addRange(r);
     }
-    // Insert a non-editable cite-mark at the caret.
-    const html = hwCiteMark(sid, '') + '​';
+    const html = hwCiteMark(sid, locator || '') + '​';
     document.execCommand('insertHTML', false, html);
     hwScheduleSave();
+  }
+
+  async function hwFindSources(){
+    const docId = window.dio.hw.docId;
+    const text = window.dio.hw.selText || '';
+    const host = document.getElementById('hwd-cite-cands');
+    if (!docId || !text || !host) return;
+    host.innerHTML = '<div class="hwd-cite-empty">searching coursework, known works, and the web…</div>';
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/cite-selection', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ text }),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const cands = d.candidates || [];
+      window.dio.hw.candCache = {};
+      if (!cands.length){
+        host.innerHTML = '<div class="hwd-cite-empty">No sources found for that selection.</div>';
+        return;
+      }
+      host.innerHTML = cands.map((c, i) => {
+        window.dio.hw.candCache[i] = c;
+        return `<div class="hwd-cite-cand" data-cand="${i}">
+          <span class="cand-badge cand-${esc(c.provider)}">${esc(c.provider)}</span>
+          <span class="cand-label">${esc(c.label || '(source)')}</span>
+        </div>`;
+      }).join('');
+    } catch (err){
+      host.innerHTML = '<div class="hwd-cite-empty" style="color:var(--red);">search failed</div>';
+    }
   }
 
   // ─────────── Top-level navigation: thread clicks switch views ───────────

@@ -1,0 +1,178 @@
+"""Find a citation for a passage the student selected ("cite this").
+
+Three providers, run concurrently, returned as ranked candidates:
+
+  • coursework — embed the passage (Voyage) and match it against the
+    student's ingested course materials. Grounded + preferred.
+  • knowledge — ask the local model to name the specific REAL published
+    work the passage draws on (canonical texts). Never fabricated.
+  • web — a keyless DuckDuckGo search for a supporting source (real
+    titles + URLs, so no invented links).
+
+Each candidate carries a normalized source record ready to hand to the
+existing /sources endpoint; the caller adds the chosen one and inserts
+the in-text token.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html as _html
+import logging
+import re
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+
+from app.homework.citation_engine import normalize_source
+from app.homework.doc_graph import _coursework_sources
+from app.homework.retrieval import ground
+from app.qwen import QwenError, chat_json
+
+logger = logging.getLogger(__name__)
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# coursework
+# ─────────────────────────────────────────────────────────────────────────
+
+async def find_coursework(*, email: str, text: str, course_lms_id: str | None,
+                          assignment_lms_id: str | None,
+                          min_score: float = 0.42) -> dict | None:
+    try:
+        _ctx, cites = await ground(
+            email=email, query=text, assignment_lms_id=assignment_lms_id,
+            course_lms_id=course_lms_id, top_k=1)
+    except Exception as e:
+        logger.debug("cite coursework failed: %s", e)
+        return None
+    if not cites or cites[0].get("score", 0) < min_score:
+        return None
+    top = cites[0]
+    cw = _coursework_sources([top])
+    if not cw:
+        return None
+    src = {k: v for k, v in cw[0].items() if k != "excerpt"}
+    return {
+        "provider": "coursework",
+        "score": round(float(top["score"]), 3),
+        "snippet": (top.get("preview") or "")[:180],
+        "source": normalize_source(src) | {"id": src.get("id")},
+        "label": src.get("title") or "course material",
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# the model's own knowledge of real works
+# ─────────────────────────────────────────────────────────────────────────
+
+async def find_known_work(*, text: str) -> dict | None:
+    system = (
+        "/no_think\n"
+        "You identify the specific, REAL, published work a passage of a "
+        "student's paper most directly draws on or refers to — a book, play, "
+        "article, or named author's work you are confident genuinely exists. "
+        "Only answer when you are sure the work is real and identifiable. "
+        "Output ONLY JSON: {\"found\": bool, \"source\": {\"type\":"
+        "\"book|article|chapter|web|other\",\"authors\":[{\"family\",\"given\"}],"
+        "\"title\":string,\"container\":string,\"publisher\":string,"
+        "\"year\":string}}. If nothing real clearly applies, {\"found\": false}."
+    )
+    user = f"Passage:\n{text[:1200]}\n\nReturn ONLY the JSON object."
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content": user}],
+                            max_tokens=350, temperature=0.1)
+    except QwenError:
+        return None
+    if not (isinstance(b, dict) and b.get("found")):
+        return None
+    s = b.get("source")
+    if not (isinstance(s, dict) and s.get("title")):
+        return None
+    return {
+        "provider": "knowledge",
+        "score": 0.5,
+        "snippet": "",
+        "source": normalize_source(s),
+        "label": s.get("title"),
+    }
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# open web (keyless DuckDuckGo HTML)
+# ─────────────────────────────────────────────────────────────────────────
+
+_DDG_A = re.compile(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+                    re.DOTALL)
+
+
+def _ddg_unwrap(href: str) -> str:
+    if href.startswith("//"):
+        href = "https:" + href
+    if "duckduckgo.com/l/" in href and "uddg=" in href:
+        q = parse_qs(urlparse(href).query)
+        if q.get("uddg"):
+            return q["uddg"][0]
+    return href
+
+
+async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
+    query = re.sub(r"\s+", " ", text).strip()[:160]
+    if not query:
+        return []
+    try:
+        async with httpx.AsyncClient(timeout=12, follow_redirects=True,
+                                     headers={"User-Agent": "Mozilla/5.0"}) as c:
+            r = await c.post("https://html.duckduckgo.com/html/", data={"q": query})
+            r.raise_for_status()
+        rows = _DDG_A.findall(r.text)
+    except Exception as e:
+        logger.debug("cite web search failed: %s", e)
+        return []
+    out: list[dict] = []
+    for href, title in rows[:max_results]:
+        url = _ddg_unwrap(href)
+        t = _html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
+        if not t or not url.startswith("http"):
+            continue
+        domain = urlparse(url).netloc.replace("www.", "")
+        out.append({
+            "provider": "web",
+            "score": 0.3,
+            "snippet": "",
+            "source": normalize_source({
+                "type": "web", "authors": [], "title": t,
+                "container": domain, "url": url, "year": "",
+            }),
+            "label": t,
+        })
+    return out
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# orchestrate
+# ─────────────────────────────────────────────────────────────────────────
+
+async def find_citations(*, email: str, text: str, course_lms_id: str | None,
+                         assignment_lms_id: str | None) -> list[dict]:
+    """Run all providers concurrently; return ranked candidates
+    (coursework first, then known work, then web)."""
+    cw, known, web = await asyncio.gather(
+        find_coursework(email=email, text=text, course_lms_id=course_lms_id,
+                        assignment_lms_id=assignment_lms_id),
+        find_known_work(text=text),
+        find_web(text=text),
+        return_exceptions=True,
+    )
+    candidates: list[dict] = []
+    if isinstance(cw, dict):
+        candidates.append(cw)
+    if isinstance(known, dict):
+        candidates.append(known)
+    if isinstance(web, list):
+        candidates.extend(web)
+    # stable order: coursework, knowledge, web (providers already ordered)
+    _rank = {"coursework": 0, "knowledge": 1, "web": 2}
+    candidates.sort(key=lambda c: (_rank.get(c["provider"], 9), -c.get("score", 0)))
+    return candidates[:5]

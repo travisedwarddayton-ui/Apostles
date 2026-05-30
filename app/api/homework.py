@@ -901,6 +901,35 @@ async def delete_source(doc_id: str, sid: str, request: Request):
 
 
 # ─────────────────────────────────────────────────────────────────────────
+# Auto-cite a selection — "cite this".  Finds candidate sources for a passage
+# the student highlighted, from coursework + the model's known works + web.
+# ─────────────────────────────────────────────────────────────────────────
+
+class CiteSelectionRequest(BaseModel):
+    text: str
+
+
+@router.post("/homework/doc/{doc_id}/cite-selection")
+async def cite_selection(doc_id: str, body: CiteSelectionRequest, request: Request):
+    """Return ranked citation candidates for a highlighted passage. Does not
+    modify the document — the client adds the chosen source via /sources and
+    inserts the in-text token at the selection."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    text = (body.text or "").strip()
+    if len(text) < 8:
+        raise HTTPException(400, "Select a sentence or phrase to cite")
+    from app.homework.cite_finder import find_citations
+    candidates = await find_citations(
+        email=email, text=text,
+        course_lms_id=doc["course_lms_id"],
+        assignment_lms_id=doc["assignment_lms_id"])
+    return {"ok": True, "candidates": candidates}
+
+
+# ─────────────────────────────────────────────────────────────────────────
 # Export — a real .docx.
 # ─────────────────────────────────────────────────────────────────────────
 
