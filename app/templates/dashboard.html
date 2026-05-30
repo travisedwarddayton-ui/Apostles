@@ -2471,14 +2471,14 @@
   .chat-msg .ch-from{
     font-size: 11px; color: var(--muted); font-weight: 600;
   }
+  .chat-msg.user .ch-from{ color: var(--accent); }
+  /* plain text for BOTH roles — no bubbles, no grey fill (basic state).
+     The sender label is the only distinction; text always wraps to the
+     full width of the panel and grows with the payload. */
   .chat-msg .ch-bubble{
     font-family: var(--body); font-size: 14px; line-height: 1.6;
-    color: var(--fg); max-width: 100%; min-width: 0; overflow-wrap: anywhere;
-  }
-  /* user message: light neutral bubble; agent: plain readable text */
-  .chat-msg.user .ch-bubble{
-    background: var(--panel-2); border: 1px solid var(--line);
-    border-radius: 8px; padding: 8px 12px;
+    color: var(--fg); background: transparent; border: 0; padding: 0;
+    width: 100%; max-width: 100%; min-width: 0; overflow-wrap: anywhere;
   }
   .chat-msg.agent .ch-bubble p{ margin: 0 0 10px 0; }
   .chat-msg.agent .ch-bubble p:first-child{ margin-top: 0; }
@@ -2591,7 +2591,7 @@
     border-top: 1px solid var(--line);
     padding: 12px 14px;
     display: flex; align-items: center; gap: 10px;
-    background: var(--bg-2);
+    background: var(--panel);
   }
   .chat-input-bar .cib-prompt{
     color: var(--accent); font-weight: 700; font-family: var(--mono); font-size: 14px;
