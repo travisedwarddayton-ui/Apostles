@@ -7156,9 +7156,11 @@
       // The document does NOT change on a chat turn — we only converse.
       const pending = body.querySelector('#' + pendingId);
       if (pending) pending.outerHTML = hwMsg('dio', 'dio', renderAgentMarkdown(d.reply || ''));
-      // If the discussion produced something committable, offer it as a
-      // staged commit the student can push into the document.
+      // New prose → offer a reviewable commit card. Structural/metadata
+      // changes (title/style/sections) were applied immediately on the
+      // server → re-render the document live.
       if (d.staged_commit){ hwRenderCommitCard(d.staged_commit); }
+      else if (d.applied){ hwRenderDoc(d.applied, {flash: true}); }
     } catch (err){
       const pending = body.querySelector('#' + pendingId);
       if (pending) pending.outerHTML = hwMsg('dio', 'dio',

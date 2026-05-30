@@ -580,6 +580,7 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     # commit blocks, and gather the source records to add (LLM-known works +
     # any quoted coursework materials).
     staged_out = None
+    applied = None
     raw = result.get("staged_commit")
     if raw:
         merged, ref_to_id = _merge_new_sources(doc_sources, raw.get("new_sources") or [])
@@ -591,14 +592,24 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
             if cid in cw_map and cid not in existing_ids and \
                     not any(s.get("id") == cid for s in to_add):
                 to_add.append(_clean_cw_source(cw_map[cid]))
-        staged_out = {
-            "id": f"cmt-{uuid.uuid4().hex[:8]}",
-            "message": raw.get("message") or "Update the document",
-            "section_title": raw.get("section_title") or "",
-            "blocks": cblocks,
-            "ops": raw.get("ops") or [],
-            "sources_to_add": to_add,
-        }
+        ops = raw.get("ops") or []
+        if cblocks:
+            # New prose belongs in the document — stage it for review.
+            staged_out = {
+                "id": f"cmt-{uuid.uuid4().hex[:8]}",
+                "message": raw.get("message") or "Update the document",
+                "section_title": raw.get("section_title") or "",
+                "blocks": cblocks,
+                "ops": ops,
+                "sources_to_add": to_add,
+            }
+        elif ops:
+            # Pure structural/metadata change (title, style, sections) — low
+            # risk and easily reversed, so just DO IT immediately rather than
+            # making the student click a commit card.
+            applied = _commit_to_doc(
+                email, doc_id, doc, message=raw.get("message") or "Update the document",
+                section_title="", blocks=[], ops=ops, sources_to_add=to_add)
 
     new_history = history + [
         {"role": "user", "content": message},
@@ -607,18 +618,21 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     ]
     new_history = new_history[-60:]
 
-    graph = get_student_graph(email)
-    graph.query(
+    get_student_graph(email).query(
         "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
         "SET d.chat_json = $chat, d.updated_at = $now",
         {"e": email, "id": doc_id, "chat": json.dumps(new_history), "now": _now()},
     )
+    # Refresh so the applied payload reflects the persisted chat too.
+    if applied is not None:
+        applied = _load_doc(email, doc_id)
 
     return {
         "ok": True,
         "doc_id": doc_id,
         "reply": result["reply"],
         "staged_commit": staged_out,
+        "applied": applied,
     }
 
 
@@ -635,23 +649,15 @@ class CommitRequest(BaseModel):
     sources_to_add: list[dict] | None = None
 
 
-@router.post("/homework/doc/{doc_id}/commit")
-async def commit_doc(doc_id: str, body: CommitRequest, request: Request):
-    """Push a staged commit into the document: apply any document operations
-    (title / sections / style), merge sources, place content under the target
-    section, and record it in the commit log."""
-    email = _student_email(request)
-    doc = _load_doc(email, doc_id)
-    if not doc:
-        raise HTTPException(404, "Document not found")
-    if not (body.blocks or body.ops):
-        raise HTTPException(400, "Commit has no content or operations")
-
-    # Merge sources the commit needs (dedupe by author/title; keep their ids
-    # so the blocks' citation tokens resolve).
+def _commit_to_doc(email: str, doc_id: str, doc: dict, *, message: str,
+                   section_title: str, blocks: list[dict], ops: list[dict],
+                   sources_to_add: list[dict]) -> dict:
+    """Apply a commit (ops + content + sources) to the document, log it, and
+    return the reloaded doc.  Shared by the /commit endpoint and the inline
+    auto-apply of ops-only commits from chat."""
     sources = [normalize_source(s) for s in (doc.get("sources") or []) if s.get("id")]
     keys = {_src_key(s): s["id"] for s in sources}
-    for raw in (body.sources_to_add or []):
+    for raw in (sources_to_add or []):
         norm = normalize_source(raw)
         if not (norm.get("title") or norm.get("authors")):
             continue
@@ -663,20 +669,18 @@ async def commit_doc(doc_id: str, body: CommitRequest, request: Request):
 
     # 1) structural / metadata ops, then 2) content placement.
     new_blocks, title, style = _apply_ops(
-        doc["blocks"], body.ops or [], doc["title"], doc.get("citation_style") or "mla")
-    if body.blocks:
-        new_blocks = _apply_commit(new_blocks, body.section_title or "", body.blocks)
+        doc["blocks"], ops or [], doc["title"], doc.get("citation_style") or "mla")
+    if blocks:
+        new_blocks = _apply_commit(new_blocks, section_title or "", blocks)
 
     entry = {
         "id": f"cmt-{uuid.uuid4().hex[:8]}",
-        "message": (body.message or "").strip() or "Update document",
-        "section_title": (body.section_title or "").strip(),
+        "message": (message or "").strip() or "Update document",
+        "section_title": (section_title or "").strip(),
         "at": _now(),
     }
     commits = (doc.get("commits") or []) + [entry]
-
-    graph = get_student_graph(email)
-    graph.query(
+    get_student_graph(email).query(
         """
         MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e})
         SET d.blocks_json = $blocks, d.sources_json = $sources,
@@ -690,6 +694,23 @@ async def commit_doc(doc_id: str, body: CommitRequest, request: Request):
     out = _load_doc(email, doc_id)
     out["committed"] = entry
     return out
+
+
+@router.post("/homework/doc/{doc_id}/commit")
+async def commit_doc(doc_id: str, body: CommitRequest, request: Request):
+    """Push a staged commit into the document: apply any document operations
+    (title / sections / style), merge sources, place content under the target
+    section, and record it in the commit log."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    if not (body.blocks or body.ops):
+        raise HTTPException(400, "Commit has no content or operations")
+    return _commit_to_doc(
+        email, doc_id, doc, message=body.message,
+        section_title=body.section_title or "", blocks=body.blocks or [],
+        ops=body.ops or [], sources_to_add=body.sources_to_add or [])
 
 
 # ─────────────────────────────────────────────────────────────────────────
