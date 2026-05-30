@@ -1995,20 +1995,77 @@
   .view[data-view="homework-doc"] > .view-body{ padding: 0; }
   .hwd-wrap{ display: flex; height: 100%; min-height: 0; }
   .hwd-chat{ width: 38%; min-width: 280px; display: flex; min-height: 0; }
-  .hwd-chat-head{
+
+  /* ═══════════ chat component — clean rebuild (hwc-*) ═══════════
+     Self-contained: does NOT use the legacy .chat-panel/.chat-msg/.ch-bubble
+     styles. Plain-text transcript, full-width messages, no bubbles. */
+  .hwc{
+    flex: 1; min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+    background: var(--panel); border-right: 1px solid var(--line);
+  }
+  .hwc-head{
+    flex: 0 0 auto;
     display: flex; align-items: center; justify-content: space-between;
-    padding: 8px 14px; border-bottom: 1px solid var(--line);
-    background: var(--panel); flex: 0 0 auto;
+    padding: 10px 14px; border-bottom: 1px solid var(--line);
   }
-  .hwd-chat-title{ font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
-    color: var(--muted); font-weight: 700; }
-  .hwd-clear{
-    border: 1px solid var(--line); background: var(--panel); color: var(--muted);
-    font-size: 11.5px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+  .hwc-title{ font-size: 12px; font-weight: 700; color: var(--fg);
+    letter-spacing: .03em; }
+  .hwc-clear{
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    font-size: 12px; padding: 4px 11px; border-radius: 6px; cursor: pointer;
   }
-  .hwd-clear:hover{ border-color: var(--accent); color: var(--accent); }
-  .hwd-chat .chat-panel{ flex: 1; border: none;
-    border-right: 1px solid var(--line); min-height: 0; }
+  .hwc-clear:hover{ border-color: var(--accent); color: var(--accent); }
+
+  .hwc-body{
+    flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    padding: 16px; display: flex; flex-direction: column; gap: 18px;
+  }
+  .hwc-msg{ display: flex; flex-direction: column; gap: 4px; max-width: 100%; }
+  .hwc-who{
+    font-size: 11px; font-weight: 700; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  .hwc-msg--user .hwc-who{ color: var(--accent); }
+  .hwc-text{
+    font-size: 14.5px; line-height: 1.65; color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+  .hwc-text p{ margin: 0 0 10px 0; }
+  .hwc-text p:last-child{ margin-bottom: 0; }
+  .hwc-text strong, .hwc-text b{ font-weight: 700; }
+  .hwc-text em{ font-style: italic; }
+  .hwc-text .ch-list{ margin: 6px 0 10px 0; padding-left: 20px; }
+  .hwc-text .ch-list li{ margin: 3px 0; }
+  .hwc-text code{
+    font-family: var(--mono); font-size: 0.9em; padding: 0 4px;
+    background: rgba(127,127,127,0.14); border-radius: 3px;
+  }
+  .hwc-text .ch-code{
+    margin: 8px 0; padding: 10px 12px; overflow-x: auto; font-size: 12.5px;
+    background: rgba(127,127,127,0.10); border: 1px solid var(--line); border-radius: 6px;
+  }
+  .hwc-text .ch-code code{ background: transparent; padding: 0; }
+  .hwc-text .blink{ animation: blink 1s steps(2) infinite; }
+
+  .hwc-input{
+    flex: 0 0 auto; display: flex; gap: 8px;
+    padding: 12px; border-top: 1px solid var(--line);
+  }
+  .hwc-input input{
+    flex: 1; min-width: 0; padding: 10px 12px; font-size: 14px;
+    font-family: var(--body); color: var(--fg);
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+    outline: none;
+  }
+  .hwc-input input:focus{ border-color: var(--accent); }
+  .hwc-send{
+    flex: 0 0 auto; padding: 0 16px; font-size: 13px; font-weight: 600;
+    color: #fff; background: var(--accent); border: none; border-radius: 8px;
+    cursor: pointer;
+  }
+  .hwc-send:hover{ filter: brightness(1.08); }
+
   .hwd-paper{ flex: 1; display: flex; flex-direction: column;
     min-width: 0; min-height: 0; background: var(--panel-2); }
   .hwd-toolbar{
@@ -4600,17 +4657,18 @@
         <div class="view-body">
           <div class="hwd-wrap">
             <div class="hwd-chat">
-              <div class="chat-panel">
-                <div class="hwd-chat-head">
-                  <span class="hwd-chat-title">chat</span>
-                  <button type="button" class="hwd-clear" id="hwd-clear" title="clear the conversation and start over">&#8635; start over</button>
+              <!-- self-contained chat component (hwc-*), independent of the
+                   legacy shared .chat-panel styles -->
+              <div class="hwc">
+                <div class="hwc-head">
+                  <span class="hwc-title">chat</span>
+                  <button type="button" class="hwc-clear" id="hwd-clear" title="clear the conversation and start over">&#8635; start over</button>
                 </div>
-                <div class="chat-body" id="hwd-chat-body"></div>
-                <form class="chat-input-bar" id="hwd-chat-form" style="cursor:text;">
-                  <span class="cib-prompt">&gt;</span>
-                  <input id="hwd-chat-input" type="text" placeholder="tell dio what to write · grounded in your coursework" autocomplete="off"
-                         style="background:transparent;border:none;outline:none;flex:1;font-family:var(--body);font-size:13px;color:var(--fg);" />
-                  <span class="cib-hint">return</span>
+                <div class="hwc-body" id="hwd-chat-body"></div>
+                <form class="hwc-input" id="hwd-chat-form">
+                  <input id="hwd-chat-input" type="text" autocomplete="off"
+                         placeholder="tell dio what to write — grounded in your coursework" />
+                  <button type="submit" class="hwc-send">Send</button>
                 </form>
               </div>
             </div>
@@ -6967,13 +7025,22 @@
     return hwDocToDom(Array.isArray(blocks) ? blocks : []);
   }
 
+  // Clean chat message builder for the homework component (hwc-*). role is
+  // 'user' or 'dio'; `html` is already-safe HTML; pass an id for the pending
+  // placeholder so it can be replaced in place.
+  function hwMsg(role, who, html, id){
+    return `<div class="hwc-msg hwc-msg--${role}"${id ? ` id="${id}"` : ''}>`
+      + `<div class="hwc-who">${esc(who)}</div>`
+      + `<div class="hwc-text">${html}</div></div>`;
+  }
+
   function hwRenderChatHistory(chat){
     const body = document.getElementById('hwd-chat-body');
     if (!body) return;
     body.innerHTML = (chat || []).map(m => {
-      if (m.role === 'user') return chatBubbleHtml('user', 'you', esc(m.content||''), []);
-      const label = m.ops_summary ? `dio · ${esc(m.ops_summary)}` : 'dio';
-      return chatBubbleHtml('agent', label, renderAgentMarkdown(m.content||''), []);
+      if (m.role === 'user') return hwMsg('user', 'you', esc(m.content || ''));
+      const who = m.ops_summary ? `dio · ${m.ops_summary}` : 'dio';
+      return hwMsg('dio', who, renderAgentMarkdown(m.content || ''));
     }).join('');
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
   }
@@ -7068,10 +7135,10 @@
     // latest text as the base for what it proposes.
     if (window.dio.hw.dirty){ clearTimeout(window.dio.hw.saveTimer); await hwSaveEdits(); }
 
-    body.insertAdjacentHTML('beforeend', chatBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
+    body.insertAdjacentHTML('beforeend', hwMsg('user', 'you', esc(question)));
     const pendingId = 'hwd-pending-' + Date.now();
     body.insertAdjacentHTML('beforeend',
-      `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
+      hwMsg('dio', 'dio', '<span class="blink">…</span>', pendingId));
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
 
     try {
@@ -7084,19 +7151,14 @@
       const d = await r.json();
       // The document does NOT change on a chat turn — we only converse.
       const pending = body.querySelector('#' + pendingId);
-      if (pending){
-        pending.outerHTML = chatBubbleHtml('agent', 'dio',
-          renderAgentMarkdown(d.reply || ''), []);
-      }
+      if (pending) pending.outerHTML = hwMsg('dio', 'dio', renderAgentMarkdown(d.reply || ''));
       // If the discussion produced something committable, offer it as a
       // staged commit the student can push into the document.
       if (d.staged_commit){ hwRenderCommitCard(d.staged_commit); }
     } catch (err){
       const pending = body.querySelector('#' + pendingId);
-      if (pending){
-        pending.outerHTML = chatBubbleHtml('agent', 'dio',
-          `<span style="color:var(--red);">${esc(err.message||err)}</span>`, []);
-      }
+      if (pending) pending.outerHTML = hwMsg('dio', 'dio',
+        `<span style="color:var(--red);">${esc(err.message||err)}</span>`);
     }
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
   }
