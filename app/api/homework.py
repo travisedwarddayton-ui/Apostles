@@ -932,6 +932,54 @@ async def cite_selection(doc_id: str, body: CiteSelectionRequest, request: Reque
     return {"ok": True, **result}
 
 
+class ElaborateRequest(BaseModel):
+    text: str
+
+
+@router.post("/homework/doc/{doc_id}/elaborate")
+async def elaborate_selection(doc_id: str, body: ElaborateRequest, request: Request):
+    """Expand a highlighted passage in place: returns 2-4 additional sentences
+    that follow naturally after it, grounded in the student's coursework. The
+    client inserts them right after the selection (immediate, undoable)."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    text = (body.text or "").strip()
+    if len(text) < 8:
+        raise HTTPException(400, "Select a sentence or phrase to elaborate")
+
+    from app.homework.retrieval import ground
+    from app.qwen import QwenError, chat_json
+    try:
+        ctx, _cites = await ground(
+            email=email, query=text,
+            assignment_lms_id=doc["assignment_lms_id"],
+            course_lms_id=doc["course_lms_id"], top_k=3)
+    except Exception:
+        ctx = ""
+
+    system = (
+        "/no_think\n"
+        "You expand a passage from a student's paper. Write 2-4 sentences of "
+        "additional depth, detail, and reasoning that follow on NATURALLY after "
+        "the passage — do not repeat or restate it, and match the voice. Ground "
+        "the expansion in the provided course material when relevant. "
+        "Output ONLY a JSON object: {\"elaboration\": \"<the new sentences>\"}."
+    )
+    user = (f'Passage:\n"{text}"\n\n'
+            + (f"Course material to draw on:\n{ctx[:1600]}\n\n" if ctx else "")
+            + 'Return ONLY {"elaboration": "..."}.')
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content": user}],
+                            max_tokens=600, temperature=0.5)
+    except QwenError as e:
+        raise HTTPException(503, f"Model unavailable: {e}")
+    elaboration = str(b.get("elaboration") or "").strip() if isinstance(b, dict) else ""
+    return {"ok": True, "elaboration": elaboration}
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Export — a real .docx.
 # ─────────────────────────────────────────────────────────────────────────

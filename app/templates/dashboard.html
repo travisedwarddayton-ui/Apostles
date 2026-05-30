@@ -7196,25 +7196,48 @@
     window.dio.hw.saveTimer = setTimeout(hwSaveEdits, 1200);
   }
 
-  // Turn a highlighted passage into an Explain (chat answer) or Elaborate
-  // (staged expansion) request, routed through the normal chat pipeline.
+  // Explain → ask in the chat (no document change).
   function hwSelectionAction(kind){
     const text = window.dio.hw.selText || '';
     if (!text) return;
-    let msg, label;
-    if (kind === 'explain'){
-      label = 'Explain the highlighted passage';
-      msg = 'Explain this passage from my document in plain terms — what it '
-          + 'means and why it matters.\n\n"' + text + '"';
-    } else {
-      label = 'Elaborate on the highlighted passage';
-      msg = 'Elaborate on and expand this passage with more depth, detail, and '
-          + 'supporting reasoning grounded in my coursework, and stage it as an '
-          + 'update to the document.\n\n"' + text + '"';
-    }
+    const label = 'Explain the highlighted passage';
+    const msg = 'Explain this passage from my document in plain terms — what it '
+      + 'means and why it matters.\n\n"' + text + '"';
     const input = document.getElementById('hwd-chat-input');
     if (input) input.focus();
-    sendHomeworkChat(msg, label, { suppressCommit: kind === 'explain' });
+    sendHomeworkChat(msg, label, { suppressCommit: true });
+  }
+
+  // Elaborate → expand the passage IN PLACE (insert right after the selection).
+  async function hwElaborate(){
+    const docId = window.dio.hw.docId;
+    const text = window.dio.hw.selText || '';
+    if (!docId || !text) return;
+    hwCiteToast('dio is elaborating…', 'pending');
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/elaborate', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ text }),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const elab = (d.elaboration || '').trim();
+      if (!elab){ hwCiteToast('nothing to add', 'warn'); return; }
+      const docEl = document.getElementById('hwd-doc');
+      docEl.focus();
+      const sel = window.getSelection();
+      if (window.dio.hw.savedRange){
+        const rr = window.dio.hw.savedRange.cloneRange();
+        rr.collapse(false);   // insert AFTER the selection
+        sel.removeAllRanges(); sel.addRange(rr);
+      }
+      document.execCommand('insertText', false, ' ' + elab);
+      hwScheduleSave();
+      hwCiteToast('&#10003; elaborated', 'ok');
+    } catch (err){
+      hwCiteToast('elaboration failed', 'err');
+    }
   }
 
   async function sendHomeworkChat(question, displayText, opts){
@@ -7541,7 +7564,8 @@
         hideCtx();
         const act = item.dataset.act;
         if (act === 'cite') hwCiteSelectionToast();
-        else if (act === 'explain' || act === 'elaborate') hwSelectionAction(act);
+        else if (act === 'explain') hwSelectionAction('explain');
+        else if (act === 'elaborate') hwElaborate();
       });
       document.addEventListener('click', hideCtx);
       document.addEventListener('scroll', hideCtx, true);
