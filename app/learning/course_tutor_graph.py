@@ -40,6 +40,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.homework.retrieval import ground
+from app.learning.course_frame import frame_for_course
 from app.neo4j_driver import get_student_graph
 from app.qwen import QwenError, chat_json
 
@@ -559,7 +560,9 @@ async def run_learning_turn(*, email: str, course_lms_id: str,
         "course_title": course_title,
         "message": message,
         "history": history or [],
-        "frame": frame_for(course_title),
+        # Data-derived, course-specific frame so EVERY course gets a
+        # Song-Analysis-calibre stance, not a generic default.
+        "frame": await frame_for_course(email, course_lms_id, course_title),
         "trace": [],
     })
     model = out.get("model") or {}
