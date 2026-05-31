@@ -23,6 +23,7 @@ Examples:
 - Category pie: cypher returns "category, count" → x_field="category", y_field="count"
 - Email volume over time: cypher returns "month, emails" → x_field="month", y_field="emails"`,
   inputSchema: z.object({
+    student_email: z.string().describe("The student's email — selects whose knowledge graph to query"),
     cypher: z.string().describe('Read-only Cypher query that returns data for the chart'),
     params: z.record(z.unknown()).optional().describe('Cypher query parameters'),
     chart_type: z.enum(['bar', 'hbar', 'pie', 'line', 'treemap', 'scatter', 'table']),
@@ -31,12 +32,12 @@ Examples:
     y_field: z.string().describe('Column name for y-axis / values'),
     color_field: z.string().optional().describe('Optional column for color grouping'),
   }),
-  execute: async ({ cypher, params, chart_type, title, x_field, y_field, color_field }) => {
+  execute: async ({ student_email, cypher, params, chart_type, title, x_field, y_field, color_field }) => {
     try {
       const resp = await fetch(`${config.fastapiUrl}/api/charts/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cypher, params, chart_type, title, x_field, y_field, color_field }),
+        body: JSON.stringify({ student_email, cypher, params, chart_type, title, x_field, y_field, color_field }),
       })
 
       if (!resp.ok) {

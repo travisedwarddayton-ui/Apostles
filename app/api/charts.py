@@ -23,6 +23,7 @@ CHART_DIR.mkdir(exist_ok=True)
 
 class ChartRequest(BaseModel):
     cypher: str
+    student_email: str  # which student's graph to query (agent fills this in)
     params: dict | None = None
     chart_type: str  # bar, pie, line, hbar, treemap, scatter, table
     title: str = ""
@@ -33,11 +34,13 @@ class ChartRequest(BaseModel):
 
 
 
-def _run_cypher(cypher: str, params: dict | None) -> list[dict]:
+def _run_cypher(cypher: str, params: dict | None, student_email: str) -> list[dict]:
     upper = cypher.upper()
     if any(kw in upper for kw in ["DELETE", "DETACH", "CREATE", "MERGE", "SET ", "REMOVE "]):
         raise HTTPException(400, "Only read-only queries allowed")
-    graph = get_student_graph("student_email")  # Placeholder - actual email needs to be injected
+    if not student_email:
+        raise HTTPException(400, "student_email is required")
+    graph = get_student_graph(student_email)
     result = graph.query(cypher, params or {})
     # Convert result_set to list of dicts
     rows = []
@@ -61,11 +64,10 @@ def _to_native(val):
 
 @router.post("/charts/create")
 async def create_chart(body: ChartRequest):
-    """Run Cypher, build Plotly chart, return chart ID + HTML URL."""
-    # Note: This function requires student context to be properly migrated.
-    # For now, we'll keep the placeholder for student_email.
-    # In a real implementation, this would be passed from the route handler.
-    rows = _run_cypher(body.cypher, body.params)
+    """Run Cypher against the student's own graph, build Plotly chart,
+    return chart ID + HTML URL.  The agent passes student_email (same
+    pattern as the board / calendar / session tools)."""
+    rows = _run_cypher(body.cypher, body.params, body.student_email)
     if not rows:
         return {"chart_id": None, "error": "Query returned no data."}
 

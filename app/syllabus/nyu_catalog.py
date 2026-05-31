@@ -14,7 +14,7 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 
-from app.neo4j_driver import get_student_graph
+from app.syllabus.catalog_graph import get_catalog_graph
 
 logger = logging.getLogger(__name__)
 
@@ -131,10 +131,11 @@ async def _scrape_department(page, dept: dict) -> list[dict]:
 
 
 def _write_courses_to_neo4j(courses: list[dict]) -> int:
-    """Write course nodes to Neo4j. Returns count written."""
-    # This function doesn't have student context, so we leave it as-is
-    # to be handled in a future migration step
-    driver = get_student_graph("student@example.com")
+    """Write course nodes into the shared NYU catalog graph. Returns count."""
+    # The catalog is global public data (same for every student), so it
+    # lives in one shared namespace — NOT a student graph. This is the same
+    # graph dag_builder reads, so the prerequisite DAG builds on real data.
+    driver = get_catalog_graph()
     written = 0
 
     # Note: This function would need to be migrated to use student-specific graphs

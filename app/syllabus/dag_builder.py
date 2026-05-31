@@ -16,7 +16,7 @@ Run: python -m app.syllabus.dag_builder
 
 import logging
 
-from app.neo4j_driver import get_student_graph
+from app.syllabus.catalog_graph import get_catalog_graph
 from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ def build_prerequisite_dag() -> dict:
 
     # Count existing nodes
     for label in ["Course", "Department", "Topic", "Textbook", "WeeklyTopic", "CourseAssignment"]:
-        graph = get_student_graph("student@nyu.edu")  # Placeholder email
+        graph = get_catalog_graph()
         result = graph.query(
             f"MATCH (n:{label}) RETURN count(n) AS c"
         )
@@ -37,7 +37,7 @@ def build_prerequisite_dag() -> dict:
 
     # Count relationships
     for rel in ["REQUIRES", "COVERS", "IN_DEPARTMENT", "OFFERED_BY", "HAS_WEEK", "HAS_ASSIGNMENT", "USES_TEXTBOOK"]:
-        graph = get_student_graph("student@nyu.edu")  # Placeholder email
+        graph = get_catalog_graph()
         result = graph.query(
             f"MATCH ()-[r:{rel}]->() RETURN count(r) AS c"
         )
@@ -46,7 +46,7 @@ def build_prerequisite_dag() -> dict:
     # Build BUILDS_ON: if Course A REQUIRES Course B,
     # and A COVERS topic X, and B COVERS topic Y,
     # then X BUILDS_ON Y
-    graph = get_student_graph("student@nyu.edu")  # Placeholder email
+    graph = get_catalog_graph()
     result = graph.query(
         """
         MATCH (a:Course)-[:REQUIRES]->(b:Course)
@@ -60,7 +60,7 @@ def build_prerequisite_dag() -> dict:
     stats["builds_on_edges"] = result.result_set[0][0]
 
     # Find root courses (no prerequisites)
-    graph = get_student_graph("student@nyu.edu")  # Placeholder email
+    graph = get_catalog_graph()
     result = graph.query(
         """
         MATCH (c:Course)
@@ -72,7 +72,7 @@ def build_prerequisite_dag() -> dict:
     stats["root_courses"] = result.result_set[0][0]
 
     # Find terminal courses (nothing requires them)
-    graph = get_student_graph("student@nyu.edu")  # Placeholder email
+    graph = get_catalog_graph()
     result = graph.query(
         """
         MATCH (c:Course)
@@ -84,7 +84,7 @@ def build_prerequisite_dag() -> dict:
     stats["terminal_courses"] = result.result_set[0][0]
 
     # Find longest prerequisite chain
-    graph = get_student_graph("student@nyu.edu")  # Placeholder email
+    graph = get_catalog_graph()
     result = graph.query(
         """
         MATCH path = (c:Course)-[:REQUIRES*]->(root:Course)
@@ -107,7 +107,7 @@ def build_prerequisite_dag() -> dict:
 
 def get_prerequisite_tree(course_code: str) -> dict:
     """Get the full prerequisite tree for a course (recursive)."""
-    graph = get_student_graph("student@nyu.edu")  # Placeholder email
+    graph = get_catalog_graph()
     
     result = graph.query(
         """
@@ -135,7 +135,7 @@ def get_prerequisite_tree(course_code: str) -> dict:
 
 def get_topic_dag(department_code: str = None) -> dict:
     """Get the topic dependency DAG, optionally filtered by department."""
-    graph = get_student_graph("student@nyu.edu")  # Placeholder email
+    graph = get_catalog_graph()
     
     where = ""
     params = {}
