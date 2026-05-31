@@ -28,7 +28,7 @@ from app.qwen import QwenError, chat_json
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "deliverable_spec_cache"
-_PROMPT_VERSION = "v1"
+_PROMPT_VERSION = "v2"  # bump on prompt change so cached decisions refresh
 
 # Exemplars shown to the synthesiser to convey the SHAPE of a good spec
 # (reflective discovery vs analytical construction). Not routes.
@@ -44,16 +44,30 @@ _EXEMPLARS = [
 ]
 
 _SYSTEM = """/no_think
-You design a COACHING SPEC for one course deliverable — the structure a tutor
-would use to walk a student through building it, dimension by dimension.
+You decide the PEDAGOGY for one course deliverable and, if coached, design its
+coaching spec. The decision is principled — do NOT pattern-match on the title.
 
-First decide: is this deliverable best built through guided discovery /
-construction (a reflection, a personal/analytical report, a structural
-model, a performance prep, a case study), or is it just a paper to draft
-(a research essay, a literature review)? If it is just-draft, return
-{"coach": false} — the student is better served by the drafting tools.
+The principle is WHO SUPPLIES THE INTELLECTUAL CONTENT:
+  • "coach" — the content must come from the STUDENT'S OWN discovery,
+    judgment, experience, or reflection. A tutor draws it out of them
+    dimension by dimension and never writes it for them. Examples: a
+    reflection, a response/reaction paper, a report on the student's OWN work
+    or process, performance/audition prep, a personal or experiential essay,
+    a journal, a portfolio, a self-assessment, a case analysis of the
+    student's own choices.
+  • "draft" — the deliverable is research or exposition the student wants
+    PRODUCED from sources/knowledge; a tutor can draft it for them, grounded
+    in and cited to the course materials. Examples: a research/term paper, an
+    exam / midterm / take-home essay, a literature review, a lab report, a
+    summary, an annotated bibliography, an analytical essay about external
+    texts.
+The test: must the student be coached to discover their OWN content (coach),
+or do they want a well-sourced piece produced (draft)? When genuinely unsure,
+prefer "draft" for research/exam/analysis-of-external-material and "coach" for
+reflective/personal/about-their-own-work deliverables.
 
-If it IS coach-worthy, return {"coach": true, "spec": {...}} where spec has:
+If pedagogy is "draft", return ONLY {"pedagogy": "draft"}.
+If pedagogy is "coach", return {"pedagogy": "coach", "spec": {...}} where spec has:
   name: short human title for the deliverable.
   mode: "reflective" (discover the student's own truthful choices) or
         "analytical" (construct an accurate model; correct misconceptions).
@@ -178,10 +192,12 @@ async def coaching_spec_for(*, email: str, deliverable_type: str,
         b = await chat_json([{"role": "system", "content": _SYSTEM},
                              {"role": "user", "content": user}],
                             max_tokens=1400, temperature=0.3)
-        if isinstance(b, dict) and b.get("coach"):
+        if isinstance(b, dict) and (b.get("pedagogy") == "coach" or b.get("coach")):
             spec = _normalise_spec(b.get("spec") or {})
             if spec:
-                result = {"coach": True, "spec": spec}
+                result = {"coach": True, "spec": spec, "pedagogy": "coach"}
+        else:
+            result = {"coach": False, "spec": None, "pedagogy": "draft"}
     except QwenError as e:
         logger.debug("deliverable spec synthesis failed: %s", e)
     await _save_cached(key, result)

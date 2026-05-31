@@ -2,11 +2,13 @@
 deliverables that are best *built with* the student rather than written for
 them.
 
-One engine, many deliverables.  A SPEC defines a deliverable's coaching
+One engine, ANY deliverable.  A spec defines a deliverable's coaching
 identity: its persona, its mode (reflective vs analytical), the ordered
 checklist of dimensions to work through, how to judge a "good enough"
-answer, and how to assemble the final artifact.  The graph is the verb
-layer; each SPEC is one deliverable.
+answer, and how to assemble the final artifact.  Specs are NOT hardcoded —
+they are derived per (deliverable, course) from data by
+app/homework/deliverable_spec.coaching_spec_for() and passed in.  The graph
+is the verb layer; the data-derived spec is the noun.
 
 Per chat turn:
 
@@ -19,10 +21,6 @@ captures the student's own articulation, refuses weak answers (reflective:
 push for the performable; analytical: correct the inaccurate and teach the
 right structure), grounds in the student's course materials, and assembles
 the artifact from what they discovered.  State persists as coach_json.
-
-SPECS:
-  circumstance     — Wesbrooks "Dramatic Circumstances" (reflective coaching)
-  music_industry   — "Business Structure of the Music Industry" (analytical)
 """
 
 from __future__ import annotations
@@ -44,71 +42,27 @@ logger = logging.getLogger(__name__)
 # Deliverable specs
 # ─────────────────────────────────────────────────────────────────────────
 
-SPECS: dict[str, dict] = {
-    "circumstance": {
-        "name": "Circumstance Report",
-        "mode": "reflective",
-        "ground": True,
-        "persona": (
-            "You are a vocal-performance coach in the tradition of William "
-            "Wesbrooks' *Dramatic Circumstances* — warm, specific, story-first. "
-            "You help a singer DISCOVER the dramatic circumstances of their "
-            "song; you never lecture and never write it for them."
-        ),
-        "good": "specific and performable (alive)",
-        "dimensions": [
-            ("piece", "The piece", "which song or aria, its composer, where it's from, and the gist of the text/translation"),
-            ("who", "Who you are", "the character — who they are and the world they live in"),
-            ("given", "Given circumstances", "where you are, when it is, and what has just happened — the literal facts of this moment"),
-            ("relationship", "Who you're singing to", "who is present or imagined, and the nature of that relationship"),
-            ("objective", "What you want (objective)", "what the character actively wants in THIS moment — an active verb, 'to …'"),
-            ("obstacle", "What's in the way (obstacle)", "what stands between you and that objective, inside you or outside"),
-            ("stakes", "Stakes", "what happens if you don't get it — why it matters right now"),
-            ("moment_before", "The moment before", "what happens the instant before the first note that makes you have to sing"),
-            ("arc", "The arc", "how you change across the song — the discovery or the shift"),
-            ("subtext", "Subtext", "what's underneath the words that you're not saying outright"),
-            ("personalization", "Your connection", "where this lives in YOUR own experience — the 'as if' that makes it true for you"),
-        ],
-        "assemble": (
-            "Organise into sections — one per discovered circumstance — using "
-            "the student's own insights and voice. Real performer substance: "
-            "who, given circumstances, objective (active verb), obstacle, "
-            "stakes, moment-before, arc, subtext, personalization. Do not "
-            "invent or override their choices."
-        ),
-        "bridge": "Review it, then take it into your Working Session and sing it on its feet.",
-    },
-    "music_industry": {
-        "name": "Music Industry Structure Analysis",
-        "mode": "analytical",
-        "ground": True,
-        "persona": (
-            "You are a music-business professor helping a student build an "
-            "ACCURATE structural model of the music industry. You teach with "
-            "precision and real figures, correct misconceptions, and ground "
-            "everything in their course materials. You help them construct the "
-            "model — you do not hand them a generic overview."
-        ),
-        "good": "accurate, specific, and concrete (real roles, rights, and numbers)",
-        "dimensions": [
-            ("scope", "Your focus", "which slice you're analysing — recorded music, publishing, streaming, live — and any artist/genre lens"),
-            ("players", "The key players", "the actors and their roles: artist, manager, label (major vs independent), publisher, PRO, distributor/aggregator, streaming platform (DSP), sync, live promoter/venue"),
-            ("copyrights", "The two copyrights", "the master (sound recording) vs the composition — who owns and controls each"),
-            ("revenue", "Revenue streams", "streaming, mechanical, performance, sync, live, merch — and which copyright each one pays"),
-            ("money_flow", "How the money flows", "how a dollar (or a stream) moves from the listener through platforms, distributors, labels, publishers and PROs to the artist — with the rough splits"),
-            ("example", "A worked example", "trace one song, deal, or $10 through the chain to show the structure in action"),
-            ("analysis", "Your analysis", "major vs independent, DIY economics, where the leverage and power sit, and what's shifting (streaming, direct-to-fan, the creator economy)"),
-        ],
-        "assemble": (
-            "Organise into a clear analytical structure — sections for the "
-            "players, the two copyrights, the revenue streams, the money "
-            "flow/value chain, the worked example, and the analysis. Use the "
-            "student's articulation but it must be ACCURATE; keep concrete "
-            "roles, rights, and figures. This is a systems analysis, not "
-            "narrative — no padding."
-        ),
-        "bridge": "Review it, then pressure-test it against a real artist or deal you know.",
-    },
+# No hardcoded per-deliverable specs.  Specs are derived per (deliverable,
+# course) by app/homework/deliverable_spec.coaching_spec_for().  This generic
+# spec is only the absolute fallback if run_coach is ever called without one.
+_GENERIC_SPEC: dict = {
+    "name": "Deliverable",
+    "mode": "reflective",
+    "ground": True,
+    "persona": (
+        "You are a coach helping the student build this deliverable from their "
+        "own work and the course materials, dimension by dimension. You draw "
+        "out their thinking and never write it for them."
+    ),
+    "good": "specific, grounded, and in the student's own voice",
+    "dimensions": [
+        ("focus", "Your focus", "what exactly this deliverable is about and the angle you are taking"),
+        ("material", "Your material", "the specific examples, experiences, or sources this draws on"),
+        ("analysis", "Your thinking", "what you make of it — your argument, insight, or discovery"),
+        ("significance", "Why it matters", "the stakes and the takeaway"),
+    ],
+    "assemble": "Organise the captured dimensions into clear sections in the student's own words.",
+    "bridge": "Review it and refine.",
 }
 
 
@@ -410,13 +364,13 @@ _GRAPH = _build()
 async def run_coach(*, email: str, message: str,
                     history: list[dict], coach_state: dict | None,
                     assignment_lms_id: str | None, course_lms_id: str | None,
-                    spec: dict | None = None, spec_key: str | None = None) -> dict:
+                    spec: dict | None = None) -> dict:
     """Run one coaching turn.  Pass the derived `spec` dict (from
-    deliverable_spec.coaching_spec_for); `spec_key` is a legacy fallback that
-    looks up the hand-tuned SPECS.  Returns a run_turn-compatible dict plus
-    the updated coach_state to persist."""
+    deliverable_spec.coaching_spec_for).  Falls back to a generic,
+    deliverable-agnostic spec if none is given.  Returns a run_turn-compatible
+    dict plus the updated coach_state to persist."""
     if not isinstance(spec, dict):
-        spec = SPECS.get(spec_key or "") or SPECS["circumstance"]
+        spec = _GENERIC_SPEC
     final: CoachState = await _GRAPH.ainvoke({
         "email": email,
         "assignment_lms_id": assignment_lms_id,
