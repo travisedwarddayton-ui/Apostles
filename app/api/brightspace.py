@@ -638,6 +638,37 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         raise HTTPException(404, "Course not found")
     title, code = course_row[0]
 
+    # Adaptive course-tutor graph (Song Analysis): maintains a persistent
+    # learner model, surfaces grounded facts, and names what to work on.
+    # Other courses keep the flat RAG path below.
+    from app.learning.course_tutor_graph import is_tutor_course, run_learning_turn
+    if is_tutor_course(title):
+        try:
+            res = await run_learning_turn(
+                email=student_email, course_lms_id=lms_id,
+                course_title=title, message=question, history=body.history)
+            cites = [
+                {"chunk_id": c.get("chunk_id"),
+                 "title": c.get("material_title"),
+                 "url": None,
+                 "preview": c.get("preview"),
+                 "score": c.get("score")}
+                for c in (res.get("citations") or [])
+            ]
+            return {
+                "answer": res.get("reply") or "",
+                "citations": cites,
+                "context_used": len(cites),
+                "course": {"title": title, "code": code},
+                # extra structured signals from the tutor graph
+                "facts": res.get("facts") or [],
+                "focus_areas": res.get("focus_areas") or [],
+                "learner": res.get("learner") or {},
+            }
+        except Exception:
+            logger.exception("tutor graph failed; falling back to flat RAG")
+            # fall through to the standard RAG path below
+
     from app.chat.retrieval_query import compose_retrieval_query
     qvec = embed_text(compose_retrieval_query(question, body.history))
 
