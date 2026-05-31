@@ -4767,6 +4767,7 @@
                   </select>
                 </label>
                 <span class="hwd-status" id="hwd-status">saved</span>
+                <button type="button" class="hwd-dl" id="hwd-draftall" style="display:none;">&#9889; draft</button>
                 <div class="hwd-log-wrap">
                   <button type="button" class="hwd-dl" id="hwd-log-btn">&#9095; log (0)</button>
                   <div class="hwd-log-pop" id="hwd-log-pop" hidden></div>
@@ -7013,69 +7014,17 @@
   }
 
   function hwRenderFramework(fw){
+    // The framework strip is intentionally hidden from the document view.
+    // The plan still drives molding + the toolbar "draft" button, which we
+    // show only when a framework exists.
     const host = document.getElementById('hwd-framework');
-    if (!host) return;
-    if (!fw || !(fw.sections && fw.sections.length)){
-      host.hidden = true; host.innerHTML = ''; return;
-    }
-    host.hidden = false;
-    const deliv = (fw.deliverable && fw.deliverable.deliverable_type) || 'paper';
-    const secHtml = (fw.sections || []).map(s => {
-      const lines = [];
-      if (s.must_include && s.must_include.length)
-        lines.push(`<div class="s-line"><span class="s-key">include</span><span>${esc(s.must_include.join(' · '))}</span></div>`);
-      if (s.grounding && s.grounding.length)
-        lines.push(`<div class="s-line"><span class="s-key">ground in</span><span>${esc(s.grounding.join(' · '))}</span></div>`);
-      if (s.acceptance && s.acceptance.length)
-        lines.push(`<div class="s-line"><span class="s-key">done when</span><span>${esc(s.acceptance.join(' · '))}</span></div>`);
-      const wc = s.target_words ? ` · ~${s.target_words} words` : '';
-      return `<div class="hwd-fw-sec">
-        <div class="s-title">${esc(s.title)}${wc}</div>
-        ${s.purpose ? `<div class="s-purpose">${esc(s.purpose)}</div>` : ''}
-        ${lines.join('')}
-        <span class="s-write" data-write="${esc(s.title)}">&#9998; write this section</span>
-      </div>`;
-    }).join('');
-    const procHtml = (fw.process || []).map(p =>
-      `<li>${p.step ? `<b>${esc(p.step)}</b>` : ''}${(p.step && p.detail) ? ' — ' : ''}${esc(p.detail || '')}</li>`).join('');
-    const qHtml = (fw.open_questions || []).map(q => `<li>${esc(q)}</li>`).join('');
-    host.innerHTML = `
-      <div class="hwd-fw-head">
-        <span class="hwd-fw-toggle">collapse &#9662;</span>
-      </div>
-      <div class="hwd-fw-body">
-        ${fw.objective ? `<div class="hwd-fw-objective">${esc(fw.objective)}</div>` : ''}
-        <div><div class="hwd-fw-h">sections</div>${secHtml}</div>
-        ${procHtml ? `<div><div class="hwd-fw-h">process</div><ol class="hwd-fw-proc">${procHtml}</ol></div>` : ''}
-        ${qHtml ? `<div><div class="hwd-fw-h">decisions for you</div><ul class="hwd-fw-q">${qHtml}</ul></div>` : ''}
-        <div class="hwd-fw-actions">
-          <button type="button" class="hwd-fw-draft" id="hwd-draftall">&#9889; draft full paper</button>
-          <span class="hwd-fw-draft-note">writes every section, grounded + cited, for your review</span>
-        </div>
-      </div>`;
-    const head = host.querySelector('.hwd-fw-head');
-    const tog  = host.querySelector('.hwd-fw-toggle');
-    if (head) head.addEventListener('click', (e) => {
-      if (e.target.closest('[data-write]') || e.target.closest('.hwd-fw-draft')) return;
-      host.classList.toggle('collapsed');
-      if (tog) tog.textContent = host.classList.contains('collapsed') ? 'expand ▸' : 'collapse ▾';
-    });
-    host.querySelectorAll('[data-write]').forEach(el => {
-      el.addEventListener('click', (e) => {
-        e.stopPropagation();
-        sendHomeworkChat('Write the "' + el.dataset.write + '" section.');
-      });
-    });
-    const draftBtn = host.querySelector('#hwd-draftall');
-    if (draftBtn) draftBtn.addEventListener('click', (e) => { e.stopPropagation(); hwStartDraft(); });
+    if (host){ host.hidden = true; host.innerHTML = ''; }
+    const dab = document.getElementById('hwd-draftall');
+    if (dab) dab.style.display = (fw && fw.sections && fw.sections.length) ? '' : 'none';
   }
 
   async function hwMold(docId){
-    const fwHost = document.getElementById('hwd-framework');
-    if (fwHost){
-      fwHost.hidden = false;
-      fwHost.innerHTML = `<div class="hwd-fw-body"><div class="em-loading">loading the requirements and molding a framework…</div></div>`;
-    }
+    hwCiteToast('preparing your document…', 'pending');
     try {
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/mold',
         { method: 'POST', credentials: 'same-origin' });
@@ -7084,8 +7033,9 @@
       hwRenderDoc(doc, {flash: true});
       hwRenderChatHistory(doc.chat || []);
       hwSetStatus('saved');
+      const t = document.getElementById('hwd-toast'); if (t) t.className = 'hwd-toast';
     } catch (err){
-      if (fwHost) fwHost.innerHTML = `<div class="hwd-fw-body"><div class="em-loading" style="color:var(--red);">couldn't mold this assignment — ${esc(err.message||err)}</div></div>`;
+      hwCiteToast('couldn’t prepare this assignment', 'err');
     }
   }
   // hwDocToBlocks_safe just guards against a non-array.
@@ -7528,6 +7478,8 @@
     const dl    = document.getElementById('hwd-download');
     const clearBtn = document.getElementById('hwd-clear');
     if (clearBtn) clearBtn.addEventListener('click', hwClearChat);
+    const draftBtn = document.getElementById('hwd-draftall');
+    if (draftBtn) draftBtn.addEventListener('click', () => hwStartDraft());
     if (form && input){
       form.addEventListener('submit', (e) => {
         e.preventDefault();
