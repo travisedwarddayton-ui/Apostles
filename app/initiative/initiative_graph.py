@@ -236,6 +236,12 @@ def _gather_homework(g, doc_id: str) -> dict:
     sig["block_count"] = len(blocks)
     sig["section_count"] = sum(1 for b in blocks if (b.get("type") == "heading"))
     sig["commit_count"] = len(commits)
+    # Actual written prose (not just the molded skeleton of headings) — the
+    # real "has the student/agent written anything yet" signal.
+    sig["prose_blocks"] = sum(
+        1 for b in blocks
+        if b.get("type") in ("paragraph", "bullet", "number", "quote")
+        and len((b.get("text") or "").strip()) > 20)
     sig["coach_spec"] = (framework or {}).get("coach_spec") or "" if framework else ""
     sig["coach_started"] = bool(coach and (coach.get("dimensions") or coach.get("turns")))
     if framework:
@@ -247,7 +253,7 @@ def _gather_homework(g, doc_id: str) -> dict:
             ar = g.query(
                 "MATCH (a:LMSAssignment {lms_id:$a}) "
                 "OPTIONAL MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a) "
-                "RETURN a.title, coalesce(a.due_at,a.due_date), c.title LIMIT 1",
+                "RETURN a.title, coalesce(a.due_at,a.due_date), c.title, c.lms_id LIMIT 1",
                 {"a": aid}).result_set or []
             if ar:
                 sig["assignment_title"] = ar[0][0]
@@ -255,6 +261,14 @@ def _gather_homework(g, doc_id: str) -> dict:
                 if d is not None and d >= 0:
                     sig["due_in_days"] = round(d, 1)
                 sig["course_title"] = ar[0][2] or ""
+                cid = ar[0][3]
+                if cid:
+                    # The "database": how much course material we can ground a
+                    # full cited draft in.
+                    cr = g.query(
+                        "MATCH (c:LMSCourse {lms_id:$cid})-[*1..4]->(ch:LMSChunk) "
+                        "RETURN count(DISTINCT ch)", {"cid": cid}).result_set or []
+                    sig["coursework_chunks"] = int(cr[0][0]) if cr else 0
         except Exception as e:
             logger.debug("homework assignment pull failed: %s", e)
     return sig
@@ -309,7 +323,13 @@ def _decide(state: InitState) -> tuple[str, str]:
         # 2) a coached deliverable in progress → resume it
         if sig.get("coach_spec"):
             return "resume_coaching", sig.get("deliverable") or sig.get("doc_title", "")
-        # 3) real writing already underway → keep going
+        # 3) topic known (framework) + database (coursework) + no prose written
+        #    yet → proactively offer to draft the whole paper WITH citations.
+        if (sig.get("assignment_title") and sig.get("has_framework")
+                and sig.get("coursework_chunks", 0) > 0
+                and sig.get("prose_blocks", 0) == 0):
+            return "offer_autodraft", sig.get("assignment_title", "")
+        # 4) real writing already underway → keep going
         if sig.get("commit_count", 0) > 0 or sig.get("section_count", 0) > 0:
             return "continue_doc", sig.get("doc_title", "")
         # 4) framework built, nothing drafted → start drafting
@@ -347,12 +367,28 @@ async def decide_node(state: InitState) -> dict:
 # ---------------------------------------------------------------------------
 # compose
 # ---------------------------------------------------------------------------
+# Move-specific framing for openers that must say something particular.
+_MOVE_DIRECTIVES = {
+    "offer_autodraft": (
+        "Lead with an OFFER. You have the student's course readings indexed "
+        "(see coursework_chunks in the signals — say roughly how many), the "
+        "framework is set, and nothing is written yet — so you can draft the "
+        "ENTIRE '{assignment}' for them right now, grounded in those readings "
+        "with citations included automatically. Make that offer the "
+        "centerpiece and ask if they want you to write the whole paper. "
+        "Concrete and a little exciting — do NOT just suggest one section."),
+}
+
+
 async def compose_node(state: InitState) -> dict:
     sig = dict(state.get("signals") or {})
     sig["move_focus"] = state.get("move_focus", "")
+    move = state.get("move", "orient")
+    directive = _MOVE_DIRECTIVES.get(move, "").format(
+        assignment=sig.get("assignment_title") or "this paper")
     out = await synthesize_opener(
         student_email=state["email"], surface=state["surface"],
-        move=state.get("move", "orient"), signals=sig)
+        move=move, signals=sig, directive=directive)
     if not out:
         return {"message": "", "quick_replies": [],
                 "trace": ["compose · synthesis empty"]}

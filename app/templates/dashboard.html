@@ -2661,6 +2661,11 @@
     border-radius: 999px; padding: 4px 12px; transition: background 120ms;
   }
   .init-qr:hover{ background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .init-qr--go{
+    background: var(--accent); color: #fff; font-weight: 600;
+    border-color: var(--accent);
+  }
+  .init-qr--go:hover{ filter: brightness(1.08); background: var(--accent); }
   .chat-msg .cite:hover{ opacity: 0.75; }
 
   /* Inline chart cards inside chat bubbles — graphics + illustrations
@@ -7216,31 +7221,40 @@
   async function hwLeadWithInitiative(docId){
     const body = document.getElementById('hwd-chat-body');
     if (!body || !docId) return;
-    if (body.querySelector('.hwc-msg')) return;   // don't talk over a conversation
-    body.innerHTML = hwMsg('dio', 'dio',
-      '<span class="init-typing">looking at your document…</span>', 'hw-init-pending');
+    if (body.querySelector('.hwc-msg--user')) return;   // real conversation — don't intrude
+    // The molding graph may already have led with a "framework" message.
+    const hasFramework = !!body.querySelector('.hwc-msg--dio');
+    let d;
     try {
       const r = await fetch('/api/initiative?surface=homework&id=' + encodeURIComponent(docId),
         { credentials: 'same-origin' });
-      const d = r.ok ? await r.json() : {};
-      const ph = document.getElementById('hw-init-pending');
-      if (!d || !d.message){ if (ph) ph.remove(); return; }
-      const qr = (d.quick_replies || []).slice(0, 3).map(q =>
-        `<button type="button" class="init-qr">${esc(q)}</button>`).join('');
-      const inner = renderAgentMarkdown(d.message)
-        + (qr ? `<div class="init-qr-row">${qr}</div>` : '');
-      if (ph) ph.outerHTML = hwMsg('dio', 'dio', inner);
-      body.querySelectorAll('.init-qr').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const row = btn.closest('.init-qr-row'); if (row) row.remove();
-          sendHomeworkChat(btn.textContent.trim());
-        });
+      d = r.ok ? await r.json() : {};
+    } catch (err){ return; }
+    if (!d || !d.message) return;
+    // If a framework message already leads, only ADD the proactive auto-draft
+    // offer; for other moves don't double up.
+    if (hasFramework && d.move !== 'offer_autodraft') return;
+    // For the auto-draft offer, a dedicated button triggers the real writing
+    // graph (full cited draft) rather than sending a chat message.
+    const go = d.move === 'offer_autodraft'
+      ? `<button type="button" class="init-qr init-qr--go" data-init-draft="1">&#9889; Write the whole paper, cited</button>`
+      : '';
+    // For the auto-draft offer the button IS the action — skip the generic
+    // chips so there's one clear move.
+    const qr = d.move === 'offer_autodraft' ? '' : (d.quick_replies || []).slice(0, 3).map(q =>
+      `<button type="button" class="init-qr">${esc(q)}</button>`).join('');
+    const inner = renderAgentMarkdown(d.message)
+      + ((go || qr) ? `<div class="init-qr-row">${go}${qr}</div>` : '');
+    if (hasFramework) body.insertAdjacentHTML('beforeend', hwMsg('dio', 'dio', inner));
+    else body.innerHTML = hwMsg('dio', 'dio', inner);
+    body.querySelectorAll('.init-qr').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const row = btn.closest('.init-qr-row'); if (row) row.remove();
+        if (btn.dataset.initDraft){ hwStartDraft(); }
+        else sendHomeworkChat(btn.textContent.trim());
       });
-      requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
-    } catch (err){
-      const ph = document.getElementById('hw-init-pending');
-      if (ph) ph.remove();
-    }
+    });
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
   }
 
   async function openHomeworkDoc(opts){

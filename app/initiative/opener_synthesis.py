@@ -105,13 +105,16 @@ async def _save_cached(student_email: str, h: str, out: dict) -> None:
 
 
 async def synthesize_opener(*, student_email: str, surface: str, move: str,
-                            signals: dict) -> dict | None:
+                            signals: dict, directive: str = "") -> dict | None:
     """Return {message, quick_replies} or None on Qwen error.
 
-    The cache key includes surface + move + signals, so the opener only
-    re-synthesises when the student's state actually drifts."""
+    `directive` is optional move-specific framing for openers that need to
+    say something particular (e.g. offering a full cited auto-draft).
+
+    The cache key includes surface + move + signals + directive, so the
+    opener only re-synthesises when the student's state actually drifts."""
     payload = {"v": _PROMPT_VERSION, "surface": surface,
-               "move": move, "signals": signals}
+               "move": move, "signals": signals, "directive": directive}
     h = _content_hash(payload)
     cached = await _load_cached(student_email, h)
     if cached:
@@ -120,7 +123,8 @@ async def synthesize_opener(*, student_email: str, surface: str, move: str,
     user = (
         f"Surface the student just opened: {surface}\n"
         f"Chosen opening move: {move}\n\n"
-        f"Signals (their real data):\n{json.dumps(signals, indent=1, default=str)[:2200]}\n\n"
+        + (f"How to lead THIS opener (follow it): {directive}\n\n" if directive else "")
+        + f"Signals (their real data):\n{json.dumps(signals, indent=1, default=str)[:2200]}\n\n"
         'Return ONLY {"message": "...", "quick_replies": ["...", "..."]}.'
     )
     try:
