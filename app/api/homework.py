@@ -409,6 +409,16 @@ async def create_or_open_doc(body: CreateDocRequest, request: Request):
         if not title:
             title = asg["title"] or "Homework document"
         course_lms_id = course_lms_id or asg["course_lms_id"]
+        # Many assignments carry no course_lms_id property — derive it from the
+        # HAS_ASSIGNMENT edge so the doc is scoped to its course (without this
+        # the mold finds no concepts and the draft retrieves across ALL the
+        # student's courses, citing the wrong material).
+        if not course_lms_id:
+            crow = first_dict(graph.query(
+                "MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid}) "
+                "RETURN c.lms_id AS cid LIMIT 1",
+                {"aid": body.assignment_lms_id}))
+            course_lms_id = (crow or {}).get("cid")
 
     if not title:
         title = "Untitled document"
@@ -839,9 +849,18 @@ async def _run_draft_bg(email: str, doc_id: str) -> None:
         doc = _load_doc(email, doc_id)
         if not doc:
             return
+        # Ensure the draft is course-scoped — without a course_lms_id, retrieval
+        # spans every course's chunks and cites the wrong material.
+        course_lms_id = doc.get("course_lms_id")
+        if not course_lms_id and doc.get("assignment_lms_id"):
+            g = get_student_graph(email)
+            crow = first_dict(g.query(
+                "MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid}) "
+                "RETURN c.lms_id AS cid LIMIT 1", {"aid": doc["assignment_lms_id"]}))
+            course_lms_id = (crow or {}).get("cid")
         run = await run_draft(
             email=email, title=doc["title"], framework=doc["framework"],
-            assignment_lms_id=doc["assignment_lms_id"], course_lms_id=doc["course_lms_id"],
+            assignment_lms_id=doc["assignment_lms_id"], course_lms_id=course_lms_id,
             existing_sources=doc.get("sources") or [],
             citation_style=doc.get("citation_style") or "mla",
             progress_cb=progress)

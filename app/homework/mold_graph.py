@@ -99,6 +99,12 @@ async def load_requirements_node(state: MoldState) -> dict:
         {"e": email, "lid": lms_id},
     )) or {}
     course_lms_id = asg.get("course_lms_id") or state.get("course_lms_id")
+    if not course_lms_id:
+        # Assignment carries no course_lms_id property — derive from the edge.
+        crow = first_dict(graph.query(
+            "MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$lid}) "
+            "RETURN c.lms_id AS cid LIMIT 1", {"lid": lms_id}))
+        course_lms_id = (crow or {}).get("cid")
 
     # The assignment's own ingested text (the actual prompt, if any).
     own_chunks = rows_to_dicts(graph.query(
@@ -115,17 +121,19 @@ async def load_requirements_node(state: MoldState) -> dict:
     course_title = ""
     concepts: list[dict] = []
     if course_lms_id:
+        # Match the course by lms_id only — course nodes don't reliably carry
+        # student_email, and the per-student graph already isolates.
         crow = first_dict(graph.query(
-            "MATCH (c:LMSCourse {student_email: $e, lms_id: $cid}) "
-            "RETURN c.title AS title", {"e": email, "cid": course_lms_id}))
+            "MATCH (c:LMSCourse {lms_id: $cid}) RETURN c.title AS title",
+            {"cid": course_lms_id}))
         course_title = (crow or {}).get("title") or ""
         concepts = rows_to_dicts(graph.query(
             """
-            MATCH (c:LMSCourse {student_email: $e, lms_id: $cid})-[:COVERS]->(k:LMSConcept)
+            MATCH (c:LMSCourse {lms_id: $cid})-[:COVERS]->(k:LMSConcept)
             RETURN k.name AS name, k.description AS description
             ORDER BY coalesce(k.mention_count, 0) DESC, k.name LIMIT 24
             """,
-            {"e": email, "cid": course_lms_id}))
+            {"cid": course_lms_id}))
 
     requirements = {
         "title": asg.get("title") or "",
@@ -229,7 +237,13 @@ async def analyze_node(state: MoldState) -> dict:
 
 async def retrieve_node(state: MoldState) -> dict:
     req = state.get("requirements") or {}
-    query = " ".join(filter(None, [req.get("title"), req.get("course_title")])).strip()
+    parts = [req.get("title"), req.get("course_title")]
+    # When the assignment prompt is thin, the title alone ("Midterm") is a weak
+    # query — anchor retrieval on the course's own concepts so we pull real
+    # subject material instead of nothing/off-topic.
+    if not state.get("has_material"):
+        parts += [c.get("name") for c in (state.get("concepts") or [])[:6]]
+    query = " ".join(filter(None, parts)).strip()
     context_block, _cites = await ground(
         email=state["email"],
         query=query or "assignment",
@@ -335,6 +349,14 @@ async def mold_node(state: MoldState) -> dict:
         f"Course concepts available to ground sections: {concept_names}\n"
         f"Source materials available: {ref_titles}\n"
         + (f"\nGrounding excerpts from course material:\n---\n{grounding}\n---\n" if grounding else "")
+        + ("\nTHE ASSIGNMENT PROMPT IS THIN (no written prompt was provided). "
+           "Do NOT fall back to a generic essay skeleton (e.g. 'Conceptual "
+           "Foundation / Analysis / Synthesis / Conclusion' or 'Introduction / "
+           "Body / Conclusion'). Anchor this paper in THIS COURSE'S actual "
+           "subject and the specific concepts listed above: make the objective "
+           "about the course's real subject matter, and build each section "
+           "around those concrete course topics, naming the concepts it draws "
+           "on in its grounding.\n" if not state.get("has_material") else "")
         + "\nMold this assignment into the framework JSON object now."
     )
 

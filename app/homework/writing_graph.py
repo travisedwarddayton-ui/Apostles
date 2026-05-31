@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import logging
 import operator
+import re
 import uuid
 from typing import Annotated, Optional, TypedDict
 
@@ -189,15 +190,27 @@ async def draft_node(state: SectionState) -> dict:
         f"  - id={s['id']} | \"{s['title']}\"\n      excerpt: {s.get('excerpt','')}"
         for s in sources) or "  (no course materials — write from your own knowledge)"
     style = (state.get("constraints") or {}).get("citation_style", "MLA")
+    has_cw = bool(sources)
     system = (
         "/no_think\n"
-        "You write ONE section of an academic paper, grounded and cited. Block "
-        "types: paragraph, bullet, number, quote. Inline: **bold**, *italic*, and "
-        "citation tokens.\n"
-        "CITATIONS: quote + cite the course materials below by id "
-        "([[cite:ID|locator]]); for canonical works you know, cite from your "
-        "knowledge with a short ref id ([[cite:ref|loc]]) and record them in "
-        "new_sources. Never invent sources.\n"
+        "You write ONE section of an academic paper, grounded in and CITED to "
+        "the student's own course materials. Block types: paragraph, bullet, "
+        "number, quote. Inline: **bold**, *italic*, and citation tokens.\n\n"
+        "CITATIONS — REQUIRED AND DENSE:\n"
+        " • The course materials below are your evidence. Build the section "
+        "FROM them: every substantive claim must be supported by a citation to "
+        "one of them by its id — [[cite:ID|locator]] (locator = page/section "
+        "if known). Use the EXACT ids given.\n"
+        " • Aim for at least one citation in EVERY paragraph; quote the "
+        "material directly in \"quotation marks\" where it makes the point.\n"
+        + (" • Course materials ARE provided — cite THEM. Do NOT substitute "
+           "outside or canonical works, and do NOT write from generic "
+           "knowledge; stay on the topic the materials are about.\n"
+           if has_cw else
+           " • No course materials were retrieved for this section. Write from "
+           "canonical works you genuinely know, give each a short ref id, cite "
+           "it [[cite:ref|loc]], and record it in new_sources.\n")
+        + " • Never invent a source.\n"
         "Output ONLY JSON: {\"blocks\":[{\"type\":string,\"text\":string}], "
         "\"new_sources\":[{\"ref\":string,\"type\":string,\"authors\":[{\"family\",\"given\"}],"
         "\"title\":string,\"container\":string,\"publisher\":string,\"place\":string,"
@@ -207,12 +220,17 @@ async def draft_node(state: SectionState) -> dict:
     if crit:
         revise = (f"\nThis is a REVISION. Address the critique while staying faithful "
                   f"to sources:\n{crit.get('notes','')}\n")
+    cite_rule = ("These course materials are the ONLY sources you may cite — "
+                 "cite them by their exact ids, densely (≥1 per paragraph).\n"
+                 if has_cw else "")
     user = (
         f"Section: {sec.get('title','')}\nGoal: {sec.get('goal','')}\n"
         f"Citation style: {style}\nConstraints: {state.get('constraints') or {}}\n"
         f"{revise}\n"
         f"Course materials (quote + cite by id):\n{src_lines}\n\n"
-        "Write the section now. Return ONLY the JSON object.")
+        f"{cite_rule}"
+        "Write the section now, grounded in and citing those materials. "
+        "Return ONLY the JSON object.")
     blocks, new_sources = state.get("draft_blocks") or [], state.get("new_sources") or []
     try:
         b = await chat_json([{"role": "system", "content": system},
@@ -247,6 +265,22 @@ async def critique_node(state: SectionState) -> dict:
                 else {"verdict": "approve", "under_supported": False, "notes": ""})
     except QwenError:
         crit = {"verdict": "approve", "under_supported": False, "notes": ""}
+    # Deterministic citation-density floor: if coursework WAS available but the
+    # draft barely cites it, force a revision regardless of the LLM's verdict —
+    # this is exactly the failure that produced an off-topic, uncited draft.
+    cw_ids = {s.get("id") for s in (state.get("sources") or []) if s.get("id")}
+    if cw_ids:
+        cited = set(re.findall(r"\[\[cite:([^\|\]]+)", text))
+        cw_cites = len(cited & cw_ids)
+        paragraphs = max(1, sum(1 for b in blocks if (b.get("text") or "").strip()))
+        if cw_cites < max(2, paragraphs):
+            crit["verdict"] = "revise"
+            crit["under_supported"] = True
+            crit["notes"] = (crit.get("notes", "") + " UNDER-CITED: only "
+                             f"{cw_cites} citation(s) to the provided course "
+                             "materials across " + str(paragraphs) + " paragraphs. "
+                             "Cite the course materials by their exact ids, at "
+                             "least once per paragraph, quoting where it helps.").strip()
     return {"critique": crit, "trace": [f"[{state['section']['id']}] critique: {crit['verdict']}"]}
 
 
