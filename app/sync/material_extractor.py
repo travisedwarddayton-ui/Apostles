@@ -276,15 +276,25 @@ def _canvas_json_to_text(body: bytes) -> str:
 
 
 def _parse_pdf(body: bytes) -> str:
+    # An expired LMS session serves an HTML SSO wall (or a truncated/error
+    # body) at a .pdf URL.  pypdf raises PdfStreamError on those, which used
+    # to crash the whole per-resource pipeline.  Bail to "" so the caller's
+    # auth-wall / no-content heuristic classifies it (retriably) instead.
     from pypdf import PdfReader
-    reader = PdfReader(BytesIO(body))
-    parts: list[str] = []
-    for page in reader.pages:
-        try:
-            parts.append(page.extract_text() or "")
-        except Exception as e:
-            logger.debug("pdf page extract error: %s", e)
-    return "\n\n".join(p for p in parts if p)
+    from pypdf.errors import PdfError
+    try:
+        reader = PdfReader(BytesIO(body))
+        parts: list[str] = []
+        for page in reader.pages:
+            try:
+                parts.append(page.extract_text() or "")
+            except Exception as e:
+                logger.debug("pdf page extract error: %s", e)
+        return "\n\n".join(p for p in parts if p)
+    except (PdfError, OSError, ValueError) as e:
+        logger.debug("pdf parse failed (not a real PDF? %d bytes): %s",
+                     len(body), e)
+        return ""
 
 
 def _parse_docx(body: bytes) -> str:
@@ -304,8 +314,17 @@ def _parse_html(body: bytes) -> str:
 
 def _bytes_to_text(body: bytes, content_type: str, url: str) -> str:
     ct = content_type or ""
-    if "pdf" in ct or url.lower().endswith(".pdf"):
+    looks_pdf = "pdf" in ct or url.lower().endswith(".pdf")
+    # Trust the bytes over the URL: a .pdf link that actually returns HTML
+    # (the SSO login wall on an expired session) must be parsed as HTML so
+    # the auth-wall heuristic can see the 'shibboleth' markers, not fed to
+    # pypdf as a bogus PDF.
+    if looks_pdf and body[:5] == b"%PDF-":
         return _parse_pdf(body)
+    if looks_pdf and b"<html" in body[:512].lower():
+        return _parse_html(body)
+    if looks_pdf:
+        return _parse_pdf(body)  # let the defensive parser try + bail safely
     if "wordprocessingml" in ct or url.lower().endswith(".docx"):
         return _parse_docx(body)
     # Canvas API JSON responses (assignment description, page body, etc.)
@@ -546,34 +565,51 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
     except httpx.HTTPError as e:
         # Google Workspace failures use a more specific status so the
         # coverage report can route them to "needs Drive OAuth" not
-        # "generic fetch fail".
-        from app.sync.google_workspace import GoogleIngestError
-        status = "google_unsupported" if isinstance(e, GoogleIngestError) else "fetch_failed"
+        # "generic fetch fail".  A 401 on a Google URL when the student has
+        # no Google token connected is the common case — classify it as
+        # google_auth_required so the UI prompts "connect Google Drive"
+        # instead of a meaningless generic fetch error.
+        from app.sync.google_workspace import GoogleIngestError, is_google_workspace_url
+        if isinstance(e, GoogleIngestError):
+            status = "google_unsupported"
+        elif is_google_workspace_url(url):
+            status = "google_auth_required"
+        else:
+            status = "fetch_failed"
         _mark_failed(material_id, f"{status}: {e}",
                      student_email=student_email, status=status)
         return {"id": material_id, "status": status, "reason": str(e)[:200]}
 
     text = _bytes_to_text(body, ct, url)
-    # Auth-wall heuristic: HTML responses that mention common SSO markers
-    # are login redirects, not the actual page. Flagging these specifically
-    # so the coverage report can route them to the right ingestor (Google
-    # Workspace OAuth, NYU SSO via openclaw, etc.) rather than treating
-    # them as "no content" alongside genuinely-empty resources.
     text_stripped = text.strip()
-    if len(text_stripped) < 100:
-        body_head = body[:2000].decode("utf-8", errors="ignore").lower()
-        looks_like_login = (
-            "shibboleth" in body_head
-            or "sso.nyu.edu" in body_head
-            or "login.microsoftonline" in body_head
-            or "accounts.google.com" in body_head
-            or "sign in to continue" in text_stripped.lower()
-        )
-        status = "auth_required" if looks_like_login else "no_content"
+
+    # Auth-wall heuristic — run REGARDLESS of length.  A login/SSO page can
+    # be hundreds of chars (Google's "Sign in to continue to Google Docs"
+    # wall is ~230), so the old `len < 100` gate let those through and they
+    # got chunked as if they were the real document — polluting the graph
+    # with a sign-in page instead of the syllabus.  Detect login markers in
+    # the extracted text AND the raw body and fail retriably instead.
+    from app.sync.google_workspace import is_google_workspace_url
+    body_head = body[:4000].decode("utf-8", errors="ignore").lower()
+    tl = text_stripped.lower()
+    _LOGIN_MARKERS = (
+        "shibboleth", "sso.nyu.edu", "login.microsoftonline",
+        "accounts.google.com", "sign in to continue",
+        "google docs: sign-in", "use guest mode to sign in",
+        "forgot email?", "enter your nyu",
+    )
+    if any(m in body_head or m in tl for m in _LOGIN_MARKERS):
+        status = ("google_auth_required" if is_google_workspace_url(url)
+                  else "auth_required")
         _mark_failed(material_id,
-                     f"{status} ({len(text_stripped)} chars)",
+                     f"{status} (login wall, {len(text_stripped)} chars)",
                      student_email=student_email, status=status)
         return {"id": material_id, "status": status, "chars": len(text_stripped)}
+    if len(text_stripped) < 100:
+        _mark_failed(material_id,
+                     f"no_content ({len(text_stripped)} chars)",
+                     student_email=student_email, status="no_content")
+        return {"id": material_id, "status": "no_content", "chars": len(text_stripped)}
 
     # Chunk + embed for retrieval
     chunks = _chunk(text)
@@ -617,18 +653,44 @@ async def process_resource(*, material: dict, fastapi_url: str) -> dict:
 # Sweeper — find unprocessed resources and run them N at a time
 # ---------------------------------------------------------------------------
 
+# Failure statuses that can succeed on a later attempt — an expired LMS
+# session (fetch lands on the SSO wall → fetch_failed/auth_required), a
+# Google Doc that needs Drive OAuth, a transient network/Qwen hiccup, or an
+# uncaught crash.  A manual re-sync (e.g. right after the student
+# re-authenticates) re-queues these.  PERMANENT failures
+# (missing_metadata, unsupported_format) stay tombstoned — retrying them
+# changes nothing without a code/data fix.
+_RETRIABLE_STATUSES = [
+    "fetch_failed", "auth_required", "no_content",
+    "qwen_failed", "crash", "google_unsupported", "google_auth_required",
+]
+
+
 def _list_unprocessed(student_email: str | None = None,
                       course_lms_id: str | None = None,
-                      limit: int = 50) -> list[dict]:
+                      limit: int = 50,
+                      retry_failed: bool = False) -> list[dict]:
     """Return :LMSResource AND :LMSAssignment nodes that haven't been
     semantically processed yet.  Assignments use html_url (the Canvas
     assignment page) as their fetchable URL.
 
+    When `retry_failed` is set, also re-include materials whose previous
+    attempt failed with a retriable status (see _RETRIABLE_STATUSES) — the
+    whole point of a student-triggered re-sync is to retry the things that
+    a dead session or a transient error left empty.  Without this, every
+    failure is tombstoned by `processed_at` and never tried again.
+
     Each row carries a `node_label` so the per-resource pipeline knows
     what kind of node to MATCH/SET on."""
+    # A material is eligible when it was never processed, OR (on a retry
+    # sweep) when its last attempt failed retriably.
+    not_done = (
+        "(r.processed_at IS NULL OR r.extraction_status IN $retriable)"
+        if retry_failed else "(r.processed_at IS NULL)"
+    )
     # Pass 1 — :LMSResource (PDFs, files, links)
     res_where: list[str] = [
-        "(r.processed_at IS NULL)",
+        not_done,
         "r.url IS NOT NULL AND r.url <> ''",
         "(r.resource_type IS NULL OR NOT r.resource_type IN ['video'])",
     ]
@@ -652,8 +714,12 @@ def _list_unprocessed(student_email: str | None = None,
         LIMIT $limit
     """
     # Pass 2 — :LMSAssignment (Canvas assignment description pages)
+    asg_not_done = (
+        "(a.processed_at IS NULL OR a.extraction_status IN $retriable)"
+        if retry_failed else "(a.processed_at IS NULL)"
+    )
     asg_where: list[str] = [
-        "(a.processed_at IS NULL)",
+        asg_not_done,
         "a.html_url IS NOT NULL AND a.html_url <> ''",
     ]
     if student_email:
@@ -674,7 +740,9 @@ def _list_unprocessed(student_email: str | None = None,
         params["email"] = student_email
     if course_lms_id:
         params["course_lms_id"] = course_lms_id
-    
+    if retry_failed:
+        params["retriable"] = _RETRIABLE_STATUSES
+
     # Process both queries with the student graph
     graph = get_student_graph(student_email or "")
     res_result = graph.query(res_cypher, {**params})
@@ -720,9 +788,11 @@ async def process_one_assignment(*, student_email: str, lms_id: str,
 async def run_sweep(*, student_email: str | None = None,
                     course_lms_id: str | None = None,
                     limit: int = 50, concurrency: int = 4,
+                    retry_failed: bool = False,
                     fastapi_url: str = "http://localhost:8000") -> dict:
     """Process up to `limit` unprocessed resources, `concurrency` at a time."""
-    pending = _list_unprocessed(student_email, course_lms_id, limit)
+    pending = _list_unprocessed(student_email, course_lms_id, limit,
+                                retry_failed=retry_failed)
     if not pending:
         return {"processed": 0, "results": []}
 

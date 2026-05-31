@@ -142,9 +142,12 @@ async def _run_full_sync(email: str) -> None:
                 await enqueue_syllabus_detector(email, use_llm=False)
             except Exception:
                 logger.exception("syllabus_detector (heuristic) failed")
-            # Slow chunk + concept extraction
+            # Slow chunk + concept extraction.  retry_failed=True: a
+            # student-triggered re-sync is exactly when to retry materials
+            # a dead session or transient error left empty last time.
             try:
-                await enqueue_content_extractor(student_email=email)
+                await enqueue_content_extractor(student_email=email,
+                                                retry_failed=True)
             except Exception:
                 logger.exception("content_extractor failed")
             # Second syllabus pass against newly-chunked text

@@ -70,6 +70,7 @@ class State(TypedDict, total=False):
     course_lms_id: str | None  # None = all courses
     fastapi_url: str
     invocation_id: str
+    retry_failed: bool         # re-queue retriably-failed materials
 
     # Discovery
     pending: list[dict[str, Any]]
@@ -104,6 +105,7 @@ async def load_pending(state: State) -> dict[str, Any]:
             student_email=state.get("student_email"),
             course_lms_id=state.get("course_lms_id"),
             limit=500,  # safety cap per sweep; idempotent — re-running picks up where we left off
+            retry_failed=bool(state.get("retry_failed")),
         )
     except Exception as e:
         return {
@@ -216,6 +218,7 @@ async def run_content_extractor(
     *,
     student_email: str | None = None,
     course_lms_id: str | None = None,
+    retry_failed: bool = False,
     fastapi_url: str = "http://web:8000",
 ) -> dict[str, Any]:
     invocation_id = f"{int(time.time() * 1000)}"
@@ -230,6 +233,7 @@ async def run_content_extractor(
             "course_lms_id": course_lms_id,
             "fastapi_url": fastapi_url,
             "invocation_id": invocation_id,
+            "retry_failed": retry_failed,
             "results": [],
             "trace": [],
             "errors": [],
@@ -238,9 +242,13 @@ async def run_content_extractor(
     return result
 
 
-async def enqueue_content_extractor(student_email: str | None = None, course_lms_id: str | None = None):
+async def enqueue_content_extractor(student_email: str | None = None,
+                                    course_lms_id: str | None = None,
+                                    retry_failed: bool = False):
     """BackgroundTask-friendly entry point — never raises."""
     try:
-        await run_content_extractor(student_email=student_email, course_lms_id=course_lms_id)
+        await run_content_extractor(student_email=student_email,
+                                    course_lms_id=course_lms_id,
+                                    retry_failed=retry_failed)
     except Exception as e:
         logger.exception("[content-extractor] crashed: %s", e)

@@ -187,12 +187,17 @@ async def pull_from_agents(state: CourseSyncState) -> dict[str, Any]:
 async def run_content_extractor_node(state: CourseSyncState) -> dict[str, Any]:
     """Download, parse, chunk, embed, concept-extract every :LMSResource
     on this course.  The ContentExtractor already supports course_lms_id
-    scoping; its internal tombstoning skips resources that haven't drifted."""
+    scoping; its internal tombstoning skips resources that haven't drifted.
+
+    retry_failed=True: a course re-sync is explicitly the moment to retry
+    materials whose last attempt failed retriably (e.g. an expired LMS
+    session that has since been re-authenticated), not just brand-new ones."""
     from app.sync.content_extractor_graph import run_content_extractor
     try:
         out = await run_content_extractor(
             student_email=state["student_email"],
             course_lms_id=state["course_lms_id"],
+            retry_failed=True,
         )
     except Exception as e:
         return {
