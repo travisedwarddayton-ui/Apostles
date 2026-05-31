@@ -36,6 +36,7 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
+from app.homework.circumstance_graph import run_coach
 from app.homework.doc_graph import run_turn
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
@@ -226,6 +227,7 @@ def _load_doc(email: str, doc_id: str) -> dict | None:
                d.sources_json AS sources_json,
                d.citation_style AS citation_style,
                d.commits_json AS commits_json,
+               d.coach_json AS coach_json,
                d.assignment_lms_id AS assignment_lms_id,
                d.course_lms_id AS course_lms_id,
                d.created_at AS created_at, d.updated_at AS updated_at,
@@ -239,6 +241,7 @@ def _load_doc(email: str, doc_id: str) -> dict | None:
     sources = json.loads(row["sources_json"]) if row["sources_json"] else []
     style = (row["citation_style"] or "mla").lower()
     commits = json.loads(row["commits_json"]) if row["commits_json"] else []
+    coach = json.loads(row["coach_json"]) if row["coach_json"] else None
     return {
         "doc_id": row["doc_id"],
         "title": row["title"] or "Untitled document",
@@ -249,6 +252,7 @@ def _load_doc(email: str, doc_id: str) -> dict | None:
         "sources": sources,
         "citation_style": style,
         "commits": commits,
+        "coach": coach,
         "citations": build_payload(sources, style),
         "assignment_lms_id": row["assignment_lms_id"],
         "assignment_title": row["assignment_title"],
@@ -396,6 +400,7 @@ async def create_or_open_doc(body: CreateDocRequest, request: Request):
             assignment_lms_id: $aid, course_lms_id: $cid,
             blocks_json: '[]', chat_json: '[]',
             sources_json: '[]', citation_style: 'mla', commits_json: '[]',
+            coach_json: 'null',
             created_at: $now, updated_at: $now
         })
         CREATE (s)-[:HAS_DOC]->(d)
@@ -479,6 +484,12 @@ async def mold_doc(doc_id: str, request: Request):
     skeleton = result["skeleton_blocks"]
     opening = result["opening_message"]
 
+    # A Circumstance Report is built by coaching (the report fills the doc when
+    # assembled), so don't seed the generic section skeleton for it.
+    deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
+    if "circumstance" in (deliverable or "").lower():
+        skeleton = []
+
     graph = get_student_graph(email)
     # Seed skeleton + opening chat only when the page is still blank.
     seed_blocks = skeleton if not doc["blocks"] else doc["blocks"]
@@ -561,21 +572,36 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     history = doc["chat"]
     doc_sources = doc.get("sources") or []
 
-    result = await run_turn(
-        email=email,
-        doc_id=doc_id,
-        title=doc["title"],
-        message=message,
-        blocks=current_blocks,
-        history=history,
-        assignment_lms_id=doc["assignment_lms_id"],
-        assignment_title=doc["assignment_title"],
-        course_lms_id=doc["course_lms_id"],
-        framework=doc.get("framework"),
-        sources=doc_sources,
-        citation_style=doc.get("citation_style") or "mla",
-        suppress_commit=bool(body.suppress_commit),
-    )
+    # Specialised deliverables get their own coaching graph. A Circumstance
+    # Report (NYU Vocal Performance) is built by COACHING the singer to
+    # discover the song's dramatic circumstances, not by drafting for them.
+    deliverable = ((doc.get("framework") or {}).get("deliverable") or {}).get("deliverable_type", "")
+    use_coach = "circumstance" in (deliverable or "").lower() and not body.suppress_commit
+    coach_state_out = None
+
+    if use_coach:
+        result = await run_coach(
+            email=email, message=message, history=history,
+            coach_state=doc.get("coach"),
+            assignment_lms_id=doc["assignment_lms_id"],
+            course_lms_id=doc["course_lms_id"])
+        coach_state_out = result.get("coach_state")
+    else:
+        result = await run_turn(
+            email=email,
+            doc_id=doc_id,
+            title=doc["title"],
+            message=message,
+            blocks=current_blocks,
+            history=history,
+            assignment_lms_id=doc["assignment_lms_id"],
+            assignment_title=doc["assignment_title"],
+            course_lms_id=doc["course_lms_id"],
+            framework=doc.get("framework"),
+            sources=doc_sources,
+            citation_style=doc.get("citation_style") or "mla",
+            suppress_commit=bool(body.suppress_commit),
+        )
 
     # Resolve the staged commit (if any) into a ready-to-apply form: assign
     # stable ids to newly-cited works, rewrite the model's ad-hoc refs in the
@@ -620,11 +646,19 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     ]
     new_history = new_history[-60:]
 
-    get_student_graph(email).query(
-        "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
-        "SET d.chat_json = $chat, d.updated_at = $now",
-        {"e": email, "id": doc_id, "chat": json.dumps(new_history), "now": _now()},
-    )
+    if coach_state_out is not None:
+        get_student_graph(email).query(
+            "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+            "SET d.chat_json = $chat, d.coach_json = $coach, d.updated_at = $now",
+            {"e": email, "id": doc_id, "chat": json.dumps(new_history),
+             "coach": json.dumps(coach_state_out), "now": _now()},
+        )
+    else:
+        get_student_graph(email).query(
+            "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+            "SET d.chat_json = $chat, d.updated_at = $now",
+            {"e": email, "id": doc_id, "chat": json.dumps(new_history), "now": _now()},
+        )
     # Refresh so the applied payload reflects the persisted chat too.
     if applied is not None:
         applied = _load_doc(email, doc_id)
