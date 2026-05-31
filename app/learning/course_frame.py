@@ -26,7 +26,7 @@ from app.qwen import QwenError, chat_json
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "course_frame_cache"
-_PROMPT_VERSION = "v2"  # v2: grounds synthesis in real material excerpts
+_PROMPT_VERSION = "v3"  # v3: tutor stance (no instructor impersonation)
 
 # No hardcoded per-course frames — every course's frame is synthesised from
 # its own data (see frame_for_course).  _DEFAULT_FRAME is only the
@@ -119,8 +119,13 @@ the subject, not generic. Ground it in the concepts and assignments given.
 
 Output ONLY JSON:
 {
-  "persona": "1-2 sentences: who the tutor is for THIS subject and how they
-              sound — concrete to the discipline, not 'a helpful tutor'.",
+  "persona": "1-2 sentences describing the STUDENT'S TUTOR for this subject —
+              a knowledgeable guide who works alongside the student and speaks
+              TO them as 'you'. Channel the course's rigor and lens, but the
+              tutor is NOT the professor: never write 'you are Professor X' or
+              name the instructors as the speaker, and never refer to
+              'students' in the third person. Concrete to the discipline, not
+              'a helpful tutor'.",
   "stance":  "1-2 sentences: the core teaching philosophy for THIS subject —
               what to always push the student toward. Opinionated.",
   "deliverables": ["2-4 of the course's REAL graded things, taken from the

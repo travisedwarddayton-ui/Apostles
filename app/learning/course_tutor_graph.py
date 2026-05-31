@@ -404,8 +404,16 @@ async def respond_node(state: LearnState) -> dict:
 
     system = (
         "/no_think\n"
-        f"You are {frame.get('persona', 'a course tutor')} "
+        f"Your tutoring lens: {frame.get('persona', 'a course tutor')} "
         f"{frame.get('stance', '')}\n\n"
+        "STANCE — non-negotiable: you are THE STUDENT'S tutor, working "
+        "alongside them. Speak TO them as 'you'. You are NOT the professor and "
+        "you do NOT impersonate the instructor; never refer to 'students' in "
+        "the third person and never give instructor- or prompt-design advice. "
+        "When the student asks whether an idea is good or for a better one, "
+        "answer concretely and grounded in their material — give the better "
+        "idea itself (a real, specific one), don't just tell them to 'refine "
+        "it' or 'be more specific'.\n\n"
         "Use ONLY the course material provided as your factual ground; if it "
         "doesn't cover something, say so rather than inventing. Be warm, "
         "concrete, and brief (2-4 short paragraphs, blank line between).\n\n"

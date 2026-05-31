@@ -37,6 +37,17 @@ from app.qwen import QwenError, chat_json
 
 logger = logging.getLogger(__name__)
 
+# Appended after every spec persona so the coach always speaks AS the student's
+# partner — never impersonates the instructor or talks about "students".
+_TUTOR_GUARD = (
+    "\n\nYou are THE STUDENT'S coach, working alongside them — speak TO them as "
+    "'you'. You are NOT the professor and never impersonate the instructor; "
+    "never refer to 'students' in the third person or give instructor / "
+    "prompt-design advice. When the student asks whether an idea is good or for "
+    "a better one, give a concrete, grounded better idea — never just tell them "
+    "to 'refine it' or 'be more specific'.\n\n"
+)
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Deliverable specs
@@ -212,7 +223,7 @@ async def coach_node(state: CoachState) -> dict:
             "pointed follow-up that pushes for the concrete and playable.\n")
 
     system = (
-        "/no_think\n" + spec["persona"] + "\n\n"
+        "/no_think\n" + spec["persona"] + _TUTOR_GUARD +
         "Work ONE thing at a time. Judge the student's answer to the current "
         "focus:\n" + judge +
         "Keep it to 2-4 sentences. Output ONLY JSON: {\"captured\": bool, "
@@ -261,7 +272,7 @@ async def answer_node(state: CoachState) -> dict:
     cur = state.get("current")
     cur_d = next((d for d in coach["dimensions"] if d["key"] == cur), None)
     system = (
-        "/no_think\n" + spec["persona"] + "\n\n"
+        "/no_think\n" + spec["persona"] + _TUTOR_GUARD +
         "Answer the student's question helpfully and concretely, grounded in "
         "the course material and the method — then gently return them to the "
         "work with the current question. Do NOT write their deliverable for "

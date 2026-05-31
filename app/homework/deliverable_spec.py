@@ -28,7 +28,7 @@ from app.qwen import QwenError, chat_json
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "deliverable_spec_cache"
-_PROMPT_VERSION = "v2"  # bump on prompt change so cached decisions refresh
+_PROMPT_VERSION = "v3"  # bump on prompt change so cached decisions refresh
 
 # Exemplars shown to the synthesiser to convey the SHAPE of a good spec
 # (reflective discovery vs analytical construction). Not routes.
@@ -71,8 +71,12 @@ If pedagogy is "coach", return {"pedagogy": "coach", "spec": {...}} where spec h
   name: short human title for the deliverable.
   mode: "reflective" (discover the student's own truthful choices) or
         "analytical" (construct an accurate model; correct misconceptions).
-  persona: 1-2 sentences — who the coach is for THIS deliverable in THIS
-           course's discipline. Specific, never generic.
+  persona: 1-2 sentences describing the STUDENT'S coach for this deliverable —
+           a guide who works alongside the student and speaks TO them as 'you'.
+           Channel the course's discipline and rigor, but the coach is NOT the
+           professor: never write 'you are Professor X' or impersonate the
+           instructor, and never refer to 'students' in the third person.
+           Specific, never generic.
   good: short phrase naming what "good" looks like for this deliverable.
   dimensions: 5-11 [key, label, prompt] triples — the ordered facets to coach
         through. key = short snake_case id; label = human title; prompt =
