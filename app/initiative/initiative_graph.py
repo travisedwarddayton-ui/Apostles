@@ -180,10 +180,15 @@ async def gather_node(state: InitState) -> dict:
         # Real anchors so an "orient" opener leads with actual courses, never
         # an invented deadline.
         try:
+            # Prefer courses that actually have indexed content (chunks) so
+            # the opener leads with real, learnable courses — no per-course
+            # name hacks.
             crows = g.query(
                 "MATCH (s:Student)-[:ENROLLED_IN]->(c:LMSCourse) "
-                "RETURN c.title AS t LIMIT 8").result_set or []
-            sig["courses"] = [t for (t,) in crows if t and "wasserman" not in t.lower()][:6]
+                "OPTIONAL MATCH (c)-[*1..4]->(ch:LMSChunk) "
+                "WITH c.title AS t, count(DISTINCT ch) AS n "
+                "RETURN t ORDER BY n DESC LIMIT 8").result_set or []
+            sig["courses"] = [t for (t,) in crows if t][:6]
         except Exception as e:
             logger.debug("courses pull failed: %s", e)
             sig["courses"] = []
@@ -242,7 +247,8 @@ def _gather_homework(g, doc_id: str) -> dict:
         1 for b in blocks
         if b.get("type") in ("paragraph", "bullet", "number", "quote")
         and len((b.get("text") or "").strip()) > 20)
-    sig["coach_spec"] = (framework or {}).get("coach_spec") or "" if framework else ""
+    _cs = (framework or {}).get("coach_spec") if framework else None
+    sig["coach_spec"] = (_cs.get("name") if isinstance(_cs, dict) else (_cs or ""))
     sig["coach_started"] = bool(coach and (coach.get("dimensions") or coach.get("turns")))
     if framework:
         secs = framework.get("sections") or framework.get("skeleton") or []

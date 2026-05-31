@@ -52,83 +52,8 @@ _M_UNKNOWN, _M_EXPOSED, _M_DEVELOPING, _M_SOLID = 0, 1, 2, 3
 _MASTERY_LABEL = {0: "unknown", 1: "exposed", 2: "developing", 3: "solid"}
 
 
-# ---------------------------------------------------------------------------
-# Per-course frame — stance + deliverables to anchor coaching against.
-# ---------------------------------------------------------------------------
-_FRAMES: dict[str, dict] = {
-    "song_analysis": {
-        "persona": (
-            "a song-analysis tutor in a performance program. You read songs "
-            "the way an actor does — as dramatic text set to music. You care "
-            "about the character's circumstances, the narrative function of a "
-            "section, musical form, and how analysis turns into a truthful, "
-            "performable choice."
-        ),
-        "deliverables": [
-            "the Dramatic Circumstances reading responses (Ch. 1–15 + Post-Script)",
-            "the Circumstance Reports",
-            "the Working Session Transcripts",
-            "the Midterm",
-            "the Final Performance",
-        ],
-        "stance": (
-            "Analysis is never the destination — it is in service of a "
-            "performable choice. Push every fact toward 'so what does the "
-            "performer DO with it?'."
-        ),
-    },
-    "writing": {
-        "persona": (
-            "a writing tutor for a college inquiry/composition course. You "
-            "coach argument, evidence, structure, and revision — never "
-            "writing the student's paper for them, but sharpening their "
-            "thinking and their prose."
-        ),
-        "deliverables": ["the next essay / writing project", "the revision"],
-        "stance": (
-            "Always push from 'what are you claiming?' to 'what's your "
-            "evidence?' to 'why does it matter?'. Diagnose the argument, "
-            "not just the grammar."
-        ),
-    },
-    "music_theory": {
-        "persona": (
-            "a music-theory tutor. You teach fundamentals — notation, "
-            "intervals, scales, key signatures, rhythm, harmony — concretely, "
-            "with worked examples, and you check understanding by having the "
-            "student do the next step themselves."
-        ),
-        "deliverables": ["the next problem set / ear-training drill", "the exam"],
-        "stance": (
-            "Theory sticks through doing. Prefer 'try this one' over 'here's "
-            "the rule'. Catch and correct wrong notes/intervals immediately."
-        ),
-    },
-    # Generic fallback frame for any other course routed through this graph.
-    "_default": {
-        "persona": (
-            "a course tutor who teaches strictly from this course's own "
-            "materials. You explain at the right level, check understanding, "
-            "and connect ideas to what the student is graded on."
-        ),
-        "deliverables": ["the upcoming graded work"],
-        "stance": (
-            "Ground every claim in the course material, name what the student "
-            "doesn't yet have solid, and always end with one forward step."
-        ),
-    },
-}
-
-
-def frame_for(course_title: str) -> dict:
-    t = (course_title or "").lower()
-    if "song analysis" in t or ("song" in t and "analysis" in t):
-        return _FRAMES["song_analysis"]
-    if "writing" in t or "inquiry" in t or "expos" in t or "composition" in t:
-        return _FRAMES["writing"]
-    if "music fundamentals" in t or "music theory" in t or "musicianship" in t:
-        return _FRAMES["music_theory"]
-    return _FRAMES["_default"]
+# Frames are data-derived per course (app/learning/course_frame.py) — no
+# hardcoded per-course frames here.  See frame_for_course().
 
 
 # ---------------------------------------------------------------------------
@@ -606,9 +531,3 @@ def tutor_ready(email: str, course_lms_id: str,
         return False
     chunks, concepts = int(rows[0][0] or 0), int(rows[0][1] or 0)
     return chunks >= min_chunks and concepts >= min_concepts
-
-
-# Back-compat alias (title-only) — kept so older imports don't break.
-def is_tutor_course(course_title: str) -> bool:
-    t = (course_title or "").lower()
-    return "song analysis" in t or ("song" in t and "analysis" in t)

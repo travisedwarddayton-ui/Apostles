@@ -407,22 +407,16 @@ def _build():
 _GRAPH = _build()
 
 
-def spec_key_for(deliverable: str, course_title: str) -> str | None:
-    """Route a doc to a coaching spec by its inferred deliverable + course."""
-    text = f"{deliverable or ''} {course_title or ''}".lower()
-    if "circumstance" in text:
-        return "circumstance"
-    if "music industry" in text or "business structure of the music" in text:
-        return "music_industry"
-    return None
-
-
-async def run_coach(*, spec_key: str, email: str, message: str,
+async def run_coach(*, email: str, message: str,
                     history: list[dict], coach_state: dict | None,
-                    assignment_lms_id: str | None, course_lms_id: str | None) -> dict:
-    """Run one coaching turn for the given deliverable spec.  Returns a
-    run_turn-compatible dict plus the updated coach_state to persist."""
-    spec = SPECS.get(spec_key) or SPECS["circumstance"]
+                    assignment_lms_id: str | None, course_lms_id: str | None,
+                    spec: dict | None = None, spec_key: str | None = None) -> dict:
+    """Run one coaching turn.  Pass the derived `spec` dict (from
+    deliverable_spec.coaching_spec_for); `spec_key` is a legacy fallback that
+    looks up the hand-tuned SPECS.  Returns a run_turn-compatible dict plus
+    the updated coach_state to persist."""
+    if not isinstance(spec, dict):
+        spec = SPECS.get(spec_key or "") or SPECS["circumstance"]
     final: CoachState = await _GRAPH.ainvoke({
         "email": email,
         "assignment_lms_id": assignment_lms_id,

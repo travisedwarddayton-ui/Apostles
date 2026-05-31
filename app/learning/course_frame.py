@@ -28,56 +28,9 @@ logger = logging.getLogger(__name__)
 _COLLECTION = "course_frame_cache"
 _PROMPT_VERSION = "v1"
 
-# Hand-tuned frames for courses already dialled in — used as a fast path.
-_KEYWORD_FRAMES: dict[str, dict] = {
-    "song_analysis": {
-        "persona": (
-            "a song-analysis tutor in a performance program. You read songs "
-            "the way an actor does — as dramatic text set to music. You care "
-            "about the character's circumstances, the narrative function of a "
-            "section, musical form, and how analysis turns into a truthful, "
-            "performable choice."
-        ),
-        "deliverables": [
-            "the Dramatic Circumstances reading responses (Ch. 1–15 + Post-Script)",
-            "the Circumstance Reports", "the Working Session Transcripts",
-            "the Midterm", "the Final Performance",
-        ],
-        "stance": (
-            "Analysis is never the destination — it is in service of a "
-            "performable choice. Push every fact toward 'so what does the "
-            "performer DO with it?'."
-        ),
-    },
-    "writing": {
-        "persona": (
-            "a writing tutor for a college inquiry/composition course. You "
-            "coach argument, evidence, structure, and revision — never writing "
-            "the student's paper for them, but sharpening their thinking and "
-            "their prose."
-        ),
-        "deliverables": ["the next essay / writing project", "the revision"],
-        "stance": (
-            "Always push from 'what are you claiming?' to 'what's your "
-            "evidence?' to 'why does it matter?'. Diagnose the argument, not "
-            "just the grammar."
-        ),
-    },
-    "music_theory": {
-        "persona": (
-            "a music-theory tutor. You teach fundamentals — notation, "
-            "intervals, scales, key signatures, rhythm, harmony — concretely, "
-            "with worked examples, and you check understanding by having the "
-            "student do the next step themselves."
-        ),
-        "deliverables": ["the next problem set / ear-training drill", "the exam"],
-        "stance": (
-            "Theory sticks through doing. Prefer 'try this one' over 'here's "
-            "the rule'. Catch and correct wrong notes/intervals immediately."
-        ),
-    },
-}
-
+# No hardcoded per-course frames — every course's frame is synthesised from
+# its own data (see frame_for_course).  _DEFAULT_FRAME is only the
+# synthesis-failure fallback.
 _DEFAULT_FRAME = {
     "persona": (
         "a course tutor who teaches strictly from this course's own materials. "
@@ -90,17 +43,6 @@ _DEFAULT_FRAME = {
         "doesn't yet have solid, and always end with one forward step."
     ),
 }
-
-
-def _keyword_match(course_title: str) -> str | None:
-    t = (course_title or "").lower()
-    if "song analysis" in t or ("song" in t and "analysis" in t):
-        return "song_analysis"
-    if any(w in t for w in ("writing", "inquiry", "expos", "composition")):
-        return "writing"
-    if any(w in t for w in ("music fundamentals", "music theory", "musicianship")):
-        return "music_theory"
-    return None
 
 
 def _content_hash(payload: dict) -> str:
@@ -206,9 +148,6 @@ async def frame_for_course(email: str, course_lms_id: str,
     """The tutoring frame for a course. Hand-tuned where we have one, else a
     data-derived frame synthesised from the course's concepts + assignments
     (cached on a content hash). Always returns a usable frame."""
-    kw = _keyword_match(course_title)
-    if kw:
-        return _KEYWORD_FRAMES[kw]
     if not course_lms_id:
         return _DEFAULT_FRAME
     signals = _gather_course_signals(email, course_lms_id, course_title)

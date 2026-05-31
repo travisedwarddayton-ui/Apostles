@@ -36,7 +36,8 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
-from app.homework.deliverable_coach import run_coach, spec_key_for
+from app.homework.deliverable_coach import run_coach
+from app.homework.deliverable_spec import coaching_spec_for
 from app.homework.doc_graph import run_turn
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
@@ -522,8 +523,13 @@ async def mold_doc(doc_id: str, request: Request):
     # don't seed the generic section skeleton.
     deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
     ct = _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"])
-    coach_spec = spec_key_for(deliverable, ct)
-    framework["coach_spec"] = coach_spec or ""
+    # Derive the coaching spec from the deliverable + course (parameterised,
+    # cached) — no hardcoded per-deliverable routing.  Stores the full spec so
+    # chat turns reuse it; None means "not coach-worthy → draft it".
+    coach_spec = await coaching_spec_for(
+        email=email, deliverable_type=deliverable,
+        course_lms_id=doc["course_lms_id"], course_title=ct)
+    framework["coach_spec"] = coach_spec or None
     if coach_spec:
         skeleton = []
 
@@ -614,15 +620,19 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     # and stored on the framework; fall back to re-deriving it.
     framework = doc.get("framework") or {}
     deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
-    spec_key = framework.get("coach_spec")
-    if spec_key is None:
-        spec_key = spec_key_for(deliverable,
-                                _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"]))
+    coach_spec = framework.get("coach_spec")
+    # Legacy docs stored a string key; derive a fresh spec for those.  Docs
+    # molded before a spec existed (None) get one derived on first chat.
+    if coach_spec is None or isinstance(coach_spec, str):
+        ct = _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"])
+        coach_spec = await coaching_spec_for(
+            email=email, deliverable_type=deliverable,
+            course_lms_id=doc["course_lms_id"], course_title=ct)
     coach_state_out = None
 
-    if spec_key and not body.suppress_commit:
+    if isinstance(coach_spec, dict) and not body.suppress_commit:
         result = await run_coach(
-            spec_key=spec_key, email=email, message=message, history=history,
+            spec=coach_spec, email=email, message=message, history=history,
             coach_state=doc.get("coach"),
             assignment_lms_id=doc["assignment_lms_id"],
             course_lms_id=doc["course_lms_id"])
