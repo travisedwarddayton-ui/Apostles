@@ -161,6 +161,22 @@ async def pull_from_agents(state: CourseSyncState) -> dict[str, Any]:
         "quizzes": data.get("quizzes_count", 0),
         "calendar_events": data.get("calendar_events_count", 0),
     }
+    # The agent always responds 200 with success:true even when the student's
+    # LMS session has died — the failure lives in outcome.kind.  Surface it as
+    # a real error instead of silently reporting an all-zero sync, so the
+    # pipeline (and the UI) can tell the student to reconnect rather than show a
+    # re-sync button that can never succeed.
+    outcome = data.get("outcome") or {}
+    kind = outcome.get("kind")
+    if kind in ("session_expired", "session_invalid", "not_authenticated"):
+        return {
+            "agents_outcome": summary | {"session_expired": True},
+            "errors": _err("pull_from_agents", "SESSION_EXPIRED",
+                           "LMS session expired — student must reconnect "
+                           "their account before new content can sync."),
+            "trace": _trace("pull_from_agents",
+                            f"LMS session expired (outcome.kind={kind})"),
+        }
     return {
         "agents_outcome": summary,
         "trace": _trace("pull_from_agents",

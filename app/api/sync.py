@@ -48,6 +48,42 @@ def _student_email(request: Request) -> str:
     return email
 
 
+def _lms_session_expired(graph) -> bool:
+    """True if the Brightspace portal session is past its expiry (or already
+    flagged dead).  A live sync only ever fails *silently* with all-zero counts
+    when the session has lapsed, so the status endpoint checks the stored
+    PortalSession directly — otherwise the dashboard shows a re-sync button
+    that can never succeed instead of a 'reconnect' prompt."""
+    try:
+        res = graph.query(
+            """
+            MATCH (p:PortalSession)
+            WHERE toLower(coalesce(p.portal_name,'')) CONTAINS 'brightspace'
+               OR toLower(coalesce(p.portal_name,'')) CONTAINS 'd2l'
+            RETURN p.status AS status, p.expires_at AS expires_at
+            """)
+    except Exception:
+        return False
+    rows = res.result_set or []
+    if not rows:
+        return False
+    now = datetime.now(timezone.utc)
+    for status, expires_at in rows:
+        if (status or "").lower() in ("session_expired", "session_invalid",
+                                      "expired", "invalid"):
+            return True
+        if expires_at:
+            try:
+                exp = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                if exp <= now:
+                    return True
+            except (ValueError, TypeError):
+                continue
+    return False
+
+
 async def _run_full_sync(email: str) -> None:
     """The post-auth course-graph + content-extractor + study-coach
     follow-up flow, run on demand. Logs and writes Student.last_sync_at
@@ -254,9 +290,18 @@ async def sync_status(request: Request):
     except Exception as e:
         logger.exception("sync_status: %s", e)
         return {"student_email": email, "status": "unknown"}
+    # A dead LMS session beats any cached sync status: there is no point
+    # showing "last synced 2h ago" when nothing can sync until the student
+    # reconnects.  Surface it so the dashboard prompts re-authentication.
+    if _lms_session_expired(graph) and (
+            not res.result_set or res.result_set[0][2] != "running"):
+        return {"student_email": email, "status": "session_expired"}
     if not res.result_set:
         return {"student_email": email, "status": "never"}
     finished_at, started_at, status, summary = res.result_set[0]
+    if status == "session_expired":
+        return {"student_email": email, "status": "session_expired",
+                "started_at": started_at, "finished_at": finished_at}
     return {
         "student_email": email,
         "status": status or "unknown",

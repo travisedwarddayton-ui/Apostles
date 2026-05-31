@@ -6176,7 +6176,15 @@
         btn?.classList.add('running');
         if (txt) txt.textContent = 'sync in progress…';
       } else if (d.status === 'session_expired'){
+        // A re-sync can never succeed against a dead session — send the
+        // click straight to re-authentication instead of a doomed sync.
         if (txt) txt.textContent = 'lms session expired · click to re-authenticate';
+        if (btn){
+          btn.classList.add('session-expired');
+          const reauth = (e) => { e.preventDefault(); e.stopImmediatePropagation();
+                                  window.location.href = '/auth/login'; };
+          btn.addEventListener('click', reauth, {capture: true, once: true});
+        }
       } else if (d.status === 'ok' && d.finished_at){
         // Show relative-time so the user knows freshness.
         const dt = new Date(d.finished_at);
@@ -6458,10 +6466,26 @@
       // sync produced.
       const resyncBtn = view.querySelector('#ces-resync');
       if (resyncBtn){
+        // If the LMS session is dead, surface that up front: a re-sync can
+        // never pull new content until the student re-authenticates.
+        fetch('/api/sync/courses', {credentials: 'same-origin'})
+          .then(r => r.ok ? r.json() : null)
+          .then(d => { if (d && d.status === 'session_expired'){
+            resyncBtn.textContent = '⚠ reconnect your account to load content';
+            resyncBtn.classList.add('session-expired');
+          }}).catch(() => {});
         resyncBtn.addEventListener('click', async () => {
           if (resyncBtn.disabled) return;
+          // Re-check session at click time — route to re-auth if expired.
+          try {
+            const sr = await fetch('/api/sync/courses', {credentials: 'same-origin'});
+            const sd = sr.ok ? await sr.json() : null;
+            if (sd && sd.status === 'session_expired'){
+              window.location.href = '/auth/login';
+              return;
+            }
+          } catch {}
           resyncBtn.disabled = true;
-          const originalText = resyncBtn.textContent;
           resyncBtn.textContent = '… queueing';
           try {
             // course_sync_graph is the canonical idempotent pipeline:
