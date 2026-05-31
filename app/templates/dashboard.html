@@ -2587,7 +2587,7 @@
   /* THE fix: a generic ".agent" card style (gradient box + border + padding)
      elsewhere in the app was boxing every chat agent message. Neutralise it
      on chat messages so they render as plain text. */
-  .chat-msg.agent, .chat-msg.user{
+  .chat-msg.cm-agent, .chat-msg.cm-user{
     background: none !important; border: 0 !important; padding: 0 !important;
     border-radius: 0 !important; box-shadow: none !important;
   }
@@ -2599,7 +2599,7 @@
   .chat-msg .ch-from{
     font-size: 11px; color: var(--muted); font-weight: 600;
   }
-  .chat-msg.user .ch-from{ color: var(--accent); }
+  .chat-msg.cm-user .ch-from{ color: var(--accent); }
   /* plain text for BOTH roles — no bubbles, no grey fill (basic state).
      The sender label is the only distinction; text always wraps to the
      full width of the panel and grows with the payload. */
@@ -2608,25 +2608,25 @@
     color: var(--fg); background: transparent; border: 0; padding: 0;
     width: 100%; max-width: 100%; min-width: 0; overflow-wrap: anywhere;
   }
-  .chat-msg.agent .ch-bubble p{ margin: 0 0 10px 0; }
-  .chat-msg.agent .ch-bubble p:first-child{ margin-top: 0; }
-  .chat-msg.agent .ch-bubble p:last-child{ margin-bottom: 0; }
-  .chat-msg.agent .ch-bubble b,
-  .chat-msg.agent .ch-bubble strong{ font-weight: 700; }
-  .chat-msg.agent .ch-bubble em{ font-style: italic; }
-  .chat-msg.agent .ch-bubble .ch-list{ margin: 4px 0 10px 0; padding-left: 20px; }
-  .chat-msg.agent .ch-bubble .ch-list li{ margin: 3px 0; }
-  .chat-msg.agent .ch-bubble code{
+  .chat-msg.cm-agent .ch-bubble p{ margin: 0 0 10px 0; }
+  .chat-msg.cm-agent .ch-bubble p:first-child{ margin-top: 0; }
+  .chat-msg.cm-agent .ch-bubble p:last-child{ margin-bottom: 0; }
+  .chat-msg.cm-agent .ch-bubble b,
+  .chat-msg.cm-agent .ch-bubble strong{ font-weight: 700; }
+  .chat-msg.cm-agent .ch-bubble em{ font-style: italic; }
+  .chat-msg.cm-agent .ch-bubble .ch-list{ margin: 4px 0 10px 0; padding-left: 20px; }
+  .chat-msg.cm-agent .ch-bubble .ch-list li{ margin: 3px 0; }
+  .chat-msg.cm-agent .ch-bubble code{
     font-family: var(--mono); font-size: 0.9em; padding: 0 4px;
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 3px;
   }
-  .chat-msg.agent .ch-bubble .ch-code{
+  .chat-msg.cm-agent .ch-bubble .ch-code{
     margin: 8px 0; padding: 10px 12px; background: var(--panel-2);
     border: 1px solid var(--line); border-radius: 4px; overflow-x: auto;
     font-size: 12.5px; line-height: 1.5;
   }
-  .chat-msg.agent .ch-bubble .ch-code code{ background: transparent; border: none; padding: 0; }
-  .chat-msg.agent .ch-bubble .pdf-quote{
+  .chat-msg.cm-agent .ch-bubble .ch-code code{ background: transparent; border: none; padding: 0; }
+  .chat-msg.cm-agent .ch-bubble .pdf-quote{
     display: block; border-left: 3px solid var(--line); padding: 4px 10px;
     margin: 8px 0; font-style: italic; color: var(--fg);
   }
@@ -4902,7 +4902,7 @@
       ? `<div class="ch-charts">${charts.map(renderChartCard).join('')}</div>`
       : '';
     return `
-      <div class="chat-msg ${role}">
+      <div class="chat-msg cm-${role}">
         <div class="ch-from">${esc(fromLabel)}</div>
         <div class="ch-bubble">${html}${chartsHtml}</div>
         ${cites ? `<div class="citations">${cites}</div>` : ''}
@@ -5797,7 +5797,7 @@
     if (!charts.length) return;
     const body = document.getElementById(bodyId);
     if (!body) return;
-    const firstAgent = body.querySelector('.chat-msg.agent .ch-bubble');
+    const firstAgent = body.querySelector('.chat-msg.cm-agent .ch-bubble');
     if (!firstAgent || firstAgent.querySelector('.ch-charts')) return;
     firstAgent.insertAdjacentHTML('beforeend',
       `<div class="ch-charts">${charts.map(renderChartCard).join('')}</div>`);
@@ -6738,7 +6738,7 @@
     bodyEl.insertAdjacentHTML('beforeend', chatBubbleHtml('user', `you · ${nowHM()}`, esc(question), []));
     const pendingId = 'pending-' + Date.now();
     bodyEl.insertAdjacentHTML('beforeend',
-      `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
+      `<div class="chat-msg cm-agent" id="${pendingId}"><div class="ch-from">thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
     requestAnimationFrame(() => { bodyEl.scrollTop = bodyEl.scrollHeight; });
 
     // Resolve per-surface rolling history; backend slices last 6 turns.
@@ -8208,7 +8208,7 @@
         ? `<div class="ch-charts">${charts.map(renderChartCard).join('')}</div>`
         : '';
       return `
-        <div class="chat-msg ${role}">
+        <div class="chat-msg cm-${role}">
           <div class="ch-from">${esc(fromLabel)}</div>
           <div class="ch-bubble">${html}${chartsHtml}</div>
           ${cites ? `<div class="citations">${cites}</div>` : ''}
@@ -8222,7 +8222,7 @@
         chatBubbleHtml('user', `you · ${nowHMSyl()}`, esc(question), []));
       const pendingId = 'syl-pending-' + Date.now();
       chatBody.insertAdjacentHTML('beforeend',
-        `<div class="chat-msg agent" id="${pendingId}"><div class="ch-from">${esc(code.toLowerCase())} · thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
+        `<div class="chat-msg cm-agent" id="${pendingId}"><div class="ch-from">${esc(code.toLowerCase())} · thinking</div><div class="ch-bubble"><span class="blink">…</span></div></div>`);
       requestAnimationFrame(() => { chatBody.scrollTop = chatBody.scrollHeight; });
       activeHistory.push({role:'user', content:question});
       try {
