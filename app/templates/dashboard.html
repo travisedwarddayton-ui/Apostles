@@ -7041,8 +7041,6 @@
     const qHtml = (fw.open_questions || []).map(q => `<li>${esc(q)}</li>`).join('');
     host.innerHTML = `
       <div class="hwd-fw-head">
-        <span class="hwd-fw-tag">// framework</span>
-        <span class="hwd-fw-deliv">${esc(deliv)}</span>
         <span class="hwd-fw-toggle">collapse &#9662;</span>
       </div>
       <div class="hwd-fw-body">
