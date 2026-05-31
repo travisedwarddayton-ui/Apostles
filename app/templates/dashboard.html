@@ -2584,6 +2584,13 @@
     display: flex; flex-direction: column; gap: 3px;
     max-width: 100%; min-width: 0; margin-bottom: 10px;
   }
+  /* THE fix: a generic ".agent" card style (gradient box + border + padding)
+     elsewhere in the app was boxing every chat agent message. Neutralise it
+     on chat messages so they render as plain text. */
+  .chat-msg.agent, .chat-msg.user{
+    background: none !important; border: 0 !important; padding: 0 !important;
+    border-radius: 0 !important; box-shadow: none !important;
+  }
   /* keep the scrollbar visible (macOS hides it otherwise) */
   .chat-body::-webkit-scrollbar{ width: 10px; }
   .chat-body::-webkit-scrollbar-thumb{ background: var(--line); border-radius: 4px; }
