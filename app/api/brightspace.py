@@ -638,11 +638,12 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         raise HTTPException(404, "Course not found")
     title, code = course_row[0]
 
-    # Adaptive course-tutor graph (Song Analysis): maintains a persistent
-    # learner model, surfaces grounded facts, and names what to work on.
-    # Other courses keep the flat RAG path below.
-    from app.learning.course_tutor_graph import is_tutor_course, run_learning_turn
-    if is_tutor_course(title):
+    # Adaptive course-tutor graph: maintains a persistent learner model,
+    # surfaces grounded facts, and names what to work on.  Enabled for any
+    # course with enough indexed substance (chunks + concepts); thinner
+    # courses keep the flat RAG path below.
+    from app.learning.course_tutor_graph import tutor_ready, run_learning_turn
+    if tutor_ready(student_email, lms_id):
         try:
             res = await run_learning_turn(
                 email=student_email, course_lms_id=lms_id,

@@ -76,19 +76,57 @@ _FRAMES: dict[str, dict] = {
             "performer DO with it?'."
         ),
     },
+    "writing": {
+        "persona": (
+            "a writing tutor for a college inquiry/composition course. You "
+            "coach argument, evidence, structure, and revision — never "
+            "writing the student's paper for them, but sharpening their "
+            "thinking and their prose."
+        ),
+        "deliverables": ["the next essay / writing project", "the revision"],
+        "stance": (
+            "Always push from 'what are you claiming?' to 'what's your "
+            "evidence?' to 'why does it matter?'. Diagnose the argument, "
+            "not just the grammar."
+        ),
+    },
+    "music_theory": {
+        "persona": (
+            "a music-theory tutor. You teach fundamentals — notation, "
+            "intervals, scales, key signatures, rhythm, harmony — concretely, "
+            "with worked examples, and you check understanding by having the "
+            "student do the next step themselves."
+        ),
+        "deliverables": ["the next problem set / ear-training drill", "the exam"],
+        "stance": (
+            "Theory sticks through doing. Prefer 'try this one' over 'here's "
+            "the rule'. Catch and correct wrong notes/intervals immediately."
+        ),
+    },
     # Generic fallback frame for any other course routed through this graph.
     "_default": {
-        "persona": "a course tutor who teaches from this course's own materials.",
+        "persona": (
+            "a course tutor who teaches strictly from this course's own "
+            "materials. You explain at the right level, check understanding, "
+            "and connect ideas to what the student is graded on."
+        ),
         "deliverables": ["the upcoming graded work"],
-        "stance": "Ground every claim in the course material and move the student forward.",
+        "stance": (
+            "Ground every claim in the course material, name what the student "
+            "doesn't yet have solid, and always end with one forward step."
+        ),
     },
 }
 
 
 def frame_for(course_title: str) -> dict:
     t = (course_title or "").lower()
-    if "song analysis" in t or "song" in t and "analysis" in t:
+    if "song analysis" in t or ("song" in t and "analysis" in t):
         return _FRAMES["song_analysis"]
+    if "writing" in t or "inquiry" in t or "expos" in t or "composition" in t:
+        return _FRAMES["writing"]
+    if "music fundamentals" in t or "music theory" in t or "musicianship" in t:
+        return _FRAMES["music_theory"]
     return _FRAMES["_default"]
 
 
@@ -542,8 +580,32 @@ async def run_learning_turn(*, email: str, course_lms_id: str,
     }
 
 
+def tutor_ready(email: str, course_lms_id: str,
+                *, min_chunks: int = 5, min_concepts: int = 3) -> bool:
+    """Whether this course has enough indexed substance for the adaptive
+    tutor to add value over the flat RAG.  Needs chunks (so it can surface
+    grounded facts) AND a concept map (so the learner model has something to
+    track).  Courses below the bar keep the flat course-RAG path, which also
+    handles announcement/grade/assignment-only courses gracefully."""
+    try:
+        g = get_student_graph(email)
+        rows = g.query(
+            "MATCH (c:LMSCourse {lms_id:$cid}) "
+            "OPTIONAL MATCH (c)-[*1..4]->(ch:LMSChunk) "
+            "WITH c, count(DISTINCT ch) AS chunks "
+            "OPTIONAL MATCH (c)-[:COVERS]->(k:LMSConcept) "
+            "RETURN chunks, count(DISTINCT k) AS concepts",
+            {"cid": course_lms_id}).result_set or []
+    except Exception as e:
+        logger.warning("tutor_ready check failed: %s", e)
+        return False
+    if not rows:
+        return False
+    chunks, concepts = int(rows[0][0] or 0), int(rows[0][1] or 0)
+    return chunks >= min_chunks and concepts >= min_concepts
+
+
+# Back-compat alias (title-only) — kept so older imports don't break.
 def is_tutor_course(course_title: str) -> bool:
-    """Whether this course should be served by the adaptive tutor graph
-    instead of the flat course RAG.  Scoped to Song Analysis for now."""
     t = (course_title or "").lower()
     return "song analysis" in t or ("song" in t and "analysis" in t)
