@@ -730,8 +730,7 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         email = _student_email(request)
         ann_n = grade_n = upcoming_n = 0
         try:
-            from app.neo4j_driver import get_student_graph
-            g_ = get_student_graph(email)
+            g_ = get_student_graph(email)  # module-level import (see top of file)
             r1 = g_.query(
                 "MATCH (c:LMSCourse {lms_id:$cid})"
                 "-[:HAS_ANNOUNCEMENT]->(a) RETURN count(a)",
