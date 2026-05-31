@@ -2635,6 +2635,22 @@
     font-size: 11px; color: var(--accent); cursor: pointer;
     text-decoration: underline; text-underline-offset: 2px;
   }
+  /* Tutor "work on" strip — the learner-model focus areas, made glanceable */
+  .focus-strip{
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line);
+  }
+  .focus-strip .focus-label{
+    font-size: 10px; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--muted); margin-right: 2px;
+  }
+  .focus-strip .focus-chip{
+    font-size: 11px; color: var(--accent); cursor: default;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    border-radius: 999px; padding: 1px 9px;
+  }
+  .focus-strip .focus-meta{ font-size: 10px; color: var(--muted); margin-left: 4px; }
   .chat-msg .cite:hover{ opacity: 0.75; }
 
   /* Inline chart cards inside chat bubbles — graphics + illustrations
@@ -6812,7 +6828,19 @@
 
       const pending = bodyEl.querySelector('#' + pendingId);
       if (pending){
-        const ansHtml = renderAgentMarkdown(d.answer || '');
+        let ansHtml = renderAgentMarkdown(d.answer || '');
+        // Adaptive-tutor courses return the learner model's focus areas —
+        // surface "what to work on" as a glanceable chip strip under the
+        // reply (not just the inline line the tutor writes in prose).
+        if (Array.isArray(d.focus_areas) && d.focus_areas.length){
+          const chips = d.focus_areas.slice(0, 4).map(f =>
+            `<span class="focus-chip" title="${esc(f.why || '')}">${esc(f.concept || '')}</span>`
+          ).join('');
+          const eng = (d.learner || {}).concepts_engaged;
+          const meta = (eng != null)
+            ? `<span class="focus-meta">${eng} concept${eng === 1 ? '' : 's'} engaged</span>` : '';
+          ansHtml += `<div class="focus-strip"><span class="focus-label">work on</span>${chips}${meta}</div>`;
+        }
         // Informative replies (those grounded in retrieval citations)
         // also carry the surface's contextual charts so every grounded
         // answer lands with visual data context, not just text.
