@@ -36,7 +36,7 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
-from app.homework.circumstance_graph import run_coach
+from app.homework.deliverable_coach import run_coach, spec_key_for
 from app.homework.doc_graph import run_turn
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
@@ -56,6 +56,29 @@ def _student_email(request: Request) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _course_title(email: str, assignment_lms_id: str | None,
+                  course_lms_id: str | None) -> str:
+    """Title/code of the course a doc belongs to — used to route a deliverable
+    to its coaching spec."""
+    # The graph is per-student, so match by lms_id only (course nodes don't
+    # reliably carry student_email).
+    g = get_student_graph(email)
+    if assignment_lms_id:
+        row = first_dict(g.query(
+            "MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$a}) "
+            "RETURN c.title AS t, c.code AS code LIMIT 1",
+            {"a": assignment_lms_id}))
+        if row and (row.get("t") or row.get("code")):
+            return row.get("t") or row.get("code") or ""
+    if course_lms_id:
+        row = first_dict(g.query(
+            "MATCH (c:LMSCourse {lms_id:$cid}) RETURN c.title AS t, c.code AS code",
+            {"cid": course_lms_id}))
+        if row:
+            return row.get("t") or row.get("code") or ""
+    return ""
 
 
 def _src_key(s: dict) -> tuple:
@@ -484,10 +507,14 @@ async def mold_doc(doc_id: str, request: Request):
     skeleton = result["skeleton_blocks"]
     opening = result["opening_message"]
 
-    # A Circumstance Report is built by coaching (the report fills the doc when
-    # assembled), so don't seed the generic section skeleton for it.
+    # Route deliverables that are best BUILT WITH the student to a coaching
+    # spec. Coached deliverables are filled when the student assembles them, so
+    # don't seed the generic section skeleton.
     deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
-    if "circumstance" in (deliverable or "").lower():
+    ct = _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"])
+    coach_spec = spec_key_for(deliverable, ct)
+    framework["coach_spec"] = coach_spec or ""
+    if coach_spec:
         skeleton = []
 
     graph = get_student_graph(email)
@@ -572,16 +599,20 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     history = doc["chat"]
     doc_sources = doc.get("sources") or []
 
-    # Specialised deliverables get their own coaching graph. A Circumstance
-    # Report (NYU Vocal Performance) is built by COACHING the singer to
-    # discover the song's dramatic circumstances, not by drafting for them.
-    deliverable = ((doc.get("framework") or {}).get("deliverable") or {}).get("deliverable_type", "")
-    use_coach = "circumstance" in (deliverable or "").lower() and not body.suppress_commit
+    # Specialised deliverables get their own coaching graph (built WITH the
+    # student rather than drafted for them). The spec is chosen at mold time
+    # and stored on the framework; fall back to re-deriving it.
+    framework = doc.get("framework") or {}
+    deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
+    spec_key = framework.get("coach_spec")
+    if spec_key is None:
+        spec_key = spec_key_for(deliverable,
+                                _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"]))
     coach_state_out = None
 
-    if use_coach:
+    if spec_key and not body.suppress_commit:
         result = await run_coach(
-            email=email, message=message, history=history,
+            spec_key=spec_key, email=email, message=message, history=history,
             coach_state=doc.get("coach"),
             assignment_lms_id=doc["assignment_lms_id"],
             course_lms_id=doc["course_lms_id"])
