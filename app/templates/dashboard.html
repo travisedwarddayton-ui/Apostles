@@ -5762,6 +5762,22 @@
         el.addEventListener('click', () => sendChat('week', '', el.textContent.trim(), wBody));
       });
     }
+    // This week (reports view) — was never wired, so its chat did nothing.
+    const rForm = document.getElementById('reports-chat-form');
+    const rBody = document.getElementById('reports-chat-body');
+    if (rForm && !rForm.dataset.wired){
+      rForm.dataset.wired = '1';
+      rForm.addEventListener('submit', e => {
+        e.preventDefault();
+        const inp = document.getElementById('reports-chat-input');
+        const q = inp.value.trim(); if (!q) return;
+        inp.value = '';
+        sendChat('reports', '', q, rBody);
+      });
+      document.querySelectorAll('[data-reports-cs]').forEach(el => {
+        el.addEventListener('click', () => sendChat('reports', '', el.textContent.trim(), rBody));
+      });
+    }
   }
 
   // ─────────── Contextual mini-charts (1-2 SVG charts per surface) ───────────
@@ -6635,7 +6651,7 @@
   window.dio.chatHistory = window.dio.chatHistory || {};
 
   function _threadKey(kind, id){
-    return (kind === 'today' || kind === 'week') ? kind : `${kind}:${id}`;
+    return (kind === 'today' || kind === 'week' || kind === 'reports') ? kind : `${kind}:${id}`;
   }
 
   // Static-HTML chat bodies (today / week / reports) have known IDs;
@@ -6643,8 +6659,9 @@
   // data-thread-key by the loader since the lmsId / name-key isn't
   // in the ID.
   function _threadKeyFromId(elId){
-    if (elId === 'today-chat-body') return 'today';
-    if (elId === 'week-chat-body')  return 'week';
+    if (elId === 'today-chat-body')   return 'today';
+    if (elId === 'week-chat-body')    return 'week';
+    if (elId === 'reports-chat-body') return 'reports';
     return null;
   }
 
@@ -6728,6 +6745,7 @@
       kind === 'syllabus' ? `/api/syllabus/${encodeURIComponent(id)}/chat` :
       kind === 'today'    ? `/api/today/chat` :
       kind === 'week'     ? `/api/today/chat` :  // broadest retrieval — same backing endpoint
+      kind === 'reports'  ? `/api/today/chat` :  // "this week" — term-wide retrieval
       null
     );
     if (!url){
