@@ -171,8 +171,12 @@ async def gather_node(state: InitState) -> dict:
         sig["course_title"] = course_title
         sig["mastery"] = mastery
 
-    else:  # today
-        sig["deadlines"] = _next_deadlines(g, None, horizon_days=7.0, limit=4)
+    elif surface == "homework":
+        sig.update(_gather_homework(g, state["scope_id"]))
+
+    else:  # today | reports — both cross-course + time-oriented
+        horizon = 14.0 if surface == "reports" else 7.0
+        sig["deadlines"] = _next_deadlines(g, None, horizon_days=horizon, limit=4)
         # Real anchors so an "orient" opener leads with actual courses, never
         # an invented deadline.
         try:
@@ -181,7 +185,7 @@ async def gather_node(state: InitState) -> dict:
                 "RETURN c.title AS t LIMIT 8").result_set or []
             sig["courses"] = [t for (t,) in crows if t and "wasserman" not in t.lower()][:6]
         except Exception as e:
-            logger.debug("today courses pull failed: %s", e)
+            logger.debug("courses pull failed: %s", e)
             sig["courses"] = []
         # weakest concepts across all courses' learner models
         weak_all: list[dict] = []
@@ -199,10 +203,68 @@ async def gather_node(state: InitState) -> dict:
                     if c.get("touched", 0) > 0 and c.get("mastery", 0) <= 1:
                         weak_all.append({"name": n})
         except Exception as e:
-            logger.debug("today weak pull failed: %s", e)
+            logger.debug("weak pull failed: %s", e)
         sig["weak_engaged"] = weak_all[:4]
 
     return {"signals": sig, "trace": [f"gather · {surface} signals"]}
+
+
+def _gather_homework(g, doc_id: str) -> dict:
+    """State of one homework document — enough to lead the student into the
+    right next step (set up the framework, draft a section, resume coaching,
+    or keep going)."""
+    sig: dict[str, Any] = {}
+    try:
+        rows = g.query(
+            "MATCH (d:HomeworkDoc {doc_id:$id}) "
+            "RETURN d.title, d.framework_json, d.blocks_json, d.commits_json, "
+            "d.coach_json, d.assignment_lms_id, d.deliverable_type LIMIT 1",
+            {"id": doc_id}).result_set or []
+    except Exception as e:
+        logger.debug("homework gather failed: %s", e)
+        rows = []
+    if not rows:
+        return sig
+    title, fw_j, blk_j, com_j, coach_j, aid, deliverable = rows[0]
+    framework = _safe_json(fw_j) or None
+    blocks = _safe_json(blk_j) or []
+    commits = _safe_json(com_j) or []
+    coach = _safe_json(coach_j) or None
+    sig["doc_title"] = title or "Untitled document"
+    sig["deliverable"] = deliverable or (framework or {}).get("deliverable_type") or ""
+    sig["has_framework"] = bool(framework)
+    sig["block_count"] = len(blocks)
+    sig["section_count"] = sum(1 for b in blocks if (b.get("type") == "heading"))
+    sig["commit_count"] = len(commits)
+    sig["coach_spec"] = (framework or {}).get("coach_spec") or "" if framework else ""
+    sig["coach_started"] = bool(coach and (coach.get("dimensions") or coach.get("turns")))
+    if framework:
+        secs = framework.get("sections") or framework.get("skeleton") or []
+        sig["framework_sections"] = [s.get("title") or s.get("name") for s in secs
+                                     if isinstance(s, dict)][:6]
+    if aid:
+        try:
+            ar = g.query(
+                "MATCH (a:LMSAssignment {lms_id:$a}) "
+                "OPTIONAL MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a) "
+                "RETURN a.title, coalesce(a.due_at,a.due_date), c.title LIMIT 1",
+                {"a": aid}).result_set or []
+            if ar:
+                sig["assignment_title"] = ar[0][0]
+                d = _days_until(ar[0][1])
+                if d is not None and d >= 0:
+                    sig["due_in_days"] = round(d, 1)
+                sig["course_title"] = ar[0][2] or ""
+        except Exception as e:
+            logger.debug("homework assignment pull failed: %s", e)
+    return sig
+
+
+def _safe_json(s):
+    try:
+        return json.loads(s) if s else None
+    except (TypeError, json.JSONDecodeError):
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +301,33 @@ def _decide(state: InitState) -> tuple[str, str]:
         if m == "solid":
             return "stretch_concept", sig.get("concept_name", "")
         return "orient_concept", sig.get("concept_name", "")
+
+    if surface == "homework":
+        # 1) a coached deliverable not yet started → start the coaching
+        if sig.get("coach_spec") and not sig.get("coach_started"):
+            return "start_coaching", sig.get("deliverable") or sig.get("doc_title", "")
+        # 2) a coached deliverable in progress → resume it
+        if sig.get("coach_spec"):
+            return "resume_coaching", sig.get("deliverable") or sig.get("doc_title", "")
+        # 3) real writing already underway → keep going
+        if sig.get("commit_count", 0) > 0 or sig.get("section_count", 0) > 0:
+            return "continue_doc", sig.get("doc_title", "")
+        # 4) framework built, nothing drafted → start drafting
+        if sig.get("has_framework"):
+            return "start_drafting", sig.get("doc_title", "")
+        # 5) blank doc with no assignment → ask what we're writing
+        if not sig.get("assignment_title"):
+            return "blank_doc", ""
+        # 6) assignment tied but not yet molded → orient to it
+        return "orient_doc", sig.get("assignment_title", "")
+
+    if surface == "reports":
+        dls = sig.get("deadlines") or []
+        if dls:
+            return "deadline_week", dls[0]["title"]
+        if sig.get("weak_engaged"):
+            return "shore_up_week", sig["weak_engaged"][0]["name"]
+        return "orient_week", ""
 
     # today
     dls = sig.get("deadlines") or []
@@ -303,7 +392,7 @@ async def run_initiative(*, email: str, surface: str,
 
     Returns {message, quick_replies, move}.  message is "" when there is
     nothing worth leading with (caller then shows no opener)."""
-    if surface not in ("course", "concept", "today"):
+    if surface not in ("course", "concept", "today", "reports", "homework"):
         return {"message": "", "quick_replies": [], "move": "none"}
     out = await _graph().ainvoke({
         "email": email, "surface": surface,

@@ -29,6 +29,9 @@ from app.qwen import QwenError, chat_json
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "initiative_opener_cache"
+# Bump when the SYSTEM prompt changes so cached openers don't serve stale
+# prose (the cache key is content-based and otherwise ignores the prompt).
+_PROMPT_VERSION = "v2"
 
 SYSTEM = """/no_think
 You are Dio, a college student's AI study partner. You are speaking FIRST,
@@ -45,12 +48,13 @@ Rules:
   · Ground every claim in the provided signals (a real concept, deliverable,
     deadline, or where they left off).
   · NEVER invent a deadline, due date, assignment, paper, page count, grade,
-    score, or any fact that is not explicitly in the signals. Numbers in the
-    signals are NOT grades or points unless labelled as such — do not call a
-    concept's weight "points". If the signals are sparse, lead by offering
+    score, section/part name, or any fact that is not explicitly in the
+    signals. Numbers in the signals are NOT grades or points unless labelled
+    as such — do not call a concept's weight "points". If no section names are
+    given, do not name sections. If the signals are sparse, lead by offering
     concrete options built only from the names that ARE given (course /
-    concept titles), or invite the student to pick a focus — do not fabricate
-    urgency.
+    concept / deliverable titles), or invite the student to pick a focus — do
+    not fabricate urgency or structure.
   · Name things concretely (the real concept / assignment / course title),
     never raw enrollment codes.
   · End by leading: a question or a "want to..." that proposes the next move.
@@ -106,7 +110,8 @@ async def synthesize_opener(*, student_email: str, surface: str, move: str,
 
     The cache key includes surface + move + signals, so the opener only
     re-synthesises when the student's state actually drifts."""
-    payload = {"surface": surface, "move": move, "signals": signals}
+    payload = {"v": _PROMPT_VERSION, "surface": surface,
+               "move": move, "signals": signals}
     h = _content_hash(payload)
     cached = await _load_cached(student_email, h)
     if cached:
@@ -121,7 +126,7 @@ async def synthesize_opener(*, student_email: str, surface: str, move: str,
     try:
         b = await chat_json([{"role": "system", "content": SYSTEM},
                              {"role": "user", "content": user}],
-                            max_tokens=320, temperature=0.4)
+                            max_tokens=420, temperature=0.4)
     except QwenError as e:
         logger.debug("opener synthesis failed: %s", e)
         return None

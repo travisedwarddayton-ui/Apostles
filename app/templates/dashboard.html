@@ -6802,9 +6802,10 @@
   // bubble plus tappable, leading quick-replies.
   function _initSurfaceFromKey(threadKey){
     if (threadKey === 'today')           return {kind: 'today',   surface: 'today',   id: ''};
+    if (threadKey === 'reports')         return {kind: 'reports', surface: 'reports', id: ''};
     if (threadKey.startsWith('course:'))  return {kind: 'course',  surface: 'course',  id: threadKey.slice(7)};
     if (threadKey.startsWith('concept:')) return {kind: 'concept', surface: 'concept', id: threadKey.slice(8)};
-    return null;  // week / reports / syllabus — no opener (yet)
+    return null;  // week / syllabus — no opener (yet)
   }
 
   async function leadWithInitiative(bodyEl, threadKey){
@@ -7209,6 +7210,39 @@
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
   }
 
+  // Dio leads first on a homework document too — the moment it opens with no
+  // prior conversation, the initiative graph picks the move (start the
+  // coaching / start drafting / keep going) from the doc's real state.
+  async function hwLeadWithInitiative(docId){
+    const body = document.getElementById('hwd-chat-body');
+    if (!body || !docId) return;
+    if (body.querySelector('.hwc-msg')) return;   // don't talk over a conversation
+    body.innerHTML = hwMsg('dio', 'dio',
+      '<span class="init-typing">looking at your document…</span>', 'hw-init-pending');
+    try {
+      const r = await fetch('/api/initiative?surface=homework&id=' + encodeURIComponent(docId),
+        { credentials: 'same-origin' });
+      const d = r.ok ? await r.json() : {};
+      const ph = document.getElementById('hw-init-pending');
+      if (!d || !d.message){ if (ph) ph.remove(); return; }
+      const qr = (d.quick_replies || []).slice(0, 3).map(q =>
+        `<button type="button" class="init-qr">${esc(q)}</button>`).join('');
+      const inner = renderAgentMarkdown(d.message)
+        + (qr ? `<div class="init-qr-row">${qr}</div>` : '');
+      if (ph) ph.outerHTML = hwMsg('dio', 'dio', inner);
+      body.querySelectorAll('.init-qr').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const row = btn.closest('.init-qr-row'); if (row) row.remove();
+          sendHomeworkChat(btn.textContent.trim());
+        });
+      });
+      requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+    } catch (err){
+      const ph = document.getElementById('hw-init-pending');
+      if (ph) ph.remove();
+    }
+  }
+
   async function openHomeworkDoc(opts){
     opts = opts || {};
     const body = document.getElementById('hwd-chat-body');
@@ -7246,6 +7280,8 @@
         const st = await sr.json();
         if (st && st.status === 'running'){ window.dio.hw.drafting = true; hwPollDraft(); }
       } catch (_){}
+      // Dio opens the conversation on this document (only if it's empty).
+      hwLeadWithInitiative(doc.doc_id);
       const input = document.getElementById('hwd-chat-input');
       if (input) input.focus();
     } catch (err){
