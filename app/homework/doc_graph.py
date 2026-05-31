@@ -372,11 +372,28 @@ async def converse_node(state: DocState) -> dict:
         "another question.\n"
         " • Only ask when you genuinely cannot proceed without a decision you "
         "can't reasonably make yourself.\n\n"
-        "Each turn: a SHORT reply — one sentence stating what you did (e.g. "
-        "\"Set the title to 'test'.\" / \"Drafted the intro using 'Strange "
-        "Fruit'.\") — and, whenever the student asked for any change, a staged "
-        "commit (ops and/or content blocks). Set commit to null ONLY for pure "
-        "discussion with no instruction. Never paste essay prose into the reply.\n\n"
+        "Each turn the reply has TWO short parts, both required:\n"
+        " 1. One sentence stating what you did.\n"
+        " 2. One short forward line that LEADS — the single best next move, a "
+        "gap you noticed (a section with no evidence or citation, a claim that "
+        "doesn't tie back, an empty section in the framework), or what's left "
+        "to finish the piece. Make it concrete and grounded in THIS document. "
+        "It is an offer the student can ignore — NOT a permission question for "
+        "what they just asked, NOT a reason to delay or undo it, NOT "
+        "second-guessing their choice.\n"
+        "Full-reply examples (note BOTH parts):\n"
+        "   \"Set the title to 'test'. Want to start the intro, or set up the "
+        "section framework first?\"\n"
+        "   \"Drafted the intro using 'Strange Fruit'. It has no citation yet — "
+        "want me to pull the quote from the reading, or move to the argument?\"\n"
+        "Only drop part 2 for a trivial tweak where there is genuinely nothing "
+        "useful to add next.\n"
+        "Stay obedient: still use their literal values, never argue, never "
+        "override, never ask permission to do the thing they requested. Never "
+        "paste essay prose into the reply.\n"
+        "Whenever the student asked for any change, also stage a commit (ops "
+        "and/or content blocks). Set commit to null ONLY for pure discussion "
+        "with no instruction.\n\n"
         "GROUNDING & CITATIONS — you can cite two kinds of sources:\n"
         " A) COURSE MATERIALS downloaded from the student's portal (listed below "
         "with excerpts + ids). Prefer these. When you use one, quote it directly "
@@ -415,7 +432,11 @@ async def converse_node(state: DocState) -> dict:
         "Only if the student explicitly asks YOU to choose (\"a better title\", "
         "\"suggest one\") may you pick the value yourself.\n\n"
         "Output ONLY a JSON object:\n"
-        '{ "reply": string,\n'
+        '{ "reply": string,            // ONE sentence: what you did\n'
+        '  "next": string,             // REQUIRED: the one short forward line '
+        "(next move / a gap you saw / what's left). Concrete, grounded in this "
+        "doc, ignorable. Empty string ONLY for a trivial tweak with nothing to "
+        'add.\n'
         '  "commit": {\n'
         '     "message": string,            // imperative, <= 12 words, the change\n'
         '     "ops": [ ... ],               // document operations (may be empty)\n'
@@ -437,8 +458,9 @@ async def converse_node(state: DocState) -> dict:
         + f"Current document sections + content:\n{doc_text}\n\n"
         + f"Student says: {state.get('message') or ''}\n\n"
         "Do exactly what they asked (literal values, no pushback, no permission "
-        "questions). Keep the reply to one short sentence; stage the commit that "
-        "carries out their instruction. Return ONLY the JSON object."
+        "questions). Reply tight: one sentence on what you did, then one short "
+        "forward line leading to the next move or naming a gap. Stage the commit "
+        "that carries out their instruction. Return ONLY the JSON object."
     )
 
     messages = [{"role": "system", "content": system}]
@@ -453,6 +475,11 @@ async def converse_node(state: DocState) -> dict:
         bundle = await chat_json(messages, max_tokens=3200, temperature=0.4)
         if isinstance(bundle, dict):
             reply = str(bundle.get("reply") or "").strip()
+            # Obedient-but-leading: append the forward line so the agent always
+            # ends pointing at the next move, never just a silent confirmation.
+            nxt = str(bundle.get("next") or "").strip()
+            if nxt and nxt.lower() not in reply.lower():
+                reply = f"{reply} {nxt}".strip()
             commit = None if state.get("suppress_commit") else bundle.get("commit")
             if isinstance(commit, dict):
                 cblocks = _normalise_blocks(commit.get("blocks"))
