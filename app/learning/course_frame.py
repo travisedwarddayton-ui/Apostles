@@ -26,7 +26,7 @@ from app.qwen import QwenError, chat_json
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "course_frame_cache"
-_PROMPT_VERSION = "v1"
+_PROMPT_VERSION = "v2"  # v2: grounds synthesis in real material excerpts
 
 # No hardcoded per-course frames — every course's frame is synthesised from
 # its own data (see frame_for_course).  _DEFAULT_FRAME is only the
@@ -102,6 +102,13 @@ def _gather_course_signals(email: str, course_lms_id: str,
         sig["assignments"] = dl[:10]
     except Exception:
         sig["assignments"] = []
+    # A few excerpts of the actual material so the frame captures what the
+    # course really sounds like (its lens), not just concept labels.
+    try:
+        from app.homework.retrieval import course_excerpts
+        sig["excerpts"] = course_excerpts(email=email, course_lms_id=course_lms_id, k=5)
+    except Exception:
+        sig["excerpts"] = []
     return sig
 
 
@@ -123,11 +130,17 @@ No reasoning, no code fences."""
 
 
 async def _synthesize_frame(course_title: str, signals: dict) -> dict | None:
+    excerpts = signals.get("excerpts") or []
+    excerpt_block = ("\nExcerpts from the actual course material (the real lens "
+                     "/ voice of this course):\n" + "\n".join(f"- {e}" for e in excerpts)
+                     if excerpts else "")
     user = (
         f"Course: {course_title}\n"
         f"Key concepts it covers: {', '.join(signals.get('concepts') or []) or '(none indexed)'}\n"
-        f"Its assignments: {', '.join(signals.get('assignments') or []) or '(none)'}\n\n"
-        "Write the frame. Return ONLY the JSON."
+        f"Its assignments: {', '.join(signals.get('assignments') or []) or '(none)'}\n"
+        f"{excerpt_block}\n\n"
+        "Write the frame, grounded in what the material above actually shows "
+        "this course is about. Return ONLY the JSON."
     )
     try:
         b = await chat_json([{"role": "system", "content": _SYNTH_SYSTEM},

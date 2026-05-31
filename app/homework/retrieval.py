@@ -86,6 +86,31 @@ def _all_chunks(*, email: str) -> list[dict]:
     ))
 
 
+def course_excerpts(*, email: str, course_lms_id: str,
+                    k: int = 5, max_chars: int = 260) -> list[str]:
+    """A few short, DIVERSE excerpts of the course's real material — one per
+    distinct material — so frame/spec synthesis is grounded in what the course
+    actually sounds like, not just its concept labels.  Returns labelled
+    strings ("[material] excerpt…")."""
+    if not course_lms_id:
+        return []
+    try:
+        chunks = _course_chunks(email=email, course_lms_id=course_lms_id)
+    except Exception:
+        return []
+    out, seen = [], set()
+    for ch in chunks:
+        title = (ch.get("material_title") or "").strip()
+        text = " ".join((ch.get("text") or "").split())
+        if len(text) < 80 or title in seen:
+            continue
+        seen.add(title)
+        out.append(f"[{title or 'material'}] {text[:max_chars]}")
+        if len(out) >= k:
+            break
+    return out
+
+
 async def ground(
     *,
     email: str,

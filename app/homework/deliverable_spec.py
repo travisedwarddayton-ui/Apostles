@@ -172,19 +172,31 @@ async def coaching_spec_for(*, email: str, deliverable_type: str,
     if not deliverable_type:
         return None
     concepts = _course_concepts(email, course_lms_id or "")
+    excerpts = []
+    if course_lms_id:
+        try:
+            from app.homework.retrieval import course_excerpts
+            excerpts = course_excerpts(email=email, course_lms_id=course_lms_id, k=4)
+        except Exception:
+            excerpts = []
     key_payload = {"v": _PROMPT_VERSION, "cid": course_lms_id or "",
                    "deliverable": deliverable_type.lower(),
-                   "concepts": concepts}
+                   "concepts": concepts, "excerpts": excerpts}
     key = f"{course_lms_id or 'nocourse'}:{_content_hash(key_payload)}"
     cached = await _load_cached(key)
     if cached is not None:
         return cached.get("spec") if cached.get("coach") else None
 
+    excerpt_block = ("\nExcerpts from the real course material (its actual "
+                     "voice/lens):\n" + "\n".join(f"- {e}" for e in excerpts)
+                     if excerpts else "")
     user = (
         f"Course: {course_title or '(unknown)'}\n"
         f"Deliverable type: {deliverable_type}\n"
-        f"Course concepts: {', '.join(concepts) or '(none indexed)'}\n\n"
+        f"Course concepts: {', '.join(concepts) or '(none indexed)'}\n"
+        f"{excerpt_block}\n\n"
         f"Examples of good coach specs (shape only):\n{json.dumps(_EXEMPLARS)}\n\n"
+        "Ground the spec in what the material above shows the course is about. "
         "Return ONLY the JSON object."
     )
     result = {"coach": False, "spec": None}
