@@ -36,7 +36,7 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
-from app.homework.compose_graph import run_compose_turn
+from app.homework.scholarly_graph import run_scholarly_turn
 from app.homework.deliverable_spec import coaching_spec_for
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
@@ -628,7 +628,7 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
             email=email, deliverable_type=deliverable,
             course_lms_id=doc["course_lms_id"], course_title=ct)
 
-    result = await run_compose_turn(
+    result = await run_scholarly_turn(
         email=email, doc_id=doc_id, title=doc["title"], message=message,
         blocks=current_blocks, history=history,
         assignment_lms_id=doc["assignment_lms_id"],
