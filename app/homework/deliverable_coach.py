@@ -31,7 +31,7 @@ from typing import Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from app.homework.doc_graph import _coursework_sources, _normalise_blocks
+from app.homework.blocks import _coursework_sources, _normalise_blocks
 from app.homework.retrieval import ground
 from app.qwen import QwenError, chat_json
 

@@ -51,7 +51,7 @@ try:                                  # langgraph >= 0.2
 except ImportError:                   # older
     from langgraph.constants import Send
 
-from app.homework.doc_graph import _coursework_sources, _normalise_blocks
+from app.homework.blocks import _coursework_sources, _normalise_blocks
 from app.homework.retrieval import ground
 from app.qwen import QwenError, chat, chat_json
 

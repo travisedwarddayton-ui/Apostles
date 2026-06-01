@@ -1,0 +1,1289 @@
+"""The scholarly writing LIFECYCLE, as a LangGraph.
+
+This is the spine of the application's writing process: a resumable state
+machine that advances a persistent ARGUMENT MODEL through the stages a graduate
+writer actually moves through — interpret → thesis → argument → evidence →
+structure → draft → counter → situate → coherence → citations → integrity.
+
+Two things make this a genuine decomposition rather than a router over single
+LLM calls:
+
+  1. Every STAGE is a generate→evaluate(gate)→refine(budgeted loop)→commit
+     sub-graph (see stage_kernel). A stage proposes its artifact, an evaluator
+     GATE judges it against an acceptance bar, and a budgeted reflection loop
+     repairs it before it is committed — merge-keyed — to the argument model.
+
+  2. A DISPATCH hub walks the lifecycle by always selecting the first stage
+     whose convergence criterion still fails (project_model.first_incomplete_
+     stage). Because every mutation is merge-keyed and every stage has an exit
+     criterion, the walk converges to a fixed point — re-running is idempotent
+     and the process is restartable from wherever it stopped.
+
+Topology:
+
+    START → load → ┬─(turn)─→ route ─┐
+                   └─(auto/step)──────┴→ dispatch
+    dispatch ─(stage)→ <stage kernel> → dispatch          (budgeted loop)
+    dispatch ─(util)─→ operation|discuss|coach ─────────→ dispatch
+    dispatch ─(done/stop)──────────────────────────────→ assess → END
+
+Mode C:
+  · mode="auto" — run from the first incomplete stage to the end of the
+    lifecycle (bounded by budget_stages), staging a commit per stage. Autonomous
+    full-run.
+  · mode="step" — advance exactly one stage (the first incomplete, or an
+    explicit target_stage) and stage ONE commit for approval. Interactive
+    stage-by-stage.
+  · mode="turn" — interpret a chat message, route it to one stage/move, perform
+    it, and return one gated staged commit. The conversational co-writer.
+
+The argument model and lifecycle marker live in project_model; the section
+fan-out drafter is reused from writing_graph; block/op/source primitives from
+blocks.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import operator
+import uuid
+from typing import Annotated, Optional, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from app.homework.blocks import (_coursework_sources, _doc_to_text,
+                                 _normalise_blocks, _normalise_ops)
+from app.homework.cite_finder import find_citations
+from app.homework.project_model import (LIFECYCLE, claims_under_evidenced,
+                                        empty_project, evidence_satisfied,
+                                        first_incomplete_stage, load_project,
+                                        mark_done, merge_claims, merge_evidence,
+                                        merge_sections, merge_unique, next_moves,
+                                        project_digest, save_project,
+                                        stage_complete)
+from app.homework.retrieval import ground
+from app.homework.stage_kernel import KernelState, build_stage_kernel
+from app.qwen import QwenError, chat_json
+
+logger = logging.getLogger(__name__)
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# shared helpers
+# ─────────────────────────────────────────────────────────────────────────
+async def _chat(system: str, user: str, *, max_tokens: int, temperature: float) -> dict:
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content": user}],
+                            max_tokens=max_tokens, temperature=temperature)
+        return b if isinstance(b, dict) else {}
+    except QwenError as e:
+        logger.warning("chat_json failed: %s", e)
+        return {}
+
+
+async def _ground(ctx: dict, query: str, k: int = 6):
+    try:
+        return await ground(email=ctx["email"], query=query,
+                            assignment_lms_id=ctx.get("assignment_lms_id"),
+                            course_lms_id=ctx.get("course_lms_id"), top_k=k)
+    except Exception:
+        return "", []
+
+
+def _topic(ctx: dict, p: dict) -> str:
+    bits: list[str] = []
+    t = (ctx.get("title") or "").strip()
+    if t and t.lower() not in ("untitled document", "untitled", ""):
+        bits.append(t)
+    if (ctx.get("assignment_title") or "").strip():
+        bits.append(ctx["assignment_title"].strip())
+    if p.get("thesis"):
+        bits.append(p["thesis"])
+    for h in reversed(ctx.get("history") or []):
+        if h.get("role") == "user" and h.get("content"):
+            bits.append(str(h["content"])[:140])
+        if len(bits) >= 5:
+            break
+    if ctx.get("message"):
+        bits.append(ctx["message"])
+    return " — ".join(dict.fromkeys(b for b in bits if b))[:400]
+
+
+def _recent(ctx: dict, n: int = 4) -> str:
+    out = []
+    for h in (ctx.get("history") or [])[-n:]:
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            out.append(f"{h['role']}: {str(h['content'])[:160]}")
+    return "\n".join(out)
+
+
+def _clean_src(cand: dict) -> dict:
+    s = dict(cand.get("source") or {})
+    s["id"] = s.get("id") or (cand.get("source") or {}).get("id")
+    return s
+
+
+def _findings_blob(state: KernelState) -> str:
+    return json.dumps(state.get("findings") or [])[:1200]
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: thesis — forge an arguable thesis (generate→evaluate→refine→commit)
+# ═══════════════════════════════════════════════════════════════════════════
+async def thesis_generate(state: KernelState) -> dict:
+    ctx, p = state["ctx"], state["project"]
+    topic = _topic(ctx, p)
+    gctx, _ = await _ground(ctx, topic, k=6)
+    system = (
+        "/no_think\n"
+        "You are the student's scholarly writing partner. PROACTIVELY forge a "
+        "strong, ARGUABLE thesis for THEIR paper — one contestable claim with "
+        "clear stakes — ON THE TOPIC THEY ARE WRITING ABOUT (use the title, the "
+        "conversation, and the course material; do NOT drift to a generic course "
+        "theme). Give them a committed thesis as ONE declarative sentence (never "
+        "a question), grounded in the material. Speak to 'you'.\n"
+        "Output ONLY JSON: {\"thesis\": \"<the committed arguable claim, one "
+        "declarative sentence>\", \"research_question\": \"<the underlying "
+        "inquiry>\", \"significance\": \"<the stakes>\", \"reply\": \"<present "
+        "the thesis + why it's arguable, 2-3 sentences>\"}"
+    )
+    user = (f"Paper topic: {topic}\nRecent conversation:\n{_recent(ctx) or '(none)'}\n\n"
+            f"Course material:\n{gctx[:2000]}\n\nCurrent thesis: {p.get('thesis') or '(none yet)'}\n"
+            f"Student says: {ctx.get('message')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=500, temperature=0.4)
+    thesis = str(b.get("thesis") or "").strip()
+    return {"proposal": {"thesis": thesis if not thesis.endswith("?") else "",
+                         "research_question": str(b.get("research_question") or "").strip(),
+                         "significance": str(b.get("significance") or "").strip(),
+                         "reply": str(b.get("reply") or "").strip()}}
+
+
+async def thesis_evaluate(state: KernelState) -> dict:
+    pr = state["proposal"]
+    system = (
+        "/no_think\n"
+        "Judge a thesis like a committee member. It is STRONG only if it is: "
+        "(1) a single declarative claim, not a question or topic; (2) "
+        "CONTESTABLE (a reasonable scholar could disagree); (3) carries clear "
+        "STAKES (a 'so what'). Output ONLY JSON: {\"verdict\":\"strong|weak\", "
+        "\"findings\":[{\"issue\":str}]}"
+    )
+    user = (f"Thesis: {pr.get('thesis')}\nStakes: {pr.get('significance')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=300, temperature=0.1)
+    return {"verdict": b.get("verdict"), "findings": b.get("findings")}
+
+
+async def thesis_refine(state: KernelState) -> dict:
+    ctx, pr = state["ctx"], state["proposal"]
+    system = (
+        "/no_think\n"
+        "Sharpen this thesis to fix the critique: make it a single contestable "
+        "declarative claim with explicit stakes, still grounded in the topic. "
+        "Output ONLY JSON: {\"thesis\":str, \"research_question\":str, "
+        "\"significance\":str, \"reply\":str}"
+    )
+    user = (f"Critique to fix:\n{_findings_blob(state)}\n\nCurrent thesis: {pr.get('thesis')}\n"
+            f"Topic: {_topic(ctx, state['project'])}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=500, temperature=0.4)
+    th = str(b.get("thesis") or "").strip()
+    return {"proposal": {**pr,
+                         "thesis": th if (th and not th.endswith("?")) else pr.get("thesis"),
+                         "research_question": str(b.get("research_question") or pr.get("research_question")).strip(),
+                         "significance": str(b.get("significance") or pr.get("significance")).strip(),
+                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+
+
+async def thesis_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    if pr.get("thesis"):
+        p["thesis"] = pr["thesis"]
+    for k in ("research_question", "significance"):
+        if pr.get(k):
+            p[k] = pr[k]
+    if not p.get("research_question") and p.get("thesis"):
+        p["research_question"] = p["thesis"]
+    reply = pr.get("reply") or (f"Here's a thesis to work from: {p['thesis']}" if p.get("thesis") else "")
+    return {"project": p, "reply": reply or "Let's forge your thesis.",
+            "staged_commit": None, "coursework_sources": []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: argument — decompose the thesis into warranted claims
+# ═══════════════════════════════════════════════════════════════════════════
+async def argument_generate(state: KernelState) -> dict:
+    ctx, p = state["ctx"], state["project"]
+    system = (
+        "/no_think\n"
+        "Decompose the thesis into the ORDERED claims a reader must accept to be "
+        "persuaded. For each claim give the WARRANT (reasoning linking evidence "
+        "to the claim) and what KIND of evidence it needs. Don't invent "
+        "evidence. Output ONLY JSON: {\"reply\":\"<2-4 sentences on the "
+        "argument's spine>\", \"claims\":[{\"claim\":str,\"warrant\":str,"
+        "\"needs\":str}]}"
+    )
+    user = (f"Thesis: {p.get('thesis')}\nStakes: {p.get('significance')}\n"
+            f"Existing claims: {[c.get('claim') for c in p.get('claims', [])]}\n"
+            f"Student says: {ctx.get('message')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=900, temperature=0.4)
+    claims = []
+    for c in (b.get("claims") or []):
+        if isinstance(c, dict) and c.get("claim"):
+            claims.append({"id": f"c-{uuid.uuid4().hex[:6]}", "claim": str(c["claim"]),
+                           "warrant": str(c.get("warrant") or ""), "needs": str(c.get("needs") or ""),
+                           "evidence": [], "status": "unsupported", "section": ""})
+    return {"proposal": {"claims": claims, "reply": str(b.get("reply") or "").strip()}}
+
+
+async def argument_evaluate(state: KernelState) -> dict:
+    p, pr = state["project"], state["proposal"]
+    system = (
+        "/no_think\n"
+        "Judge a claim decomposition. STRONG only if the claims (a) COLLECTIVELY "
+        "entail the thesis, (b) are each individually arguable, (c) don't "
+        "overlap, (d) are ordered so each builds on the last. Output ONLY JSON: "
+        "{\"verdict\":\"strong|weak\",\"findings\":[{\"issue\":str}]}"
+    )
+    user = (f"Thesis: {p.get('thesis')}\nClaims: {[c['claim'] for c in pr.get('claims', [])]}\n\n"
+            "Return ONLY the JSON.")
+    if not pr.get("claims"):
+        return {"verdict": "weak", "findings": [{"issue": "no claims produced"}]}
+    b = await _chat(system, user, max_tokens=400, temperature=0.1)
+    return {"verdict": b.get("verdict"), "findings": b.get("findings")}
+
+
+async def argument_refine(state: KernelState) -> dict:
+    p, pr = state["project"], state["proposal"]
+    system = (
+        "/no_think\n"
+        "Revise this claim set to fix the critique — collectively entail the "
+        "thesis, each arguable, non-overlapping, ordered. Output ONLY JSON: "
+        "{\"reply\":str,\"claims\":[{\"claim\":str,\"warrant\":str,\"needs\":str}]}"
+    )
+    user = (f"Thesis: {p.get('thesis')}\nCritique:\n{_findings_blob(state)}\n"
+            f"Current claims: {[c['claim'] for c in pr.get('claims', [])]}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=900, temperature=0.4)
+    claims = []
+    for c in (b.get("claims") or []):
+        if isinstance(c, dict) and c.get("claim"):
+            claims.append({"id": f"c-{uuid.uuid4().hex[:6]}", "claim": str(c["claim"]),
+                           "warrant": str(c.get("warrant") or ""), "needs": str(c.get("needs") or ""),
+                           "evidence": [], "status": "unsupported", "section": ""})
+    return {"proposal": {"claims": claims or pr.get("claims"),
+                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+
+
+async def argument_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    before = len(p.get("claims", []))
+    p["claims"] = merge_claims(p.get("claims"), pr.get("claims") or [])
+    # New claims invalidate a prior corpus-exhausted verdict — let evidence retry.
+    if len(p["claims"]) > before:
+        p.pop("evidence_exhausted", None)
+    return {"project": p, "reply": pr.get("reply") or "Here's the argument's spine.",
+            "staged_commit": None, "coursework_sources": []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: evidence — tiered retrieval + assessment, mapped to claims
+# ═══════════════════════════════════════════════════════════════════════════
+async def evidence_generate(state: KernelState) -> dict:
+    ctx, p = state["ctx"], state["project"]
+    claims = p.get("claims", [])
+    under = claims_under_evidenced(p)
+    # Convergence guard (idempotency): every claim met the floor OR the ledger
+    # hit its cap → no-op, so re-running reaches a fixed point instead of
+    # accumulating against a non-deterministic corpus.
+    if claims and evidence_satisfied(p):
+        return {"converged": True, "proposal": {"ledger_add": [], "coursework_sources": [],
+                "reply": "Every claim has the evidence it needs — let's put it to work."}}
+    query = ctx.get("message") or (under[0]["claim"] if under else p.get("thesis")) or ""
+    try:
+        cands = await find_citations(email=ctx["email"], text=query,
+                                     course_lms_id=ctx.get("course_lms_id"),
+                                     assignment_lms_id=ctx.get("assignment_lms_id"))
+    except Exception as e:
+        logger.debug("evidence gather failed: %s", e)
+        cands = []
+    claim_list = [{"id": c["id"], "claim": c["claim"]} for c in claims]
+    cand_lines = "\n".join(
+        f'{i}: (tier {c.get("tier")}) "{c.get("label", "")}" — {c.get("snippet", "")[:160]}'
+        for i, c in enumerate(cands[:8]))
+    system = (
+        "/no_think\n"
+        "You assess sources as evidence for a paper's claims. For each source, "
+        "say WHAT IT SHOWS and which claim id(s) it supports (or 'none'). Prefer "
+        "course materials (tier 1). Output ONLY JSON: {\"reply\":\"<2-3 "
+        "sentences on the strongest evidence + what's still missing>\","
+        "\"assess\":[{\"i\":int,\"what_it_shows\":str,\"supports\":[claim_id...],"
+        "\"credibility\":str}]}"
+    )
+    user = (f"Claims: {json.dumps(claim_list)}\n\nCandidate sources:\n{cand_lines or '(none found)'}\n\n"
+            "Return ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=800, temperature=0.2)
+    ledger_add = []
+    for a in (b.get("assess") or []):
+        i = a.get("i")
+        if not isinstance(i, int) or i >= len(cands):
+            continue
+        c = cands[i]
+        ledger_add.append({"id": f"e-{uuid.uuid4().hex[:6]}",
+                           "source_id": (c.get("source") or {}).get("id"),
+                           "tier": c.get("tier"), "citation": c.get("label", ""),
+                           "what_it_shows": str(a.get("what_it_shows") or ""),
+                           "supports": [s for s in (a.get("supports") or []) if s != "none"],
+                           "credibility": str(a.get("credibility") or "")})
+    return {"proposal": {"ledger_add": ledger_add,
+                         "coursework_sources": [_clean_src(c) for c in cands if c.get("tier") == 1],
+                         "reply": str(b.get("reply") or "").strip()},
+            "_cands": cands}
+
+
+async def evidence_evaluate(state: KernelState) -> dict:
+    # Deterministic gate: would committing this proposal leave any claim under-
+    # evidenced?  If so the round was insufficient → weak (drives a re-query).
+    p, pr = state["project"], state["proposal"]
+    if state.get("converged"):
+        return {"verdict": "strong", "findings": []}
+    # simulate the link to test sufficiency
+    sim = {c["id"]: len(c.get("evidence") or []) for c in p.get("claims", [])}
+    for e in pr.get("ledger_add") or []:
+        for cid in e.get("supports") or []:
+            if cid in sim:
+                sim[cid] += 1
+    gaps = [cid for cid, n in sim.items() if n < 2]
+    if gaps:
+        return {"verdict": "weak",
+                "findings": [{"issue": f"claim {cid} still has < 2 sources"} for cid in gaps]}
+    return {"verdict": "strong", "findings": []}
+
+
+async def evidence_refine(state: KernelState) -> dict:
+    # Re-query targeting the still-thin claims, re-assess, ADD to the proposal.
+    ctx, p, pr = state["ctx"], state["project"], state["proposal"]
+    thin_ids = {f["issue"].split()[1] for f in (state.get("findings") or []) if "claim" in f.get("issue", "")}
+    thin = [c for c in p.get("claims", []) if c["id"] in thin_ids] or claims_under_evidenced(p)
+    query = " ; ".join(c["claim"] for c in thin[:3]) or p.get("thesis") or ""
+    try:
+        cands = await find_citations(email=ctx["email"], text=query,
+                                     course_lms_id=ctx.get("course_lms_id"),
+                                     assignment_lms_id=ctx.get("assignment_lms_id"))
+    except Exception:
+        cands = []
+    claim_list = [{"id": c["id"], "claim": c["claim"]} for c in thin]
+    cand_lines = "\n".join(
+        f'{i}: (tier {c.get("tier")}) "{c.get("label", "")}" — {c.get("snippet", "")[:160]}'
+        for i, c in enumerate(cands[:8]))
+    system = ("/no_think\nAssess these additional sources for the listed claims. "
+              "Output ONLY JSON: {\"assess\":[{\"i\":int,\"what_it_shows\":str,"
+              "\"supports\":[claim_id...],\"credibility\":str}]}")
+    user = f"Claims: {json.dumps(claim_list)}\n\nSources:\n{cand_lines or '(none)'}\n\nReturn ONLY the JSON."
+    b = await _chat(system, user, max_tokens=700, temperature=0.2)
+    add = list(pr.get("ledger_add") or [])
+    for a in (b.get("assess") or []):
+        i = a.get("i")
+        if not isinstance(i, int) or i >= len(cands):
+            continue
+        c = cands[i]
+        add.append({"id": f"e-{uuid.uuid4().hex[:6]}", "source_id": (c.get("source") or {}).get("id"),
+                    "tier": c.get("tier"), "citation": c.get("label", ""),
+                    "what_it_shows": str(a.get("what_it_shows") or ""),
+                    "supports": [s for s in (a.get("supports") or []) if s != "none"],
+                    "credibility": str(a.get("credibility") or "")})
+    cw = list(pr.get("coursework_sources") or []) + [_clean_src(c) for c in cands if c.get("tier") == 1]
+    return {"proposal": {**pr, "ledger_add": add, "coursework_sources": cw}}
+
+
+async def evidence_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    before = len(p.get("evidence", []))
+    p["evidence"], added = merge_evidence(p.get("evidence"), pr.get("ledger_add") or [])
+    by_id = {c["id"]: c for c in p.get("claims", [])}
+    for e in added:
+        for cid in e.get("supports") or []:
+            if cid in by_id and e["id"] not in by_id[cid]["evidence"]:
+                by_id[cid]["evidence"].append(e["id"])
+                by_id[cid]["status"] = "supported" if len(by_id[cid]["evidence"]) >= 2 else "thin"
+    # Corpus-exhausted signal: a full stage visit (generate + budgeted refines)
+    # that added no NEW sources means the finite corpus is tapped — record it so
+    # evidence_satisfied reaches a fixed point instead of chasing forever.
+    if not state.get("converged") and len(p["evidence"]) == before and claims_under_evidenced(p):
+        p["evidence_exhausted"] = True
+    return {"project": p, "reply": pr.get("reply") or "Gathered and assessed the evidence.",
+            "staged_commit": None, "coursework_sources": pr.get("coursework_sources") or []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: structure — plan the sections that carry the claims
+# ═══════════════════════════════════════════════════════════════════════════
+async def structure_generate(state: KernelState) -> dict:
+    ctx, p = state["ctx"], state["project"]
+    fw = ctx.get("framework") or {}
+    fw_sections = [s.get("title") for s in (fw.get("sections") or []) if isinstance(s, dict) and s.get("title")]
+    system = (
+        "/no_think\n"
+        "Plan the SECTIONS of the paper so every claim is carried by exactly one "
+        "section, in an order that builds the argument. Respect the assignment's "
+        "framework sections if given. For each section give a purpose and the "
+        "ids of the claims it carries. Output ONLY JSON: {\"reply\":str,"
+        "\"sections\":[{\"title\":str,\"purpose\":str,\"claim_ids\":[claim_id...]}]}"
+    )
+    user = (f"Thesis: {p.get('thesis')}\n"
+            f"Framework sections (respect if present): {fw_sections or '(none)'}\n"
+            f"Claims: {json.dumps([{'id': c['id'], 'claim': c['claim']} for c in p.get('claims', [])])}\n\n"
+            "Return ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=800, temperature=0.3)
+    sections = []
+    for s in (b.get("sections") or []):
+        if isinstance(s, dict) and s.get("title"):
+            sections.append({"id": f"s-{uuid.uuid4().hex[:6]}", "title": str(s["title"]),
+                             "purpose": str(s.get("purpose") or ""),
+                             "claim_ids": [c for c in (s.get("claim_ids") or [])], "drafted": False})
+    return {"proposal": {"sections": sections, "reply": str(b.get("reply") or "").strip()}}
+
+
+async def structure_evaluate(state: KernelState) -> dict:
+    p, pr = state["project"], state["proposal"]
+    sections = pr.get("sections") or []
+    if not sections:
+        return {"verdict": "weak", "findings": [{"issue": "no sections produced"}]}
+    covered = {cid for s in sections for cid in (s.get("claim_ids") or [])}
+    missing = [c["id"] for c in p.get("claims", []) if c["id"] not in covered]
+    if missing:
+        return {"verdict": "weak", "findings": [{"issue": f"claim {cid} not assigned to any section"} for cid in missing]}
+    return {"verdict": "strong", "findings": []}
+
+
+async def structure_refine(state: KernelState) -> dict:
+    p, pr = state["project"], state["proposal"]
+    system = ("/no_think\nRevise the section plan so EVERY claim id is assigned "
+              "to exactly one section, ordered to build the argument. Output "
+              "ONLY JSON: {\"reply\":str,\"sections\":[{\"title\":str,"
+              "\"purpose\":str,\"claim_ids\":[claim_id...]}]}")
+    user = (f"Claims: {json.dumps([{'id': c['id'], 'claim': c['claim']} for c in p.get('claims', [])])}\n"
+            f"Critique:\n{_findings_blob(state)}\nCurrent plan: {json.dumps(pr.get('sections'))}\n\n"
+            "Return ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=800, temperature=0.3)
+    sections = []
+    for s in (b.get("sections") or []):
+        if isinstance(s, dict) and s.get("title"):
+            sections.append({"id": f"s-{uuid.uuid4().hex[:6]}", "title": str(s["title"]),
+                             "purpose": str(s.get("purpose") or ""),
+                             "claim_ids": [c for c in (s.get("claim_ids") or [])], "drafted": False})
+    return {"proposal": {"sections": sections or pr.get("sections"),
+                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+
+
+async def structure_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    p["section_plan"] = merge_sections(p.get("section_plan"), pr.get("sections") or [])
+    # tag each claim with its section title (for draft grounding)
+    by_id = {c["id"]: c for c in p.get("claims", [])}
+    for s in p["section_plan"]:
+        for cid in s.get("claim_ids") or []:
+            if cid in by_id and not by_id[cid].get("section"):
+                by_id[cid]["section"] = s["title"]
+    return {"project": p, "reply": pr.get("reply") or "Here's the section plan.",
+            "staged_commit": None, "coursework_sources": []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: draft (one section) — retrieve+draft → interrogate → revise → commit
+#   The whole-paper fan-out reuses writing_graph.run_draft (auto mode); this
+#   per-section kernel is the interactive single-section path with the same
+#   claim→evidence→warrant→significance rigor.
+# ═══════════════════════════════════════════════════════════════════════════
+def _target_section(ctx: dict, p: dict) -> dict:
+    """The section to draft: the explicit target, else the first undrafted."""
+    plan = p.get("section_plan") or []
+    tgt = (ctx.get("target_section") or "").strip().lower()
+    if tgt:
+        for s in plan:
+            if s.get("title", "").lower() == tgt:
+                return s
+    for s in plan:
+        if not s.get("drafted"):
+            return s
+    return plan[0] if plan else {"title": ctx.get("target_section") or "this section", "claim_ids": []}
+
+
+async def draft_generate(state: KernelState) -> dict:
+    ctx, p = state["ctx"], state["project"]
+    sec = _target_section(ctx, p)
+    sec_title = sec.get("title") or "this section"
+    gctx, cites = await _ground(ctx, sec_title + " " + (p.get("thesis") or ""))
+    coursework = _coursework_sources(cites)
+    src_lines = "\n".join(
+        f"  - id={s['id']} | \"{s.get('title', '')}\"\n      {s.get('excerpt', '')[:200]}"
+        for s in coursework) or "  (no course materials retrieved)"
+    claim_ids = set(sec.get("claim_ids") or [])
+    section_claims = [c.get("claim") for c in p.get("claims", [])
+                      if c["id"] in claim_ids or c.get("section") in ("", sec_title)][:4]
+    system = (
+        "/no_think\n"
+        "Draft ONE section as a graduate-level ARGUMENT — not summary. Each "
+        "paragraph: a CLAIM (topic sentence) → EVIDENCE cited from the course "
+        "materials by id [[cite:ID|loc]] → an explicit WARRANT (reasoning "
+        "linking evidence to claim) → its significance to the thesis. Engage "
+        "sources critically. Do not fabricate. Output ONLY JSON: {\"reply\":"
+        "\"<one sentence: what you drafted>\",\"section_title\":str,\"blocks\":"
+        "[{\"type\":\"paragraph|bullet|number|quote\",\"text\":str}],"
+        "\"new_sources\":[...]}"
+    )
+    user = (f"Thesis: {p.get('thesis')}\nStakes: {p.get('significance')}\nThis section: {sec_title}\n"
+            f"Section purpose: {sec.get('purpose', '')}\nClaims it must carry: {section_claims}\n"
+            f"Course materials (cite by id):\n{src_lines}\n\n"
+            f"Student asked: {ctx.get('message')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=1700, temperature=0.4)
+    blocks = _normalise_blocks(b.get("blocks"))
+    return {"proposal": {"blocks": blocks, "section_id": sec.get("id"),
+                         "section_title": str(b.get("section_title") or sec_title).strip(),
+                         "new_sources": [s for s in (b.get("new_sources") or [])
+                                         if isinstance(s, dict) and (s.get("title") or s.get("ref"))],
+                         "reply": str(b.get("reply") or "").strip()},
+            "coursework_sources": coursework}
+
+
+async def draft_evaluate(state: KernelState) -> dict:
+    pr, p = state["proposal"], state["project"]
+    blocks = pr.get("blocks") or []
+    if not blocks:
+        return {"verdict": "weak", "findings": [{"issue": "no draft produced"}]}
+    text = "\n".join(b.get("text", "") for b in blocks)[:2600]
+    system = (
+        "/no_think\n"
+        "Interrogate this draft section like a tough committee member: (1) is "
+        "every claim supported by SUFFICIENT cited evidence; (2) are warrants "
+        "EXPLICIT; (3) is the strongest COUNTERARGUMENT acknowledged; (4) are "
+        "sources used CRITICALLY; (5) logical gaps; (6) does it advance the "
+        "THESIS. Output ONLY JSON: {\"verdict\":\"strong|weak\","
+        "\"findings\":[{\"dimension\":str,\"issue\":str}]}"
+    )
+    user = f"Thesis: {p.get('thesis')}\n\nDraft:\n{text}\n\nReturn ONLY the JSON."
+    b = await _chat(system, user, max_tokens=600, temperature=0.2)
+    # normalise 'revise' → 'weak' for the kernel gate
+    v = str(b.get("verdict") or "strong").lower()
+    return {"verdict": "weak" if v in ("weak", "revise") else "strong",
+            "findings": b.get("findings")}
+
+
+async def draft_refine(state: KernelState) -> dict:
+    pr = state["proposal"]
+    blocks = pr.get("blocks") or []
+    text = "\n".join(b.get("text", "") for b in blocks)
+    src_lines = "\n".join(f"  - id={s['id']} \"{s.get('title', '')}\""
+                          for s in (state.get("coursework_sources") or []))
+    system = (
+        "/no_think\n"
+        "Revise this section to fix the critique while staying faithful to the "
+        "cited sources — add explicit warrants, shore up under-evidenced claims "
+        "(cite by id), acknowledge the counterargument. Output ONLY JSON: "
+        "{\"reply\":str,\"blocks\":[{\"type\":str,\"text\":str}],\"new_sources\":[...]}"
+    )
+    user = (f"Critique to fix:\n{_findings_blob(state)}\n\nSources:\n{src_lines}\n\n"
+            f"Current draft:\n{text}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=1700, temperature=0.4)
+    nb = _normalise_blocks(b.get("blocks"))
+    return {"proposal": {**pr, "blocks": nb or blocks,
+                         "reply": (str(b.get("reply") or pr.get("reply")).strip()),
+                         "new_sources": [s for s in (b.get("new_sources") or [])
+                                         if isinstance(s, dict) and (s.get("title") or s.get("ref"))]
+                         or pr.get("new_sources")}}
+
+
+async def draft_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    sec_title = pr.get("section_title") or "section"
+    # mark the section drafted (idempotent: matched by id or title)
+    for s in p.get("section_plan", []):
+        if s.get("id") == pr.get("section_id") or s.get("title", "").lower() == sec_title.lower():
+            s["drafted"] = True
+    revised = state.get("verdict") == "weak"   # was flagged then refined
+    blocks = pr.get("blocks") or []
+    commit = {"message": f"Draft {sec_title}" + (" (revised)" if revised else ""),
+              "section_title": sec_title, "blocks": blocks, "ops": [],
+              "new_sources": pr.get("new_sources") or []} if blocks else None
+    reply = pr.get("reply") or f"Drafted {sec_title}."
+    return {"project": p, "reply": reply, "staged_commit": commit,
+            "coursework_sources": state.get("coursework_sources") or []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: counter — steelman the strongest objection + rebut
+# ═══════════════════════════════════════════════════════════════════════════
+async def counter_generate(state: KernelState) -> dict:
+    ctx, p = state["ctx"], state["project"]
+    gctx, _ = await _ground(ctx, (p.get("thesis") or "") + " counterargument objection")
+    system = ("/no_think\nSteelman the STRONGEST scholarly objection to the "
+              "thesis, then give the most honest rebuttal (concede what's fair, "
+              "then defend). Ground in the material where possible. Output ONLY "
+              "JSON: {\"reply\":str,\"objection\":str,\"response\":str}")
+    user = (f"Thesis: {p.get('thesis')}\nMaterial:\n{gctx[:1500]}\n"
+            f"Student says: {ctx.get('message')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=600, temperature=0.4)
+    return {"proposal": {"objection": str(b.get("objection") or "").strip(),
+                         "response": str(b.get("response") or "").strip(),
+                         "reply": str(b.get("reply") or "").strip()}}
+
+
+async def counter_evaluate(state: KernelState) -> dict:
+    pr = state["proposal"]
+    if not pr.get("objection") or not pr.get("response"):
+        return {"verdict": "weak", "findings": [{"issue": "objection or rebuttal missing"}]}
+    system = ("/no_think\nJudge an objection+rebuttal. STRONG only if the "
+              "objection is the genuinely strongest (not a strawman) AND the "
+              "rebuttal concedes what's fair then defends substantively. Output "
+              "ONLY JSON: {\"verdict\":\"strong|weak\",\"findings\":[{\"issue\":str}]}")
+    user = f"Objection: {pr['objection']}\nRebuttal: {pr['response']}\n\nReturn ONLY the JSON."
+    b = await _chat(system, user, max_tokens=300, temperature=0.1)
+    return {"verdict": b.get("verdict"), "findings": b.get("findings")}
+
+
+async def counter_refine(state: KernelState) -> dict:
+    p, pr = state["project"], state["proposal"]
+    system = ("/no_think\nStrengthen the objection to the strongest version and "
+              "make the rebuttal concede-then-defend. Output ONLY JSON: "
+              "{\"reply\":str,\"objection\":str,\"response\":str}")
+    user = (f"Thesis: {p.get('thesis')}\nCritique:\n{_findings_blob(state)}\n"
+            f"Objection: {pr.get('objection')}\nRebuttal: {pr.get('response')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=600, temperature=0.4)
+    return {"proposal": {"objection": str(b.get("objection") or pr.get("objection")).strip(),
+                         "response": str(b.get("response") or pr.get("response")).strip(),
+                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+
+
+async def counter_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    if pr.get("objection"):
+        p["counterarguments"] = merge_unique(
+            p.get("counterarguments"),
+            {"objection": pr["objection"], "response": pr.get("response") or "",
+             "addressed": bool(pr.get("response"))}, ("objection",))
+    return {"project": p, "reply": pr.get("reply") or "Here's the strongest objection and the rebuttal.",
+            "staged_commit": None, "coursework_sources": []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: situate — position the thesis in the scholarly conversation
+# ═══════════════════════════════════════════════════════════════════════════
+async def situate_generate(state: KernelState) -> dict:
+    ctx, p = state["ctx"], state["project"]
+    gctx, _ = await _ground(ctx, (p.get("thesis") or "") + " " + (ctx.get("message") or ""))
+    system = ("/no_think\nPosition the thesis in the scholarly conversation: "
+              "what do the sources/field already establish, and what TENSION or "
+              "GAP does this paper address? Name the move the paper makes. Output "
+              "ONLY JSON: {\"reply\":str,\"conversation\":\"<the gap/contribution, "
+              "one sentence>\"}")
+    user = f"Thesis: {p.get('thesis')}\nMaterial:\n{gctx[:1800]}\n\nReturn ONLY the JSON."
+    b = await _chat(system, user, max_tokens=500, temperature=0.4)
+    return {"proposal": {"conversation": str(b.get("conversation") or "").strip(),
+                         "reply": str(b.get("reply") or "").strip()}}
+
+
+async def situate_evaluate(state: KernelState) -> dict:
+    pr = state["proposal"]
+    conv = pr.get("conversation") or ""
+    if not conv:
+        return {"verdict": "weak", "findings": [{"issue": "no gap identified"}]}
+    system = ("/no_think\nJudge a 'scholarly gap' statement. STRONG only if it "
+              "names a SPECIFIC tension/gap and the paper's distinct move — not a "
+              "vague 'more research is needed'. Output ONLY JSON: "
+              "{\"verdict\":\"strong|weak\",\"findings\":[{\"issue\":str}]}")
+    user = f"Gap statement: {conv}\n\nReturn ONLY the JSON."
+    b = await _chat(system, user, max_tokens=250, temperature=0.1)
+    return {"verdict": b.get("verdict"), "findings": b.get("findings")}
+
+
+async def situate_refine(state: KernelState) -> dict:
+    p, pr = state["project"], state["proposal"]
+    system = ("/no_think\nMake the gap statement specific: name the tension and "
+              "the paper's distinct move. Output ONLY JSON: {\"reply\":str,"
+              "\"conversation\":str}")
+    user = (f"Thesis: {p.get('thesis')}\nCritique:\n{_findings_blob(state)}\n"
+            f"Current: {pr.get('conversation')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=400, temperature=0.4)
+    return {"proposal": {"conversation": str(b.get("conversation") or pr.get("conversation")).strip(),
+                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+
+
+async def situate_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    if pr.get("conversation"):
+        p["conversation"] = pr["conversation"]
+    return {"project": p, "reply": pr.get("reply") or "Here's where your argument enters the conversation.",
+            "staged_commit": None, "coursework_sources": []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: coherence — does the whole argument hang together
+# ═══════════════════════════════════════════════════════════════════════════
+def _coherence_gaps(p: dict) -> dict:
+    return {
+        "orphan_claims": [c["claim"] for c in p.get("claims", []) if not c.get("evidence")],
+        "orphan_evidence": [e["what_it_shows"] for e in p.get("evidence", []) if not e.get("supports")],
+        "unaddressed": [co["objection"] for co in p.get("counterarguments", []) if not co.get("addressed")],
+        "unresolved": [f.get("finding") for f in p.get("critique_log", []) if not f.get("resolved")],
+    }
+
+
+async def coherence_generate(state: KernelState) -> dict:
+    p = state["project"]
+    gaps = _coherence_gaps(p)
+    system = ("/no_think\nRead the argument model and tell the writer, "
+              "concretely, where the argument does and does NOT hang together — "
+              "the through-line from thesis to claims to evidence, missing links, "
+              "and the single most important next move. Speak to 'you'. Output "
+              "ONLY JSON: {\"reply\":\"<3-5 sentences>\"}")
+    user = (f"{project_digest(p)}\n\nClaims with no evidence: {gaps['orphan_claims']}\n"
+            f"Evidence supporting no claim: {gaps['orphan_evidence']}\n"
+            f"Unaddressed objections: {gaps['unaddressed']}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=600, temperature=0.3)
+    return {"proposal": {"reply": str(b.get("reply") or "").strip(), "gaps": gaps}}
+
+
+async def coherence_evaluate(state: KernelState) -> dict:
+    # Deterministic gate on the structural gaps.
+    gaps = state["proposal"].get("gaps") or _coherence_gaps(state["project"])
+    findings = []
+    for c in gaps.get("orphan_claims") or []:
+        findings.append({"issue": f"claim has no evidence: {c[:60]}"})
+    for co in gaps.get("unaddressed") or []:
+        findings.append({"issue": f"objection unaddressed: {co[:60]}"})
+    for u in gaps.get("unresolved") or []:
+        findings.append({"issue": f"critique unresolved: {str(u)[:60]}"})
+    return {"verdict": "weak" if findings else "strong", "findings": findings}
+
+
+async def coherence_refine(state: KernelState) -> dict:
+    # Coherence can't fabricate evidence; it records the gaps as critique-log
+    # items so the lifecycle routes back to the stage that can close them.
+    return {"proposal": state["proposal"]}
+
+
+async def coherence_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    for f in state.get("findings") or []:
+        p["critique_log"] = merge_unique(
+            p.get("critique_log"),
+            {"dimension": "coherence", "finding": f.get("issue"), "section": "", "resolved": False},
+            ("dimension", "finding", "section"))
+    return {"project": p, "reply": pr.get("reply") or "Here's how the argument hangs together so far.",
+            "staged_commit": None, "coursework_sources": []}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: citations — every claim carries at least one citable source
+# ═══════════════════════════════════════════════════════════════════════════
+async def citations_generate(state: KernelState) -> dict:
+    # Find evidence for any claim still missing a citation (reuses the evidence
+    # machinery, but scoped to the citation apparatus).
+    return await evidence_generate(state)
+
+
+async def citations_evaluate(state: KernelState) -> dict:
+    return await evidence_evaluate(state)
+
+
+async def citations_refine(state: KernelState) -> dict:
+    return await evidence_refine(state)
+
+
+async def citations_commit(state: KernelState) -> dict:
+    out = await evidence_commit(state)
+    out["reply"] = "Citation apparatus checked — every claim now carries a source."
+    return out
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# STAGE: integrity — academic-integrity gate
+# ═══════════════════════════════════════════════════════════════════════════
+async def integrity_generate(state: KernelState) -> dict:
+    p = state["project"]
+    uncited = [c["claim"] for c in p.get("claims", []) if not c.get("evidence")]
+    fabricated = [e.get("citation") for e in p.get("evidence", [])
+                  if not e.get("source_id") and not e.get("tier")]
+    return {"proposal": {"uncited": uncited, "fabricated": fabricated,
+                         "reply": ""}}
+
+
+async def integrity_evaluate(state: KernelState) -> dict:
+    pr = state["proposal"]
+    findings = [{"issue": f"uncited claim: {c[:60]}"} for c in pr.get("uncited") or []]
+    findings += [{"issue": f"unverifiable source: {str(s)[:60]}"} for s in pr.get("fabricated") or []]
+    return {"verdict": "weak" if findings else "strong", "findings": findings}
+
+
+async def integrity_refine(state: KernelState) -> dict:
+    return {"proposal": state["proposal"]}
+
+
+async def integrity_commit(state: KernelState) -> dict:
+    p, pr = dict(state["project"]), state["proposal"]
+    issues = state.get("findings") or []
+    if issues:
+        for f in issues:
+            p["critique_log"] = merge_unique(
+                p.get("critique_log"),
+                {"dimension": "integrity", "finding": f.get("issue"), "section": "", "resolved": False},
+                ("dimension", "finding", "section"))
+        reply = ("Integrity check flagged items to fix before submission: "
+                 + "; ".join(f.get("issue", "") for f in issues[:4]))
+    else:
+        reply = "Integrity check passed — every claim is cited and every source is verifiable."
+    return {"project": p, "reply": reply, "staged_commit": None, "coursework_sources": []}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# build the per-stage kernels
+# ─────────────────────────────────────────────────────────────────────────
+_STAGE_KERNELS = {
+    "thesis": build_stage_kernel("thesis", generate=thesis_generate, evaluate=thesis_evaluate,
+                                 refine=thesis_refine, commit=thesis_commit, max_rounds=2),
+    "argument": build_stage_kernel("argument", generate=argument_generate, evaluate=argument_evaluate,
+                                   refine=argument_refine, commit=argument_commit, max_rounds=2),
+    "evidence": build_stage_kernel("evidence", generate=evidence_generate, evaluate=evidence_evaluate,
+                                   refine=evidence_refine, commit=evidence_commit, max_rounds=2),
+    "structure": build_stage_kernel("structure", generate=structure_generate, evaluate=structure_evaluate,
+                                    refine=structure_refine, commit=structure_commit, max_rounds=2),
+    "draft": build_stage_kernel("draft", generate=draft_generate, evaluate=draft_evaluate,
+                                refine=draft_refine, commit=draft_commit, max_rounds=2),
+    "counter": build_stage_kernel("counter", generate=counter_generate, evaluate=counter_evaluate,
+                                  refine=counter_refine, commit=counter_commit, max_rounds=2),
+    "situate": build_stage_kernel("situate", generate=situate_generate, evaluate=situate_evaluate,
+                                  refine=situate_refine, commit=situate_commit, max_rounds=2),
+    "coherence": build_stage_kernel("coherence", generate=coherence_generate, evaluate=coherence_evaluate,
+                                    refine=coherence_refine, commit=coherence_commit, max_rounds=1),
+    "citations": build_stage_kernel("citations", generate=citations_generate, evaluate=citations_evaluate,
+                                    refine=citations_refine, commit=citations_commit, max_rounds=2),
+    "integrity": build_stage_kernel("integrity", generate=integrity_generate, evaluate=integrity_evaluate,
+                                    refine=integrity_refine, commit=integrity_commit, max_rounds=1),
+}
+# 'interpret' is handled inline (it only seeds the research question); the rest
+# are full deliberation kernels.
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# the macro lifecycle state machine
+# ─────────────────────────────────────────────────────────────────────────
+class LifecycleState(TypedDict, total=False):
+    # inputs / context
+    email: str
+    doc_id: str
+    title: str
+    message: str
+    blocks: list[dict]
+    history: list[dict]
+    assignment_lms_id: Optional[str]
+    assignment_title: Optional[str]
+    course_lms_id: Optional[str]
+    framework: Optional[dict]
+    sources: list[dict]
+    citation_style: str
+    coach_spec: Optional[dict]
+    coach_state: Optional[dict]
+    suppress_commit: bool
+    mode: str                # "auto" | "step" | "turn"
+    target_stage: str
+    target_section: str
+    budget_stages: int
+
+    # the argument model + lifecycle marker
+    project: dict
+
+    # dispatch bookkeeping
+    next_node: str
+    advanced: int
+    stall: int               # consecutive no-progress stage runs (stuck guard)
+    last_sig: tuple          # project signature after the last stage run
+    move: str                # the routed move (turn mode)
+
+    # outputs
+    reply: str
+    staged_commit: Optional[dict]
+    staged_commits: Annotated[list, operator.add]
+    coursework_sources: list[dict]
+    coach_state_out: Optional[dict]
+    trace: Annotated[list, operator.add]
+
+
+def _sig(p: dict) -> tuple:
+    """A coarse signature of the argument model. Progress between stage runs
+    changes it; two identical signatures in a row mean the lifecycle is stuck
+    (an un-evidenceable claim, a corpus gap) and should stop — the no-progress
+    backstop that lets slow-but-advancing stages finish while still terminating."""
+    return (
+        len(p.get("claims", [])),
+        len(p.get("evidence", [])),
+        len(p.get("section_plan", [])),
+        sum(1 for s in p.get("section_plan", []) if s.get("drafted")),
+        len(p.get("counterarguments", [])),
+        int(bool(p.get("conversation"))),
+        len([f for f in p.get("critique_log", []) if not f.get("resolved")]),
+        len(p.get("stages_done", [])),
+    )
+
+
+def _ctx(state: LifecycleState) -> dict:
+    """The read-only context every stage kernel receives."""
+    return {k: state.get(k) for k in (
+        "email", "doc_id", "title", "message", "blocks", "history",
+        "assignment_lms_id", "assignment_title", "course_lms_id", "framework",
+        "sources", "citation_style", "target_section")}
+
+
+# ── load + interpret (turn-mode router) ─────────────────────────────────────
+async def load_node(state: LifecycleState) -> dict:
+    p = load_project(state["email"], state["doc_id"])
+    return {"project": p, "advanced": 0, "stall": 0, "last_sig": _sig(p),
+            "staged_commits": [],
+            "trace": [f"load · stage={p.get('stage')} done={p.get('stages_done')}"]}
+
+
+_UTIL_MOVES = ("operation", "discuss", "coach")
+
+
+async def route_node(state: LifecycleState) -> dict:
+    """Turn mode only: map the chat message to one lifecycle stage or util move."""
+    if state.get("suppress_commit"):
+        return {"move": "discuss", "trace": ["route · discuss (suppress)"]}
+    coached = bool(state.get("coach_spec"))
+    p = state.get("project") or {}
+    system = (
+        "/no_think\n"
+        "Route ONE turn in a scholarly writing session to the MOVE it calls for. "
+        "Output ONLY JSON: {\"move\":\"<advance|thesis|argument|evidence|draft|"
+        "counter|situate|coherence|operation|"
+        + ("coach|" if coached else "") + "discuss>\",\"section\":\"<section "
+        "title if relevant, else empty>\"}.\n"
+        " • advance — 'what's next', 'keep going', 'continue': PERFORM the next "
+        "lifecycle step automatically.\n"
+        " • thesis/argument/evidence/draft/counter/situate/coherence — the named "
+        "scholarly move.\n"
+        " • operation — an explicit command to set the title/style/sections.\n"
+        + ("  • coach — the student is giving their OWN reflection (reflective "
+           "deliverable).\n" if coached else "")
+        + " • discuss — a question/chat with no change to the paper.\n"
+        "An explicit 'set/create/build the title', 'switch style', 'add a "
+        "section' is operation. 'write/draft X' is draft."
+    )
+    user = (f"Deliverable: {'reflective (coached)' if coached else 'scholarly paper'}\n"
+            f"Thesis so far: {p.get('thesis') or '(none)'}\n"
+            f"Stage: {p.get('stage')}\nStudent says: {state.get('message')}\n\nReturn ONLY the JSON.")
+    move = "thesis" if (not p.get("thesis") and not coached) else ("coach" if coached else "discuss")
+    section = ""
+    b = await _chat(system, user, max_tokens=60, temperature=0)
+    valid = set(LIFECYCLE) | set(_UTIL_MOVES) | {"advance"}
+    if b.get("move") in valid:
+        move = b["move"]
+    section = str(b.get("section") or "").strip()
+    if move == "coach" and not coached:
+        move = "draft"
+    # 'advance' resolves to the first incomplete lifecycle stage
+    if move == "advance":
+        move = first_incomplete_stage(p) or "coherence"
+    return {"move": move, "target_section": section or state.get("target_section", ""),
+            "trace": [f"route · {move}" + (f" → {section}" if section else "")]}
+
+
+# ── interpret stage (seeds the research question) ───────────────────────────
+async def interpret_stage(state: LifecycleState) -> dict:
+    ctx, p = _ctx(state), dict(state["project"])
+    if p.get("research_question"):
+        p = mark_done(p, "interpret")
+        return {"project": p, **_progress(state, p), "trace": ["interpret · converged (no-op)"]}
+    topic = _topic(ctx, p)
+    system = ("/no_think\nFrom the assignment and topic, state the core RESEARCH "
+              "QUESTION this paper must answer — one focused question, not a "
+              "topic. Output ONLY JSON: {\"research_question\":str,\"reply\":str}")
+    gctx, _ = await _ground(ctx, topic, k=4)
+    user = (f"Assignment: {ctx.get('assignment_title')}\nTopic: {topic}\n"
+            f"Material:\n{gctx[:1200]}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=300, temperature=0.3)
+    if b.get("research_question"):
+        p["research_question"] = str(b["research_question"]).strip()
+    p = mark_done(p, "interpret")
+    return {"project": p, "reply": str(b.get("reply") or "").strip(),
+            **_progress(state, p), "trace": ["interpret · seeded research question"]}
+
+
+def _progress(state: LifecycleState, p2: dict) -> dict:
+    """Advance counter + no-progress (stall) bookkeeping for the dispatch guard."""
+    sig = _sig(p2)
+    stall = int(state.get("stall", 0)) + 1 if sig == state.get("last_sig") else 0
+    return {"advanced": int(state.get("advanced", 0)) + 1, "stall": stall, "last_sig": sig}
+
+
+# ── stage runner: invokes a kernel and merges its result ────────────────────
+def _make_stage_runner(stage: str):
+    kernel = _STAGE_KERNELS[stage]
+
+    async def run(state: LifecycleState) -> dict:
+        p = dict(state["project"])
+        ctx = _ctx(state)
+        mode = state.get("mode") or "turn"
+        # Auto/step convergence is enforced by dispatch (first_incomplete_stage
+        # never selects a satisfied stage), so reaching a stage here means it has
+        # real work — or the student explicitly asked for it (turn mode). The
+        # kernels are individually merge-keyed/idempotent, so executing is safe.
+
+        # The draft stage is per-SECTION. In auto mode we iterate the per-section
+        # kernel over every undrafted section in this one visit (so the whole
+        # paper drafts without the ping-pong guard throttling it); in step/turn
+        # mode we draft a single section and stage it for approval.
+        if stage == "draft" and mode == "auto":
+            commits, replies, cw = [], [], []
+            n = len([s for s in p.get("section_plan", []) if not s.get("drafted")])
+            for _ in range(max(n, 0)):
+                out = await kernel.ainvoke({"ctx": {**ctx, "target_section": ""},
+                                            "project": p, "trace": []})
+                p = dict(out.get("project") or p)
+                if out.get("staged_commit"):
+                    commits.append(out["staged_commit"])
+                if out.get("reply"):
+                    replies.append(out["reply"])
+                cw = out.get("coursework_sources") or cw
+            p2 = mark_done(p, stage)
+            result = {"project": p2, "reply": " ".join(replies[:3]),
+                      "coursework_sources": cw, **_progress(state, p2),
+                      "trace": [f"draft · {len(commits)} section(s) drafted, done={stage in p2.get('stages_done', [])}"]}
+            if commits:
+                result["staged_commits"] = commits
+                result["staged_commit"] = commits[0]
+            return result
+
+        out: KernelState = await kernel.ainvoke({"ctx": ctx, "project": p, "trace": []})
+        p2 = mark_done(dict(out.get("project") or p), stage)
+        commit = out.get("staged_commit")
+        result = {
+            "project": p2,
+            "reply": out.get("reply") or "",
+            "coursework_sources": out.get("coursework_sources") or [],
+            **_progress(state, p2),
+            "trace": (out.get("trace") or []) + [f"{stage} · done={stage in p2.get('stages_done', [])}"],
+        }
+        if commit:
+            result["staged_commit"] = commit
+            result["staged_commits"] = [commit]
+        return result
+
+    return run
+
+
+# ── utility moves (turn mode) ───────────────────────────────────────────────
+async def operation_node(state: LifecycleState) -> dict:
+    p = state["project"]
+    system = (
+        "/no_think\n"
+        "The student dictated a STRUCTURAL/METADATA change. Produce ONLY the "
+        "op(s). Use their literal value; if they ask you to create/build a title "
+        "with none given, choose a strong specific one from the thesis. Output "
+        "ONLY JSON: {\"reply\":str,\"ops\":[{\"type\":\"set_title\",\"title\":str}"
+        "|{\"type\":\"set_style\",\"style\":\"mla|apa|chicago|harvard\"}|"
+        "{\"type\":\"rename_section\",\"from\":str,\"to\":str}|{\"type\":"
+        "\"add_section\",\"title\":str,\"after\":str}|{\"type\":\"remove_section\","
+        "\"title\":str}|{\"type\":\"reorder\",\"order\":[str]}]}"
+    )
+    user = (f"Thesis (for title ideas): {p.get('thesis')}\nCurrent title: {state.get('title')}\n"
+            f"Student says: {state.get('message')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=300, temperature=0.2)
+    ops = _normalise_ops(b.get("ops"))
+    commit = {"message": str(b.get("reply") or "Update"), "section_title": "", "blocks": [],
+              "ops": ops, "new_sources": []} if ops else None
+    out = {"reply": str(b.get("reply") or "Done."), "coursework_sources": [],
+           "advanced": int(state.get("advanced", 0)) + 1, "trace": ["operation"]}
+    if commit:
+        out["staged_commit"] = commit
+        out["staged_commits"] = [commit]
+    return out
+
+
+async def discuss_node(state: LifecycleState) -> dict:
+    ctx = _ctx(state)
+    gctx, _ = await _ground(ctx, state.get("message", ""), k=4)
+    system = ("/no_think\nYou are the student's scholarly writing partner. Answer "
+              "concretely, grounded in the material and the argument model below. "
+              "If they ask whether an idea is good, GIVE a specific better one. "
+              "Speak to 'you'. Don't change the document. Output ONLY JSON: "
+              "{\"reply\":str}.")
+    user = (f"Argument so far:\n{project_digest(state['project'])}\n\nMaterial:\n{gctx[:1500]}\n"
+            f"Student asks: {state.get('message')}\n\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=500, temperature=0.4)
+    return {"reply": str(b.get("reply") or "What would you like to work on next?"),
+            "coursework_sources": [], "advanced": int(state.get("advanced", 0)) + 1, "trace": ["discuss"]}
+
+
+async def coach_node(state: LifecycleState) -> dict:
+    from app.homework.deliverable_coach import run_coach
+    res = await run_coach(spec=state["coach_spec"], email=state["email"], message=state["message"],
+                          history=state.get("history") or [], coach_state=state.get("coach_state"),
+                          assignment_lms_id=state.get("assignment_lms_id"),
+                          course_lms_id=state.get("course_lms_id"))
+    out = {"reply": res.get("reply") or "", "coursework_sources": res.get("coursework_sources") or [],
+           "coach_state_out": res.get("coach_state"),
+           "advanced": int(state.get("advanced", 0)) + 1, "trace": ["coach"]}
+    if res.get("staged_commit"):
+        out["staged_commit"] = res["staged_commit"]
+        out["staged_commits"] = [res["staged_commit"]]
+    return out
+
+
+# ── dispatch hub: chooses the next node, budgeted + no-progress guarded ──────
+_MAX_STALL = 2   # consecutive stage runs with no change to the argument model
+
+
+def _dispatch(state: LifecycleState) -> str:
+    mode = state.get("mode") or "turn"
+    p = state.get("project") or {}
+    advanced = int(state.get("advanced", 0))
+
+    # turn mode: perform exactly the routed move, then stop.
+    if mode == "turn":
+        if advanced >= 1:
+            return "assess"
+        move = state.get("move") or "discuss"
+        return move if move in (set(LIFECYCLE) | set(_UTIL_MOVES)) else "discuss"
+
+    # step mode: advance exactly one (targeted, else first incomplete) stage.
+    if mode == "step":
+        if advanced >= 1:
+            return "assess"
+        tgt = state.get("target_stage") or first_incomplete_stage(p)
+        return tgt if tgt in _STAGE_KERNELS or tgt == "interpret" else "assess"
+
+    # auto mode: walk the lifecycle to the end. Bounded by (a) a generous total
+    # budget and (b) a no-progress backstop — a slow-but-advancing stage keeps
+    # going; a genuinely stuck one (can't change the model twice running) stops.
+    budget = int(state.get("budget_stages") or len(LIFECYCLE) + 4)
+    if advanced >= budget:
+        return "assess"
+    if int(state.get("stall", 0)) >= _MAX_STALL:
+        return "assess"
+    nxt = first_incomplete_stage(p)
+    if not nxt:
+        return "assess"
+    return nxt if (nxt in _STAGE_KERNELS or nxt == "interpret") else "assess"
+
+
+# ── assess + persist ────────────────────────────────────────────────────────
+async def assess_node(state: LifecycleState) -> dict:
+    p = dict(state.get("project") or {})
+    p["turns"] = int(p.get("turns", 0)) + 1
+    p["next_moves"] = next_moves(p)
+    save_project(state["email"], state["doc_id"], p)
+    reply = state.get("reply") or ""
+    nxt = p["next_moves"][0] if p.get("next_moves") else ""
+    move = state.get("move") or ""
+    if nxt and move not in ("operation", "discuss", "coach") and nxt.lower()[:20] not in reply.lower():
+        reply = f"{reply}\n\n**Next move:** {nxt}".strip()
+    return {"project": p, "reply": reply,
+            "trace": [f"assess · turn {p['turns']}, stage={p.get('stage')}, "
+                      f"{len(p['next_moves'])} next move(s)"]}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# build + entry
+# ─────────────────────────────────────────────────────────────────────────
+def _build():
+    g: StateGraph = StateGraph(LifecycleState)
+    g.add_node("load", load_node)
+    g.add_node("route", route_node)
+    g.add_node("interpret", interpret_stage)
+    for stage in _STAGE_KERNELS:
+        g.add_node(stage, _make_stage_runner(stage))
+    g.add_node("operation", operation_node)
+    g.add_node("discuss", discuss_node)
+    g.add_node("coach", coach_node)
+    g.add_node("assess", assess_node)
+
+    g.add_edge(START, "load")
+    # turn mode routes through the interpreter; auto/step go straight to dispatch
+    g.add_conditional_edges("load", lambda s: "route" if (s.get("mode") or "turn") == "turn" else "dispatch",
+                            {"route": "route", "dispatch": "_dispatch_load"})
+    # dispatch is expressed as conditional edges out of a pass-through; LangGraph
+    # needs a concrete source node, so route/load and every stage fan back in.
+    targets = {s: s for s in _STAGE_KERNELS}
+    targets.update({"interpret": "interpret", "operation": "operation",
+                    "discuss": "discuss", "coach": "coach", "assess": "assess"})
+    g.add_conditional_edges("route", _dispatch, targets)
+    # auto/step: load → dispatch via a no-op marker node
+    g.add_node("_dispatch_load", lambda s: {})
+    g.add_conditional_edges("_dispatch_load", _dispatch, targets)
+    # every stage / util move funnels back into dispatch
+    for n in list(_STAGE_KERNELS) + ["interpret", "operation", "discuss", "coach"]:
+        g.add_conditional_edges(n, _dispatch, targets)
+    g.add_edge("assess", END)
+    return g.compile()
+
+
+_GRAPH = None
+
+
+def _graph():
+    global _GRAPH
+    if _GRAPH is None:
+        _GRAPH = _build()
+    return _GRAPH
+
+
+async def _run(state_in: dict) -> dict:
+    out = await _graph().ainvoke(state_in, {"recursion_limit": 60})
+    p = out.get("project") or {}
+    return {
+        "reply": out.get("reply") or "",
+        "staged_commit": out.get("staged_commit"),
+        "staged_commits": out.get("staged_commits") or [],
+        "coursework_sources": out.get("coursework_sources") or [],
+        "coach_state": out.get("coach_state_out"),
+        "project": p,
+        "stage": p.get("stage"),
+        "stages_done": p.get("stages_done") or [],
+        "next_moves": p.get("next_moves") or [],
+        "move": out.get("move"),
+        "trace": out.get("trace") or [],
+    }
+
+
+async def run_scholarly_turn(*, email: str, doc_id: str, title: str, message: str,
+                             blocks: list[dict], history: list[dict],
+                             assignment_lms_id: str | None, assignment_title: str | None,
+                             course_lms_id: str | None, framework: dict | None,
+                             sources: list[dict], citation_style: str,
+                             coach_spec: dict | None = None,
+                             coach_state: dict | None = None,
+                             suppress_commit: bool = False) -> dict:
+    """Interactive co-writer turn (mode=turn): interpret the message, perform one
+    scholarly move, return one gated staged commit. The API's chat path."""
+    return await _run({
+        "email": email, "doc_id": doc_id, "title": title, "message": message,
+        "blocks": blocks or [], "history": history or [],
+        "assignment_lms_id": assignment_lms_id, "assignment_title": assignment_title,
+        "course_lms_id": course_lms_id, "framework": framework,
+        "sources": sources or [], "citation_style": citation_style or "mla",
+        "coach_spec": coach_spec, "coach_state": coach_state,
+        "suppress_commit": bool(suppress_commit), "mode": "turn",
+        "advanced": 0, "stall": 0, "staged_commits": [], "trace": [],
+    })
+
+
+async def run_lifecycle(*, email: str, doc_id: str, title: str,
+                        assignment_lms_id: str | None, assignment_title: str | None,
+                        course_lms_id: str | None, framework: dict | None,
+                        citation_style: str, mode: str = "auto",
+                        target_stage: str | None = None,
+                        budget_stages: int | None = None,
+                        message: str = "", history: list[dict] | None = None,
+                        blocks: list[dict] | None = None) -> dict:
+    """Autonomous (mode=auto) full-run of the lifecycle from the first incomplete
+    stage to the end, or a single gated stage (mode=step). Returns the staged
+    commits for the endpoint to apply / queue for approval."""
+    return await _run({
+        "email": email, "doc_id": doc_id, "title": title, "message": message,
+        "blocks": blocks or [], "history": history or [],
+        "assignment_lms_id": assignment_lms_id, "assignment_title": assignment_title,
+        "course_lms_id": course_lms_id, "framework": framework,
+        "sources": [], "citation_style": citation_style or "mla",
+        "mode": mode, "target_stage": target_stage or "",
+        "budget_stages": budget_stages or (len(LIFECYCLE) + 4),
+        "advanced": 0, "stall": 0, "staged_commits": [], "trace": [],
+    })

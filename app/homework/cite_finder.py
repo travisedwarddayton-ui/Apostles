@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 
 from app.homework.citation_engine import normalize_source
-from app.homework.doc_graph import _coursework_sources
+from app.homework.blocks import _coursework_sources
 from app.homework.retrieval import ground
 from app.qwen import QwenError, chat_json
 

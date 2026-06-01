@@ -27,6 +27,7 @@ their own targets.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import operator
 import os
@@ -315,6 +316,73 @@ async def _check_idempotent_writing(ctx) -> tuple[bool, str]:
     return True, "no analytical deliverable to test (skipped)"
 
 
+async def _check_lifecycle_autonomous(ctx) -> tuple[bool, str]:
+    """The scholarly writing lifecycle, end to end. A single autonomous run must
+    walk the argument from thesis to a fully drafted, cited paper (mode=auto),
+    and a SECOND run on the finished project must change nothing (idempotent /
+    convergent fixed point). This is the whole point of the rebuild — the graph
+    automates the lifecycle, and it converges. Cleans up the temp doc."""
+    from app.neo4j_driver import get_student_graph
+    from app.homework.lifecycle_graph import run_lifecycle
+    email = ctx["email"]
+    g = get_student_graph(email)
+    cands = await _find_draft_target(email) or []
+    if not cands:
+        return True, "no analytical target (skipped)"
+
+    def _snap(doc_id):
+        r = g.query("MATCH (d:HomeworkDoc {doc_id:$id}) RETURN d.project_json", {"id": doc_id}).result_set
+        p = json.loads(r[0][0]) if r and r[0][0] else {}
+        sec = p.get("section_plan") or []
+        return {"stage": p.get("stage"), "claims": len(p.get("claims", [])),
+                "evidence": len(p.get("evidence", [])), "sections": len(sec),
+                "drafted": sum(1 for s in sec if s.get("drafted")),
+                "counter": len(p.get("counterarguments", [])),
+                "conv": int(bool(p.get("conversation")))}
+
+    async with httpx.AsyncClient(timeout=600, headers=_hdr(ctx)) as cl:
+        for aid in cands[:3]:
+            doc_id = None
+            try:
+                doc_id = (await cl.post(f"{BASE}/api/homework/doc",
+                                        json={"assignment_lms_id": aid})).json().get("doc_id")
+                if not doc_id:
+                    continue
+                m = (await cl.post(f"{BASE}/api/homework/doc/{doc_id}/mold")).json()
+                fw = m.get("framework") or {}
+                if isinstance(fw.get("coach_spec"), dict):       # reflective → not lifecycle
+                    g.query("MATCH (d:HomeworkDoc {doc_id:$id}) DETACH DELETE d", {"id": doc_id})
+                    doc_id = None
+                    continue
+                row = g.query("MATCH (d:HomeworkDoc {doc_id:$id}) "
+                              "RETURN d.title, d.assignment_lms_id, d.course_lms_id, d.citation_style",
+                              {"id": doc_id}).result_set[0]
+                kw = dict(email=email, doc_id=doc_id, title=row[0] or "Untitled",
+                          assignment_lms_id=row[1], assignment_title="",
+                          course_lms_id=row[2], framework=fw,
+                          citation_style=row[3] or "mla", mode="auto", budget_stages=30)
+                r1 = await run_lifecycle(**kw)
+                s1 = _snap(doc_id)
+                r2 = await run_lifecycle(**kw)          # re-run on the finished project
+                s2 = _snap(doc_id)
+                reached = r1.get("stage") == "complete" and s1["claims"] > 0 \
+                    and s1["sections"] > 0 and s1["drafted"] == s1["sections"]
+                idem = (s2["claims"] == s1["claims"] and s2["sections"] == s1["sections"]
+                        and s2["drafted"] == s1["drafted"] and s2["counter"] <= s1["counter"]
+                        and abs(s2["evidence"] - s1["evidence"]) <= 2 and s2["conv"] == s1["conv"])
+                ok = reached and idem
+                return ok, (f"auto→{r1.get('stage')} claims={s1['claims']} "
+                            f"drafted={s1['drafted']}/{s1['sections']} counter={s1['counter']} "
+                            f"conv={s1['conv']}; idempotent={idem}")
+            finally:
+                if doc_id:
+                    try:
+                        g.query("MATCH (d:HomeworkDoc {doc_id:$id}) DETACH DELETE d", {"id": doc_id})
+                    except Exception:
+                        pass
+    return True, "no analytical deliverable to run the lifecycle on (skipped)"
+
+
 # name -> (fn, critical)
 CHECKS: dict[str, tuple[Callable, bool]] = {
     "health":               (_check_health, True),
@@ -327,6 +395,7 @@ CHECKS: dict[str, tuple[Callable, bool]] = {
     "dictation_applies":    (_check_dictation_applies, True),
     "idempotent_writing":   (_check_idempotent_writing, True),
     "draft_cited":          (_check_draft_cited, True),
+    "lifecycle_autonomous": (_check_lifecycle_autonomous, True),
 }
 
 

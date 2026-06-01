@@ -36,7 +36,7 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
-from app.homework.scholarly_graph import run_scholarly_turn
+from app.homework.lifecycle_graph import run_scholarly_turn
 from app.homework.deliverable_spec import coaching_spec_for
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
@@ -614,11 +614,12 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     history = doc["chat"]
     doc_sources = doc.get("sources") or []
 
-    # The whole writing process is ONE LangGraph now (compose_graph): it
-    # classifies the turn's intent and routes to a focused node — apply an
-    # operation, draft content, coach, discuss, or offer a full draft. No
-    # routing glue here; the deliverable's coaching spec (derived at mold time,
-    # re-derived for legacy/None docs) is just passed in.
+    # The whole writing process is ONE LangGraph now (lifecycle_graph): a
+    # resumable state machine over the argument model. This chat turn runs it in
+    # mode="turn" — it interprets the message, routes to one scholarly STAGE
+    # (each a generate→evaluate→refine→commit sub-graph), and returns one gated
+    # staged commit. No routing glue here; the deliverable's coaching spec
+    # (derived at mold time, re-derived for legacy/None docs) is just passed in.
     framework = doc.get("framework") or {}
     deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
     coach_spec = framework.get("coach_spec")

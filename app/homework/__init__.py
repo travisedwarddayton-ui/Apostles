@@ -6,8 +6,18 @@ build a real document.  The agent pulls from the student's coursework
 synthesises every sentence — nothing on the page is templated.
 
 Pieces:
-  • doc_graph.py    — LangGraph (interpret → retrieve? → compose) that
-                      turns one chat turn into an updated document.
+  • lifecycle_graph.py — the scholarly writing LIFECYCLE as a resumable
+                      LangGraph state machine: interpret → thesis → argument →
+                      evidence → structure → draft → counter → situate →
+                      coherence → citations → integrity. Mode C — autonomous
+                      full-run (mode=auto), gated stage-by-stage (mode=step), or
+                      conversational co-writer (mode=turn, the /chat path).
+  • stage_kernel.py — the reusable generate→evaluate(gate)→refine(budgeted
+                      loop)→commit sub-graph every stage is built from.
+  • project_model.py — the persisted argument model with merge-keyed
+                      (idempotent) mutations + per-stage convergence criteria.
+  • blocks.py       — block/op normalisation + coursework-source grouping.
+  • writing_graph.py — per-section map-reduce drafter (reused by the draft stage).
   • retrieval.py    — coursework grounding (assignment- or course-scoped).
   • docx_export.py  — structured blocks → a real .docx via python-docx.
 
