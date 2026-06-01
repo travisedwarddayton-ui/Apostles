@@ -36,9 +36,8 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
-from app.homework.deliverable_coach import run_coach
+from app.homework.compose_graph import run_compose_turn
 from app.homework.deliverable_spec import coaching_spec_for
-from app.homework.doc_graph import run_turn
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
 from app.homework.writing_graph import run_draft
@@ -57,70 +56,6 @@ def _student_email(request: Request) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-# A message that DICTATES a document change (vs an answer to be coached).
-# Used so coached docs still let the student set the title/thesis/style,
-# add/rename sections, or paste content in — the coach would otherwise treat
-# the command as coaching input and never apply it.
-_DOC_COMMAND_RE = re.compile(
-    r"\b("
-    # create / set / suggest a title|thesis|heading|style|section|name —
-    # includes verbs that ask Dio to GENERATE the value, not just set a given one
-    r"(set|change|update|rename|fix|edit|make|create|generate|build|compose|"
-    r"put together|whip up|propose|suggest|come up with|write|draft|give me|need)\s+"
-    r"(me\s+)?(a|an|the|my)?\s*"
-    r"(title|thesis|heading|subtitle|style|citation|section|name)"
-    r"|call it|title it|name it|rename it"
-    r"|(switch|change|set)\s+(it\s+)?to\s+(apa|mla|chicago|harvard)|use\s+(apa|mla|chicago|harvard)|citation style"
-    r"|add\s+(a|an|the)?\s*\w*\s*section|new section|remove\s+(the\s+)?\w*\s*section|delete\s+(the\s+)?\w*\s*section|reorder"
-    r"|the thesis (is|should be)|thesis:|my thesis"
-    r"|dictate|write (this|the following|down)|put (this|that|it)|insert (this|the)|paste|add the following|type this"
-    r"|make the \w+ (say|read)"
-    r")\b", re.I)
-
-
-def _is_doc_command(message: str) -> bool:
-    """True if the message dictates a document change rather than answering a
-    coaching question."""
-    return bool(_DOC_COMMAND_RE.search(message or ""))
-
-
-# References to a document element — only when one of these appears (and the
-# fast-path regex didn't already decide) do we spend an LLM call to classify.
-_DOC_ELEMENT_RE = re.compile(
-    r"\b(title|thesis|heading|subtitle|section|style|citation|intro(duction)?|"
-    r"conclusion|abstract|paragraph|outline|body|bibliography|works cited)\b", re.I)
-
-
-async def _route_is_command(message: str) -> bool:
-    """Robust command-vs-coaching router: regex fast-path for the obvious
-    cases, then a cheap LLM classification for any other phrasing that
-    references a document element (so 'build the title', 'whip up a thesis',
-    etc. route to the editor regardless of the verb). Messages that don't even
-    mention a document element are coaching — no LLM call."""
-    msg = message or ""
-    if _is_doc_command(msg):
-        return True
-    if not _DOC_ELEMENT_RE.search(msg):
-        return False
-    try:
-        from app.qwen import QwenError, chat_json
-        b = await chat_json([
-            {"role": "system", "content":
-             "/no_think\nIn a homework-document chat, classify the student's "
-             "message. Is it a COMMAND to change the document — create / build "
-             "/ generate / set / rename a title, thesis, heading, section, or "
-             "style, or paste/insert content — or a COACHING message "
-             "(answering, discussing, reflecting, or ASKING for guidance)? A "
-             "request to MAKE/CREATE a title is a command; a QUESTION about "
-             "what the title should be is coaching. Output ONLY "
-             '{"command": true|false}.'},
-            {"role": "user", "content": f"Message: {msg}\n\nReturn ONLY the JSON."},
-        ], max_tokens=20, temperature=0)
-        return bool(isinstance(b, dict) and b.get("command"))
-    except Exception:
-        return False
 
 
 def _course_title(email: str, assignment_lms_id: str | None,
@@ -679,50 +614,32 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     history = doc["chat"]
     doc_sources = doc.get("sources") or []
 
-    # Specialised deliverables get their own coaching graph (built WITH the
-    # student rather than drafted for them). The spec is chosen at mold time
-    # and stored on the framework; fall back to re-deriving it.
+    # The whole writing process is ONE LangGraph now (compose_graph): it
+    # classifies the turn's intent and routes to a focused node — apply an
+    # operation, draft content, coach, discuss, or offer a full draft. No
+    # routing glue here; the deliverable's coaching spec (derived at mold time,
+    # re-derived for legacy/None docs) is just passed in.
     framework = doc.get("framework") or {}
     deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
     coach_spec = framework.get("coach_spec")
-    # Legacy docs stored a string key; derive a fresh spec for those.  Docs
-    # molded before a spec existed (None) get one derived on first chat.
     if coach_spec is None or isinstance(coach_spec, str):
         ct = _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"])
         coach_spec = await coaching_spec_for(
             email=email, deliverable_type=deliverable,
             course_lms_id=doc["course_lms_id"], course_title=ct)
-    coach_state_out = None
 
-    # Even in a coached doc, the student must be able to DICTATE document
-    # changes — set the title/thesis/style, add or rename a section, "put this
-    # in". The coach draws content out and would otherwise swallow such a
-    # command; route document commands to the co-writer (which applies ops +
-    # content), and keep substantive answers on the coach.
-    is_command = await _route_is_command(message)
-    if isinstance(coach_spec, dict) and not body.suppress_commit and not is_command:
-        result = await run_coach(
-            spec=coach_spec, email=email, message=message, history=history,
-            coach_state=doc.get("coach"),
-            assignment_lms_id=doc["assignment_lms_id"],
-            course_lms_id=doc["course_lms_id"])
-        coach_state_out = result.get("coach_state")
-    else:
-        result = await run_turn(
-            email=email,
-            doc_id=doc_id,
-            title=doc["title"],
-            message=message,
-            blocks=current_blocks,
-            history=history,
-            assignment_lms_id=doc["assignment_lms_id"],
-            assignment_title=doc["assignment_title"],
-            course_lms_id=doc["course_lms_id"],
-            framework=doc.get("framework"),
-            sources=doc_sources,
-            citation_style=doc.get("citation_style") or "mla",
-            suppress_commit=bool(body.suppress_commit),
-        )
+    result = await run_compose_turn(
+        email=email, doc_id=doc_id, title=doc["title"], message=message,
+        blocks=current_blocks, history=history,
+        assignment_lms_id=doc["assignment_lms_id"],
+        assignment_title=doc["assignment_title"],
+        course_lms_id=doc["course_lms_id"], framework=doc.get("framework"),
+        sources=doc_sources, citation_style=doc.get("citation_style") or "mla",
+        coach_spec=coach_spec if isinstance(coach_spec, dict) else None,
+        coach_state=doc.get("coach"),
+        suppress_commit=bool(body.suppress_commit),
+    )
+    coach_state_out = result.get("coach_state")
 
     # Resolve the staged commit (if any) into a ready-to-apply form: assign
     # stable ids to newly-cited works, rewrite the model's ad-hoc refs in the
