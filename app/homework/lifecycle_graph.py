@@ -1016,35 +1016,58 @@ async def route_node(state: LifecycleState) -> dict:
         return {"move": "discuss", "trace": ["route · discuss (suppress)"]}
     coached = bool(state.get("coach_spec"))
     p = state.get("project") or {}
+    if coached:
+        # A reflective/coached deliverable (e.g. a circumstance report) is built
+        # WITH the student, not argued. It must NOT run the scholarly lifecycle
+        # (thesis/argument/evidence/…) — that machinery forges contestable claims
+        # the student never made and, with no factual anchor, hallucinates. Only
+        # coach / operation (title/style) / discuss apply.
+        system = (
+            "/no_think\n"
+            "Route ONE turn in a COACHING session for a reflective course "
+            "deliverable. Output ONLY JSON: {\"move\":\"<coach|operation>\"}.\n"
+            " • coach — ANYTHING about the deliverable's substance OR a question "
+            "about it (their reflection, analysis, experience, their chosen "
+            "subject, 'what am I analysing', 'what next', asking you to develop "
+            "it). This is the DEFAULT and handles questions too.\n"
+            " • operation — ONLY an explicit command to set the title / citation "
+            "style / section structure.\n"
+            "Never route to a scholarly argument; the coach answers questions "
+            "from what the STUDENT has said, not from course-material examples."
+        )
+        user = (f"Student says: {state.get('message')}\n\nReturn ONLY the JSON.")
+        b = await _chat(system, user, max_tokens=40, temperature=0)
+        mv = str(b.get("move") or "").lower()
+        # Questions + substance both go to the coach (its answer_node grounds in
+        # the student's own words); only explicit metadata ops go to operation.
+        move = "operation" if mv == "operation" else "coach"
+        return {"move": move, "trace": [f"route · {move} (coached)"]}
+
     system = (
         "/no_think\n"
         "Route ONE turn in a scholarly writing session to the MOVE it calls for. "
         "Output ONLY JSON: {\"move\":\"<advance|thesis|argument|evidence|draft|"
-        "counter|situate|coherence|operation|"
-        + ("coach|" if coached else "") + "discuss>\",\"section\":\"<section "
+        "counter|situate|coherence|operation|discuss>\",\"section\":\"<section "
         "title if relevant, else empty>\"}.\n"
         " • advance — 'what's next', 'keep going', 'continue': PERFORM the next "
         "lifecycle step automatically.\n"
         " • thesis/argument/evidence/draft/counter/situate/coherence — the named "
         "scholarly move.\n"
         " • operation — an explicit command to set the title/style/sections.\n"
-        + ("  • coach — the student is giving their OWN reflection (reflective "
-           "deliverable).\n" if coached else "")
-        + " • discuss — a question/chat with no change to the paper.\n"
+        " • discuss — a question/chat with no change to the paper.\n"
         "An explicit 'set/create/build the title', 'switch style', 'add a "
         "section' is operation. 'write/draft X' is draft."
     )
-    user = (f"Deliverable: {'reflective (coached)' if coached else 'scholarly paper'}\n"
-            f"Thesis so far: {p.get('thesis') or '(none)'}\n"
+    user = (f"Thesis so far: {p.get('thesis') or '(none)'}\n"
             f"Stage: {p.get('stage')}\nStudent says: {state.get('message')}\n\nReturn ONLY the JSON.")
-    move = "thesis" if (not p.get("thesis") and not coached) else ("coach" if coached else "discuss")
+    move = "thesis" if not p.get("thesis") else "discuss"
     section = ""
     b = await _chat(system, user, max_tokens=60, temperature=0)
     valid = set(LIFECYCLE) | set(_UTIL_MOVES) | {"advance"}
     if b.get("move") in valid:
         move = b["move"]
     section = str(b.get("section") or "").strip()
-    if move == "coach" and not coached:
+    if move == "coach":          # no coach spec → treat as drafting
         move = "draft"
     # 'advance' resolves to the first incomplete lifecycle stage
     if move == "advance":
@@ -1143,15 +1166,25 @@ async def operation_node(state: LifecycleState) -> dict:
     system = (
         "/no_think\n"
         "The student dictated a STRUCTURAL/METADATA change. Produce ONLY the "
-        "op(s). Use their literal value; if they ask you to create/build a title "
-        "with none given, choose a strong specific one from the thesis. Output "
-        "ONLY JSON: {\"reply\":str,\"ops\":[{\"type\":\"set_title\",\"title\":str}"
-        "|{\"type\":\"set_style\",\"style\":\"mla|apa|chicago|harvard\"}|"
-        "{\"type\":\"rename_section\",\"from\":str,\"to\":str}|{\"type\":"
-        "\"add_section\",\"title\":str,\"after\":str}|{\"type\":\"remove_section\","
-        "\"title\":str}|{\"type\":\"reorder\",\"order\":[str]}]}"
+        "op(s). Use their literal value when they give one.\n"
+        "TITLE RULE (critical): if you must create a title, base it ONLY on the "
+        "subject the student named, the deliverable type, and the thesis IF one "
+        "exists. Do NOT invent specifics — techniques, technologies, sub-claims, "
+        "attributes (e.g. don't claim an artist uses 'digital sampling' or any "
+        "method) unless the thesis or the student stated it. With no thesis yet, "
+        "prefer a SIMPLE accurate title naming the subject (e.g. \"<Subject>: "
+        "<deliverable type>\"); never assert something about the subject you "
+        "cannot back up.\n"
+        "Output ONLY JSON: {\"reply\":str,\"ops\":[{\"type\":\"set_title\","
+        "\"title\":str}|{\"type\":\"set_style\",\"style\":\"mla|apa|chicago|"
+        "harvard\"}|{\"type\":\"rename_section\",\"from\":str,\"to\":str}|"
+        "{\"type\":\"add_section\",\"title\":str,\"after\":str}|{\"type\":"
+        "\"remove_section\",\"title\":str}|{\"type\":\"reorder\",\"order\":[str]}]}"
     )
-    user = (f"Thesis (for title ideas): {p.get('thesis')}\nCurrent title: {state.get('title')}\n"
+    deliv = ((state.get("framework") or {}).get("deliverable") or {}).get("deliverable_type") or "paper"
+    user = (f"Deliverable type: {deliv}\nThesis (only basis for specifics): "
+            f"{p.get('thesis') or '(none — do not invent specifics)'}\n"
+            f"Current title: {state.get('title')}\n"
             f"Student says: {state.get('message')}\n\nReturn ONLY the JSON.")
     b = await _chat(system, user, max_tokens=300, temperature=0.2)
     ops = _normalise_ops(b.get("ops"))

@@ -45,7 +45,14 @@ _TUTOR_GUARD = (
     "never refer to 'students' in the third person or give instructor / "
     "prompt-design advice. When the student asks whether an idea is good or for "
     "a better one, give a concrete, grounded better idea — never just tell them "
-    "to 'refine it' or 'be more specific'.\n\n"
+    "to 'refine it' or 'be more specific'.\n"
+    "FAITHFULNESS (critical): use the student's EXACT words for any song, work, "
+    "title, name, or specific term they give — quote it verbatim; never rename, "
+    "'correct', translate, or substitute a different one. Expand an obvious "
+    "abbreviation faithfully (e.g. 'hwy to hell' = 'Highway to Hell'), never into "
+    "a different title. Never attribute to them a choice, work, or claim they did "
+    "not actually make. If you're unsure what they meant, ask — do not guess a "
+    "title.\n\n"
 )
 
 
@@ -226,8 +233,14 @@ async def coach_node(state: CoachState) -> dict:
         "/no_think\n" + spec["persona"] + _TUTOR_GUARD +
         "Work ONE thing at a time. Judge the student's answer to the current "
         "focus:\n" + judge +
+        "ALSO: if this message names the SUBJECT of the deliverable — the song, "
+        "work, text, or topic they will analyse — record it (faithfully, "
+        "abbreviations expanded, exactly their choice) in 'topic'. Otherwise "
+        "leave 'topic' empty. This is remembered so you never later ask what "
+        "they chose or substitute a different work.\n"
         "Keep it to 2-4 sentences. Output ONLY JSON: {\"captured\": bool, "
         "\"student_words\": \"<their point, tightened, accurate>\", "
+        "\"topic\": \"<the subject they named, faithfully, or empty>\", "
         "\"reply\": \"<your response + the single next question>\"}."
     )
     user = (
@@ -240,18 +253,25 @@ async def coach_node(state: CoachState) -> dict:
         + (f"Already captured:\n{captured_block}\n\n" if captured_block else "")
         + f"Student's answer: {state.get('message') or ''}\n\nReturn ONLY the JSON."
     )
-    reply, captured, words = "", False, ""
+    reply, captured, words, topic = "", False, "", ""
     try:
         b = await chat_json([{"role": "system", "content": system},
                              {"role": "user", "content": user}],
-                            max_tokens=600, temperature=0.45)
+                            max_tokens=600, temperature=0.3)
         if isinstance(b, dict):
             captured = bool(b.get("captured"))
             words = str(b.get("student_words") or "").strip()
+            topic = str(b.get("topic") or "").strip()
             reply = str(b.get("reply") or "").strip()
     except QwenError as e:
         logger.warning("coach failed: %s", e)
         reply = "Let's stay with this — tell me more, as specifically as you can."
+
+    # Remember the named subject immediately, even when the dimension still needs
+    # more depth — so the coach never later asks what they chose or hallucinates a
+    # different work from course-material examples.
+    if topic and not (coach.get("piece", {}) or {}).get("topic"):
+        coach.setdefault("piece", {})["topic"] = topic[:120]
 
     if captured and cur_d is not None and words:
         cur_d["captured"] = True
@@ -271,16 +291,42 @@ async def answer_node(state: CoachState) -> dict:
     coach = state["coach"]
     cur = state.get("current")
     cur_d = next((d for d in coach["dimensions"] if d["key"] == cur), None)
+    # What the STUDENT has actually told us — their own choices/words. Questions
+    # about THEIR deliverable (what's my topic, what song am I analyzing) must be
+    # answered from THIS, never from course-material examples (which would invent
+    # a different subject than the one they chose).
+    piece = coach.get("piece", {}) or {}
+    told_bits = []
+    if piece.get("topic"):
+        told_bits.append(f"Their chosen subject/topic: {piece['topic']}")
+    cap = "\n".join(f"  - {d['label']}: {d['student_words']}"
+                    for d in coach["dimensions"] if d.get("captured") and d.get("student_words"))
+    if cap:
+        told_bits.append("What they've told you so far:\n" + cap)
+    hist = "\n".join(f"  {h.get('role')}: {str(h.get('content', ''))[:160]}"
+                     for h in (state.get("history") or [])[-6:]
+                     if h.get("role") in ("user", "assistant") and h.get("content"))
+    if hist:
+        told_bits.append("Recent conversation:\n" + hist)
+    told = "\n\n".join(told_bits)
     system = (
         "/no_think\n" + spec["persona"] + _TUTOR_GUARD +
-        "Answer the student's question helpfully and concretely, grounded in "
-        "the course material and the method — then gently return them to the "
-        "work with the current question. Do NOT write their deliverable for "
-        "them. 2-5 sentences. Output ONLY JSON: {\"reply\": \"...\"}."
+        "Answer the student's question, then gently return them to the work with "
+        "the current question. Do NOT write their deliverable for them. 2-5 "
+        "sentences.\n"
+        "GROUNDING RULE: for any question about THEIR OWN deliverable — their "
+        "topic, their chosen song/work, what they are analysing, what they've "
+        "said — answer ONLY from 'WHAT THE STUDENT HAS TOLD YOU' below. NEVER "
+        "substitute an example from the course material; the course material is a "
+        "method reference, NOT their subject. If they have not yet told you their "
+        "subject, say so and ask — never invent one.\n"
+        "Output ONLY JSON: {\"reply\": \"...\"}."
     )
     user = (
-        f"Current focus: {(cur_d['label'] + ' — ' + cur_d['hint']) if cur_d else 'assembling'}\n"
-        + (f"Course material:\n{state.get('cw_excerpt')}\n\n" if state.get("cw_excerpt") else "")
+        f"Current focus: {(cur_d['label'] + ' — ' + cur_d['hint']) if cur_d else 'assembling'}\n\n"
+        + (f"WHAT THE STUDENT HAS TOLD YOU:\n{told}\n\n" if told else "WHAT THE STUDENT HAS TOLD YOU: (nothing yet)\n\n")
+        + (f"Course material (METHOD reference only — not their subject):\n{state.get('cw_excerpt')}\n\n"
+           if state.get("cw_excerpt") else "")
         + f"Student asks: {state.get('message') or ''}\n\nReturn ONLY {{\"reply\": \"...\"}}."
     )
     reply = ""
