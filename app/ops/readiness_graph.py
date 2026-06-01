@@ -218,6 +218,53 @@ async def _check_draft_cited(ctx) -> tuple[bool, str]:
     return True, "all candidates were coach-routed (no draft deliverable to test)"
 
 
+async def _check_dictation_applies(ctx) -> tuple[bool, str]:
+    """In a COACHED doc, dictating the title must still APPLY it — the coach
+    must not swallow the command. Finds a coach-routed deliverable, sends a
+    title command, asserts the title actually changed, and cleans up."""
+    from app.neo4j_driver import get_student_graph
+    email = ctx["email"]
+    g = get_student_graph(email)
+    rows = g.query(
+        """
+        MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        OPTIONAL MATCH (c)-[*1..4]->(ch:LMSChunk)
+        WITH a.lms_id AS aid, count(DISTINCT ch) AS n WHERE n > 0
+        OPTIONAL MATCH (d:HomeworkDoc {assignment_lms_id: aid})
+        WITH aid, count(d) AS docs WHERE docs = 0
+        RETURN aid LIMIT 12
+        """).result_set or []
+    cands = [r[0] for r in rows if r[0]]
+    if not cands:
+        return True, "no doc target available (skipped)"
+    marker = "Dictation Check Title"
+    async with httpx.AsyncClient(timeout=120, headers=_hdr(ctx)) as cl:
+        for aid in cands[:4]:
+            doc_id = None
+            try:
+                doc_id = (await cl.post(f"{BASE}/api/homework/doc",
+                                        json={"assignment_lms_id": aid})).json().get("doc_id")
+                if not doc_id:
+                    continue
+                m = (await cl.post(f"{BASE}/api/homework/doc/{doc_id}/mold")).json()
+                if not isinstance((m.get("framework") or {}).get("coach_spec"), dict):
+                    g.query("MATCH (d:HomeworkDoc {doc_id:$id}) DETACH DELETE d", {"id": doc_id})
+                    doc_id = None
+                    continue
+                r = (await cl.post(f"{BASE}/api/homework/doc/{doc_id}/chat",
+                                   json={"message": f"set the title to {marker}"})).json()
+                applied = r.get("applied") or {}
+                return applied.get("title") == marker, \
+                    f"coached doc, title→{applied.get('title')!r}"
+            finally:
+                if doc_id:
+                    try:
+                        g.query("MATCH (d:HomeworkDoc {doc_id:$id}) DETACH DELETE d", {"id": doc_id})
+                    except Exception:
+                        pass
+    return True, "no coach-routed deliverable to test (skipped)"
+
+
 # name -> (fn, critical)
 CHECKS: dict[str, tuple[Callable, bool]] = {
     "health":               (_check_health, True),
@@ -227,6 +274,7 @@ CHECKS: dict[str, tuple[Callable, bool]] = {
     "pedagogy_routing":     (_check_pedagogy_routing, True),
     "initiative_leads":     (_check_initiative_leads, True),
     "course_chat_grounded": (_check_course_chat_grounded, True),
+    "dictation_applies":    (_check_dictation_applies, True),
     "draft_cited":          (_check_draft_cited, True),
 }
 
