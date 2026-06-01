@@ -57,6 +57,8 @@ from langgraph.graph import END, START, StateGraph
 from app.homework.blocks import (_coursework_sources, _doc_to_text,
                                  _normalise_blocks, _normalise_ops)
 from app.homework.cite_finder import find_citations, web_search
+from app.homework.grounding import (gather_grounding, grounded_generate,
+                                    student_source)
 from app.homework.project_model import (LIFECYCLE, claims_under_evidenced,
                                         empty_project, evidence_satisfied,
                                         first_incomplete_stage, load_project,
@@ -127,6 +129,22 @@ def _clean_src(cand: dict) -> dict:
     return s
 
 
+def _student_facts(ctx: dict):
+    """The student's OWN words as highest-authority grounding sources — their
+    current message + recent user turns. Deliberately NOT the title (which may be
+    machine-generated and was the seed of the hallucination); the title still
+    drives the retrieval query, but it is not treated as a student-stated fact."""
+    facts = []
+    if (ctx.get("message") or "").strip():
+        facts.append(student_source(ctx["message"], title="what they just said"))
+    for h in reversed(ctx.get("history") or []):
+        if h.get("role") == "user" and h.get("content"):
+            facts.append(student_source(str(h["content"])[:200], title="they said earlier"))
+        if len(facts) >= 5:
+            break
+    return facts
+
+
 def _findings_blob(state: KernelState) -> str:
     return json.dumps(state.get("findings") or [])[:1200]
 
@@ -174,83 +192,103 @@ async def _research_context(ctx: dict, query: str, *, k: int = 6,
 # ═══════════════════════════════════════════════════════════════════════════
 # STAGE: thesis — forge an arguable thesis (generate→evaluate→refine→commit)
 # ═══════════════════════════════════════════════════════════════════════════
+_THESIS_SYS = (
+    "/no_think\n"
+    "You are the student's scholarly writing partner. PROACTIVELY forge a strong, "
+    "ARGUABLE thesis for THEIR paper — one contestable claim with clear stakes — "
+    "ON THE TOPIC THEY ARE WRITING ABOUT. Give ONE declarative sentence (never a "
+    "question). In the reply, name the source the thesis rests on. Speak to 'you'."
+)
+_THESIS_SCHEMA = ('Output ONLY JSON: {"thesis":"<one declarative sentence>",'
+                  '"research_question":"<inquiry>","significance":"<stakes>",'
+                  '"reply":"<present the thesis + the source it rests on, 2-3 sentences>"}')
+
+
 async def thesis_generate(state: KernelState) -> dict:
     ctx, p = state["ctx"], state["project"]
     topic = _topic(ctx, p)
-    # Ground in coursework AND real web research about the subject, so the thesis
-    # rests on retrieved FACTS, not invention. always_web because a course can be
-    # rich in general material yet say nothing about the student's actual subject.
-    rctx, sources, used_web = await _research_context(ctx, topic, k=6, always_web=True)
-    system = (
-        "/no_think\n"
-        "You are the student's scholarly writing partner. PROACTIVELY forge a "
-        "strong, ARGUABLE thesis for THEIR paper — one contestable claim with "
-        "clear stakes — ON THE TOPIC THEY ARE WRITING ABOUT.\n"
-        "GROUNDING RULE (critical): base the thesis ONLY on facts supported by "
-        "the SOURCES below (course material + web research). Do NOT assert "
-        "specifics — techniques, technologies, events, attributes — unless a "
-        "source supports them. If the sources don't support a specialised angle, "
-        "forge a thesis they DO support rather than inventing one. Never state "
-        "something about the subject you cannot ground. In the reply, NAME the "
-        "source the thesis rests on. Give ONE declarative sentence (never a "
-        "question). Speak to 'you'.\n"
-        "Output ONLY JSON: {\"thesis\": \"<committed arguable claim, one "
-        "declarative sentence, grounded in the sources>\", \"research_question\": "
-        "\"<the underlying inquiry>\", \"significance\": \"<the stakes>\", "
-        "\"reply\": \"<present the thesis + the source it rests on, 2-3 "
-        "sentences>\"}"
-    )
-    user = (f"Paper topic: {topic}\nRecent conversation:\n{_recent(ctx) or '(none)'}\n\n"
-            f"SOURCES:\n{rctx or '(no sources found — say so; do not invent facts)'}\n\n"
-            f"Current thesis: {p.get('thesis') or '(none yet)'}\n"
-            f"Student says: {ctx.get('message')}\n\nReturn ONLY the JSON.")
-    b = await _chat(system, user, max_tokens=500, temperature=0.3)
-    thesis = str(b.get("thesis") or "").strip()
+    # ONE grounding entry point: the student's words + coursework + web research.
+    g = await gather_grounding(email=ctx["email"], query=topic,
+                               student_facts=_student_facts(ctx),
+                               course_lms_id=ctx.get("course_lms_id"),
+                               assignment_lms_id=ctx.get("assignment_lms_id"),
+                               always_web=True)
+    user = (f"Paper topic: {topic}\nRecent conversation:\n{_recent(ctx) or '(none)'}\n"
+            f"Current thesis: {p.get('thesis') or '(none yet)'}\nStudent says: {ctx.get('message')}")
+    res = await grounded_generate(system=_THESIS_SYS, user=user, grounding=g,
+                                  factual_keys=["thesis"], judge=True,
+                                  max_tokens=500, temperature=0.3, schema_hint=_THESIS_SCHEMA)
+    d = res.data
+    thesis = str(d.get("thesis") or "").strip()
     return {"proposal": {"thesis": thesis if not thesis.endswith("?") else "",
-                         "research_question": str(b.get("research_question") or "").strip(),
-                         "significance": str(b.get("significance") or "").strip(),
-                         "reply": str(b.get("reply") or "").strip()},
-            "coursework_sources": sources,
-            "trace": [f"thesis grounded in {'coursework+web' if used_web else 'coursework'}"]}
+                         "research_question": str(d.get("research_question") or "").strip(),
+                         "significance": str(d.get("significance") or "").strip(),
+                         "reply": str(d.get("reply") or "").strip(),
+                         "_grounding": g, "_faithful": res.verdict.ok(),
+                         "_unsupported": res.verdict.unsupported},
+            "coursework_sources": [s.as_dict() for s in g.sources if s.kind in ("coursework", "web")],
+            "trace": [f"thesis grounded ({len(g.sources)} src) faithful={res.verdict.ok()} "
+                      f"{res.verdict.unsupported[:2]}"]}
 
 
 async def thesis_evaluate(state: KernelState) -> dict:
     pr = state["proposal"]
+    # Faithfulness is part of the gate: an ungrounded thesis is WEAK regardless
+    # of rhetorical quality.
+    findings = [{"issue": f"asserts something not in the sources: {u}"}
+                for u in (pr.get("_unsupported") or [])]
     system = (
         "/no_think\n"
-        "Judge a thesis like a committee member. It is STRONG only if it is: "
-        "(1) a single declarative claim, not a question or topic; (2) "
-        "CONTESTABLE (a reasonable scholar could disagree); (3) carries clear "
-        "STAKES (a 'so what'). Output ONLY JSON: {\"verdict\":\"strong|weak\", "
+        "Judge a thesis like a committee member. STRONG only if it is: (1) a "
+        "single declarative claim, not a question or topic; (2) CONTESTABLE; (3) "
+        "carries clear STAKES. Output ONLY JSON: {\"verdict\":\"strong|weak\", "
         "\"findings\":[{\"issue\":str}]}"
     )
     user = (f"Thesis: {pr.get('thesis')}\nStakes: {pr.get('significance')}\n\nReturn ONLY the JSON.")
     b = await _chat(system, user, max_tokens=300, temperature=0.1)
-    return {"verdict": b.get("verdict"), "findings": b.get("findings")}
+    if str(b.get("verdict") or "").lower() == "weak":
+        findings += [f for f in (b.get("findings") or []) if isinstance(f, dict) and f.get("issue")]
+    return {"verdict": "weak" if findings else "strong", "findings": findings}
 
 
 async def thesis_refine(state: KernelState) -> dict:
     ctx, pr = state["ctx"], state["proposal"]
-    system = (
-        "/no_think\n"
-        "Sharpen this thesis to fix the critique: make it a single contestable "
-        "declarative claim with explicit stakes, still grounded in the topic. "
-        "Output ONLY JSON: {\"thesis\":str, \"research_question\":str, "
-        "\"significance\":str, \"reply\":str}"
-    )
-    user = (f"Critique to fix:\n{_findings_blob(state)}\n\nCurrent thesis: {pr.get('thesis')}\n"
-            f"Topic: {_topic(ctx, state['project'])}\n\nReturn ONLY the JSON.")
-    b = await _chat(system, user, max_tokens=500, temperature=0.4)
-    th = str(b.get("thesis") or "").strip()
+    g = pr.get("_grounding")
+    if g is None:
+        g = await gather_grounding(email=ctx["email"], query=_topic(ctx, state["project"]),
+                                   student_facts=_student_facts(ctx),
+                                   course_lms_id=ctx.get("course_lms_id"),
+                                   assignment_lms_id=ctx.get("assignment_lms_id"), always_web=True)
+    system = (_THESIS_SYS + "\nThis is a REVISION. Fix the critique. CRITICAL: remove "
+              "any assertion flagged as unsupported; if a flagged claim can't be "
+              "grounded in the sources, replace it with one the sources DO support.")
+    user = (f"Critique to fix:\n{_findings_blob(state)}\nCurrent thesis: {pr.get('thesis')}\n"
+            f"Topic: {_topic(ctx, state['project'])}")
+    res = await grounded_generate(system=system, user=user, grounding=g,
+                                  factual_keys=["thesis"], judge=True,
+                                  max_tokens=500, temperature=0.35, schema_hint=_THESIS_SCHEMA)
+    d = res.data
+    th = str(d.get("thesis") or "").strip()
     return {"proposal": {**pr,
                          "thesis": th if (th and not th.endswith("?")) else pr.get("thesis"),
-                         "research_question": str(b.get("research_question") or pr.get("research_question")).strip(),
-                         "significance": str(b.get("significance") or pr.get("significance")).strip(),
-                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+                         "research_question": str(d.get("research_question") or pr.get("research_question")).strip(),
+                         "significance": str(d.get("significance") or pr.get("significance")).strip(),
+                         "reply": str(d.get("reply") or pr.get("reply")).strip(),
+                         "_faithful": res.verdict.ok(), "_unsupported": res.verdict.unsupported}}
 
 
 async def thesis_commit(state: KernelState) -> dict:
     p, pr = dict(state["project"]), state["proposal"]
+    # D4: never commit an ungrounded thesis. After the budgeted refine loop, if it
+    # still can't be grounded, downgrade to an honest ask — do not write a
+    # fabricated thesis into the argument model.
+    if not pr.get("_faithful", True):
+        miss = "; ".join(pr.get("_unsupported", [])[:2]) or "key specifics"
+        return {"project": p, "staged_commit": None,
+                "coursework_sources": state.get("coursework_sources") or [],
+                "reply": ("I couldn't ground a confident thesis on this from your course "
+                          f"materials or the web — specifically: {miss}. Tell me the angle "
+                          "you want or point me to a source, and I'll build a thesis that holds.")}
     if pr.get("thesis"):
         p["thesis"] = pr["thesis"]
     for k in ("research_question", "significance"):
