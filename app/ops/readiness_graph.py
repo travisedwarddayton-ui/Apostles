@@ -265,6 +265,56 @@ async def _check_dictation_applies(ctx) -> tuple[bool, str]:
     return True, "no coach-routed deliverable to test (skipped)"
 
 
+async def _check_idempotent_writing(ctx) -> tuple[bool, str]:
+    """Re-running a structural scholarly move must NOT duplicate the argument
+    model — claims/counterarguments converge. Finds an analytical doc, maps the
+    argument twice, asserts no growth, and cleans up."""
+    from app.neo4j_driver import get_student_graph
+    email = ctx["email"]
+    g = get_student_graph(email)
+    cands = await _find_draft_target(email) or []
+    if not cands:
+        return True, "no analytical target (skipped)"
+
+    def _claims(doc_id):
+        try:
+            r = g.query("MATCH (d:HomeworkDoc {doc_id:$id}) RETURN d.project_json", {"id": doc_id}).result_set
+            import json
+            return len((json.loads(r[0][0]) or {}).get("claims", [])) if r and r[0][0] else 0
+        except Exception:
+            return -1
+
+    async with httpx.AsyncClient(timeout=180, headers=_hdr(ctx)) as cl:
+        for aid in cands[:3]:
+            doc_id = None
+            try:
+                doc_id = (await cl.post(f"{BASE}/api/homework/doc",
+                                        json={"assignment_lms_id": aid})).json().get("doc_id")
+                if not doc_id:
+                    continue
+                m = (await cl.post(f"{BASE}/api/homework/doc/{doc_id}/mold")).json()
+                if isinstance((m.get("framework") or {}).get("coach_spec"), dict):
+                    g.query("MATCH (d:HomeworkDoc {doc_id:$id}) DETACH DELETE d", {"id": doc_id})
+                    doc_id = None
+                    continue
+                async def turn(msg):
+                    await cl.post(f"{BASE}/api/homework/doc/{doc_id}/chat", json={"message": msg})
+                await turn("Develop an arguable thesis for this assignment")
+                await turn("Map the argument into claims")
+                n1 = _claims(doc_id)
+                await turn("Map the argument into claims")   # identical re-run
+                n2 = _claims(doc_id)
+                ok = n1 > 0 and n2 <= n1
+                return ok, f"claims after 1x={n1}, after 2x={n2} (no growth)"
+            finally:
+                if doc_id:
+                    try:
+                        g.query("MATCH (d:HomeworkDoc {doc_id:$id}) DETACH DELETE d", {"id": doc_id})
+                    except Exception:
+                        pass
+    return True, "no analytical deliverable to test (skipped)"
+
+
 # name -> (fn, critical)
 CHECKS: dict[str, tuple[Callable, bool]] = {
     "health":               (_check_health, True),
@@ -275,6 +325,7 @@ CHECKS: dict[str, tuple[Callable, bool]] = {
     "initiative_leads":     (_check_initiative_leads, True),
     "course_chat_grounded": (_check_course_chat_grounded, True),
     "dictation_applies":    (_check_dictation_applies, True),
+    "idempotent_writing":   (_check_idempotent_writing, True),
     "draft_cited":          (_check_draft_cited, True),
 }
 

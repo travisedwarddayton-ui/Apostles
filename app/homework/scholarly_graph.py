@@ -86,6 +86,45 @@ def _empty_project() -> dict:
     }
 
 
+def _norm(s) -> str:
+    return " ".join(str(s or "").lower().split())
+
+
+# Idempotent merge-by-key helpers — the argument model must converge, not
+# accumulate, when a move is re-run (10k students, retries, refinements).
+def _merge_claims(existing: list[dict], new: list[dict]) -> list[dict]:
+    """Union by claim text; existing claims keep their id + evidence."""
+    out = list(existing or [])
+    seen = {_norm(c.get("claim")) for c in out}
+    for c in new or []:
+        k = _norm(c.get("claim"))
+        if k and k not in seen:
+            out.append(c); seen.add(k)
+    return out
+
+
+def _merge_evidence(existing: list[dict], new: list[dict]) -> list[dict]:
+    """Dedupe by source id (or citation text) so re-gathering can't duplicate."""
+    out = list(existing or [])
+    seen = {e.get("source_id") for e in out if e.get("source_id")} | \
+           {_norm(e.get("citation")) for e in out}
+    added = []
+    for e in new or []:
+        k = e.get("source_id") or _norm(e.get("citation"))
+        if k and k not in seen:
+            out.append(e); added.append(e)
+            seen.add(e.get("source_id")); seen.add(_norm(e.get("citation")))
+    return out, added
+
+
+def _merge_unique(existing: list[dict], item: dict, key_fields: tuple) -> list[dict]:
+    out = list(existing or [])
+    key = tuple(_norm(item.get(f)) for f in key_fields)
+    if key not in {tuple(_norm(x.get(f)) for f in key_fields) for x in out}:
+        out.append(item)
+    return out
+
+
 def _load_project(email: str, doc_id: str) -> dict:
     try:
         rows = get_student_graph(email).query(
@@ -323,8 +362,9 @@ async def map_argument_node(state: ScholarState) -> dict:
                                    "warrant": str(c.get("warrant") or ""),
                                    "needs": str(c.get("needs") or ""),
                                    "evidence": [], "status": "unsupported", "section": ""})
-            if claims:
-                p["claims"] = claims
+            # Idempotent: union by claim text, preserving any existing claim's
+            # id + evidence — re-mapping converges instead of orphaning evidence.
+            p["claims"] = _merge_claims(p.get("claims"), claims)
     except QwenError as e:
         logger.warning("map_argument failed: %s", e)
     return {"project": p, "reply": reply or "Here's the argument's spine.",
@@ -335,6 +375,20 @@ async def gather_evidence_node(state: ScholarState) -> dict:
     """TIERED evidence: coursework (1) → scholarly (2) → web (3), assessed and
     mapped to the claims."""
     p = dict(state["project"])
+    # Convergence (idempotency): only gather for claims that still NEED
+    # evidence, and stop once the ledger is full enough — so re-running this
+    # move reaches a fixed point instead of accumulating (web search is
+    # inherently non-deterministic; this bounds it).
+    claims = p.get("claims", [])
+    under = [c for c in claims if len(c.get("evidence") or []) < 2]
+    cap = max(8, 2 * len(claims))
+    if claims and (not under or len(p.get("evidence", [])) >= cap):
+        return {"project": p,
+                "reply": "You have enough sources gathered for the claims that "
+                         "need them — let's put them to work in a draft, or "
+                         "pressure-test the argument.",
+                "staged_commit": None, "coursework_sources": [],
+                "trace": ["gather_evidence · converged (no-op)"]}
     query = state.get("message") or p.get("thesis") or ""
     try:
         cands = await find_citations(email=state["email"], text=query,
@@ -377,10 +431,10 @@ async def gather_evidence_node(state: ScholarState) -> dict:
                                    "credibility": str(a.get("credibility") or "")})
     except QwenError as e:
         logger.warning("evidence assess failed: %s", e)
-    # merge ledger + link to claims
-    p["evidence"] = (p.get("evidence") or []) + ledger_add
+    # Idempotent: dedupe by source id (re-gathering the same source is a no-op).
+    p["evidence"], added = _merge_evidence(p.get("evidence"), ledger_add)
     by_id = {c["id"]: c for c in p.get("claims", [])}
-    for e in ledger_add:
+    for e in added:
         for cid in e["supports"]:
             if cid in by_id and e["id"] not in by_id[cid]["evidence"]:
                 by_id[cid]["evidence"].append(e["id"])
@@ -486,9 +540,10 @@ async def revise_node(state: ScholarState) -> dict:
     if crit.get("verdict") != "revise" or not findings:
         # log a clean pass; commit the draft as-is
         for f in findings:
-            p.setdefault("critique_log", []).append(
+            p["critique_log"] = _merge_unique(p.get("critique_log"),
                 {"dimension": f.get("dimension"), "finding": f.get("issue"),
-                 "section": state.get("target_section"), "resolved": True})
+                 "section": state.get("target_section"), "resolved": True},
+                ("dimension", "finding", "section"))
         return {"project": p, "trace": ["revise · none needed"]}
     blocks = state.get("draft_blocks") or []
     text = "\n".join(b.get("text", "") for b in blocks)
@@ -518,9 +573,10 @@ async def revise_node(state: ScholarState) -> dict:
     except QwenError as e:
         logger.warning("revise failed: %s", e)
     for f in findings:
-        p.setdefault("critique_log", []).append(
+        p["critique_log"] = _merge_unique(p.get("critique_log"),
             {"dimension": f.get("dimension"), "finding": f.get("issue"),
-             "section": state.get("target_section"), "resolved": True})
+             "section": state.get("target_section"), "resolved": True},
+            ("dimension", "finding", "section"))
     sec = state.get("target_section") or "section"
     return {"project": p,
             "reply": (state.get("reply") or "") + " Then I pressure-tested it and revised: "
@@ -550,9 +606,10 @@ async def counterargument_node(state: ScholarState) -> dict:
         if isinstance(b, dict):
             reply = str(b.get("reply") or "").strip()
             if b.get("objection"):
-                p.setdefault("counterarguments", []).append(
+                p["counterarguments"] = _merge_unique(
+                    p.get("counterarguments"),
                     {"objection": str(b["objection"]), "response": str(b.get("response") or ""),
-                     "addressed": bool(b.get("response"))})
+                     "addressed": bool(b.get("response"))}, ("objection",))
     except QwenError as e:
         logger.warning("counterargument failed: %s", e)
     return {"project": p, "reply": reply or "Here's the strongest objection and the rebuttal.",
@@ -609,9 +666,10 @@ async def interrogate_existing_node(state: ScholarState) -> dict:
         logger.warning("interrogate_existing failed: %s", e)
     p = dict(p)
     for f in findings:
-        p.setdefault("critique_log", []).append(
+        p["critique_log"] = _merge_unique(p.get("critique_log"),
             {"dimension": f.get("dimension"), "finding": f.get("issue"),
-             "section": state.get("target_section"), "resolved": False})
+             "section": state.get("target_section"), "resolved": False},
+            ("dimension", "finding", "section"))
     return {"project": p, "reply": reply or "Here's where the argument needs work.",
             "staged_commit": None, "coursework_sources": [], "trace": [f"critique · {len(findings)} findings"]}
 
