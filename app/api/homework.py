@@ -67,8 +67,9 @@ _DOC_COMMAND_RE = re.compile(
     r"\b("
     # create / set / suggest a title|thesis|heading|style|section|name —
     # includes verbs that ask Dio to GENERATE the value, not just set a given one
-    r"(set|change|update|rename|fix|edit|make|create|generate|propose|suggest|"
-    r"come up with|write|draft|give me|need)\s+(me\s+)?(a|an|the|my)?\s*"
+    r"(set|change|update|rename|fix|edit|make|create|generate|build|compose|"
+    r"put together|whip up|propose|suggest|come up with|write|draft|give me|need)\s+"
+    r"(me\s+)?(a|an|the|my)?\s*"
     r"(title|thesis|heading|subtitle|style|citation|section|name)"
     r"|call it|title it|name it|rename it"
     r"|(switch|change|set)\s+(it\s+)?to\s+(apa|mla|chicago|harvard)|use\s+(apa|mla|chicago|harvard)|citation style"
@@ -83,6 +84,43 @@ def _is_doc_command(message: str) -> bool:
     """True if the message dictates a document change rather than answering a
     coaching question."""
     return bool(_DOC_COMMAND_RE.search(message or ""))
+
+
+# References to a document element — only when one of these appears (and the
+# fast-path regex didn't already decide) do we spend an LLM call to classify.
+_DOC_ELEMENT_RE = re.compile(
+    r"\b(title|thesis|heading|subtitle|section|style|citation|intro(duction)?|"
+    r"conclusion|abstract|paragraph|outline|body|bibliography|works cited)\b", re.I)
+
+
+async def _route_is_command(message: str) -> bool:
+    """Robust command-vs-coaching router: regex fast-path for the obvious
+    cases, then a cheap LLM classification for any other phrasing that
+    references a document element (so 'build the title', 'whip up a thesis',
+    etc. route to the editor regardless of the verb). Messages that don't even
+    mention a document element are coaching — no LLM call."""
+    msg = message or ""
+    if _is_doc_command(msg):
+        return True
+    if not _DOC_ELEMENT_RE.search(msg):
+        return False
+    try:
+        from app.qwen import QwenError, chat_json
+        b = await chat_json([
+            {"role": "system", "content":
+             "/no_think\nIn a homework-document chat, classify the student's "
+             "message. Is it a COMMAND to change the document — create / build "
+             "/ generate / set / rename a title, thesis, heading, section, or "
+             "style, or paste/insert content — or a COACHING message "
+             "(answering, discussing, reflecting, or ASKING for guidance)? A "
+             "request to MAKE/CREATE a title is a command; a QUESTION about "
+             "what the title should be is coaching. Output ONLY "
+             '{"command": true|false}.'},
+            {"role": "user", "content": f"Message: {msg}\n\nReturn ONLY the JSON."},
+        ], max_tokens=20, temperature=0)
+        return bool(isinstance(b, dict) and b.get("command"))
+    except Exception:
+        return False
 
 
 def _course_title(email: str, assignment_lms_id: str | None,
@@ -661,7 +699,8 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     # in". The coach draws content out and would otherwise swallow such a
     # command; route document commands to the co-writer (which applies ops +
     # content), and keep substantive answers on the coach.
-    if isinstance(coach_spec, dict) and not body.suppress_commit and not _is_doc_command(message):
+    is_command = await _route_is_command(message)
+    if isinstance(coach_spec, dict) and not body.suppress_commit and not is_command:
         result = await run_coach(
             spec=coach_spec, email=email, message=message, history=history,
             coach_state=doc.get("coach"),
