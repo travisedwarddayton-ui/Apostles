@@ -357,16 +357,46 @@ async def _default_course(email: str) -> tuple[str, str]:
     return (rows[0][0], rows[0][1] or "") if rows else ("", "")
 
 
+def _doc_ids(email: str) -> set[str]:
+    from app.neo4j_driver import get_student_graph
+    try:
+        rows = get_student_graph(email).query(
+            "MATCH (d:HomeworkDoc) RETURN d.doc_id").result_set or []
+        return {r[0] for r in rows if r[0]}
+    except Exception:
+        return set()
+
+
+def _sweep_test_docs(email: str, before: set[str]) -> int:
+    """Delete any HomeworkDoc created during the run — the data checks spin up
+    throwaway docs and must never leave artifacts, even if a check raised."""
+    from app.neo4j_driver import get_student_graph
+    created = _doc_ids(email) - before
+    g = get_student_graph(email)
+    for did in created:
+        try:
+            g.query("MATCH (d:HomeworkDoc {doc_id:$id}) DETACH DELETE d", {"id": did})
+        except Exception:
+            pass
+    return len(created)
+
+
 async def run_readiness(*, email: str, course: str | None = None,
                         course_title: str | None = None,
                         max_iterations: int = 3) -> dict:
     if not course:
         course, course_title = await _default_course(email)
-    out = await _graph().ainvoke({
-        "email": email, "course": course, "course_title": course_title or "",
-        "iteration": 0, "max_iterations": max_iterations,
-        "results": {}, "pending": None, "trace": [],
-    }, config={"recursion_limit": 60})
+    before = _doc_ids(email)
+    try:
+        out = await _graph().ainvoke({
+            "email": email, "course": course, "course_title": course_title or "",
+            "iteration": 0, "max_iterations": max_iterations,
+            "results": {}, "pending": None, "trace": [],
+        }, config={"recursion_limit": 60})
+    finally:
+        swept = _sweep_test_docs(email, before)
+        if swept:
+            logger.info("readiness: swept %d throwaway doc(s)", swept)
     return out
 
 
