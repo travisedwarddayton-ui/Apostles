@@ -200,6 +200,47 @@ async def interpret_node(state: CoachState) -> dict:
             "trace": (state.get("trace") or []) + [f"interpret: {intent} d={depth}"]}
 
 
+def _live_blocks(coach: dict) -> list[dict]:
+    """The document as a live mirror of the captured state: the subject first
+    (from the moment it's named), then a section per captured dimension — all in
+    the student's own words."""
+    raw: list[dict] = []
+    topic = (coach.get("piece") or {}).get("topic")
+    if topic:
+        raw.append({"type": "heading", "level": 2, "text": "Subject"})
+        raw.append({"type": "paragraph", "text": topic})
+    for d in coach.get("dimensions", []):
+        if d.get("captured") and d.get("student_words"):
+            raw.append({"type": "heading", "level": 2, "text": d["label"]})
+            raw.append({"type": "paragraph", "text": d["student_words"]})
+    return _normalise_blocks(raw)
+
+
+async def _coach_title(spec: dict, topic: str) -> str:
+    """A concise title from the SUBJECT the student named. FAITHFUL: a generated
+    title is accepted only if it reflects the student's subject; otherwise we fall
+    back to a title built deterministically from their exact words (never invent a
+    different subject — this is what caught a hallucinated 'Jingle Bells')."""
+    fallback = f"{topic} — {spec['name']}"
+    system = ("/no_think\nWrite a concise, specific title for this deliverable, "
+              "based ONLY on the deliverable type and the student's chosen subject "
+              "— do not invent any detail not given. 4–10 words, no quotes. Output "
+              "ONLY JSON: {\"title\":str}.")
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content":
+                              f"Deliverable: {spec['name']}\nSubject: {topic}\n\nReturn ONLY the JSON."}],
+                            max_tokens=40, temperature=0.3)
+        t = str((b or {}).get("title") or "").strip().strip('"') if isinstance(b, dict) else ""
+    except QwenError:
+        t = ""
+    # Faithfulness gate: the title must carry a meaningful word from the subject.
+    subj_words = {w for w in topic.lower().split() if len(w) > 2}
+    if t and subj_words and any(w in t.lower() for w in subj_words):
+        return t
+    return fallback
+
+
 async def coach_node(state: CoachState) -> dict:
     spec = state["spec"]
     coach = state["coach"]
@@ -285,9 +326,26 @@ async def coach_node(state: CoachState) -> dict:
         if cur in ("piece", "scope"):
             coach.setdefault("piece", {})["topic"] = words[:120]
         coach["current"] = _first_open(dims)
+    # GUIDED BUILD: the document is a LIVE MIRROR of what's been captured — rebuilt
+    # and auto-applied every turn, so the paper grows on the page as the student
+    # answers (the subject appears from the first answer), instead of staying
+    # invisible until final assembly.
+    staged = None
+    lb = _live_blocks(coach)
+    if lb:
+        ops = []
+        topic = (coach.get("piece") or {}).get("topic")
+        if topic and not coach.get("titled"):
+            t = await _coach_title(spec, topic)
+            if t:
+                ops = [{"type": "set_title", "title": t}]
+                coach["titled"] = True
+        staged = {"message": f"Building your {spec['name']}", "section_title": "",
+                  "blocks": lb, "ops": ops, "new_sources": [],
+                  "auto_apply": True, "replace_all": True}
     if not reply:
         reply = "Tell me more — be as specific and concrete as you can."
-    return {"coach": coach, "reply": reply, "staged_commit": None,
+    return {"coach": coach, "reply": reply, "staged_commit": staged,
             "trace": (state.get("trace") or []) + [f"coach: {'capture' if captured else 'deepen'} {cur}"]}
 
 

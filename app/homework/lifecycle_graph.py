@@ -309,17 +309,22 @@ async def thesis_commit(state: KernelState) -> dict:
     if not p.get("research_question") and p.get("thesis"):
         p["research_question"] = p["thesis"]
     reply = pr.get("reply") or (f"Here's a thesis to work from: {p['thesis']}" if p.get("thesis") else "")
-    # GUIDED: the title is GENERATED from the thesis (the first real brick), not
-    # invented up front. Only when the doc is still untitled — never overwrite a
-    # title the student set. Staged as an ops-only commit (auto-applies).
+    # GUIDED: materialise the thesis as a visible brick (a 'Thesis' section) AND
+    # generate the title FROM the thesis (the first real brick), never invented up
+    # front, only when the doc is still untitled. The stage runner flags this for
+    # auto-apply in turn mode so it appears on the page as the student builds.
     staged = None
-    cur_title = (state["ctx"].get("title") or "").strip().lower()
-    if p.get("thesis") and cur_title in ("", "untitled document", "untitled"):
-        title = await _title_from_thesis(p["thesis"])
-        if title:
-            staged = {"message": f"Title: {title}", "section_title": "", "blocks": [],
-                      "ops": [{"type": "set_title", "title": title}], "new_sources": []}
-            reply = f"{reply}\n\nI've titled it **{title}** — from your thesis."
+    if p.get("thesis"):
+        ops = []
+        cur_title = (state["ctx"].get("title") or "").strip().lower()
+        if cur_title in ("", "untitled document", "untitled"):
+            title = await _title_from_thesis(p["thesis"])
+            if title:
+                ops = [{"type": "set_title", "title": title}]
+                reply = f"{reply}\n\nI've titled it **{title}** — from your thesis."
+        staged = {"message": "Thesis", "section_title": "Thesis",
+                  "blocks": _normalise_blocks([{"type": "paragraph", "text": p["thesis"]}]),
+                  "ops": ops, "new_sources": []}
     return {"project": p, "reply": reply or "Let's forge your thesis.",
             "staged_commit": staged,
             "coursework_sources": state.get("coursework_sources") or []}
@@ -1222,6 +1227,10 @@ def _make_stage_runner(stage: str):
             "trace": (out.get("trace") or []) + [f"{stage} · done={stage in p2.get('stages_done', [])}"],
         }
         if commit:
+            # GUIDED BUILD: in the live chat (turn mode) each brick materialises on
+            # the page as it's built; auto mode keeps per-section review cards.
+            if (state.get("mode") or "turn") == "turn":
+                commit = {**commit, "auto_apply": True}
             result["staged_commit"] = commit
             result["staged_commits"] = [commit]
         return result

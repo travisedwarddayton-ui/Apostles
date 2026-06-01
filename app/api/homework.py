@@ -659,7 +659,15 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
                     not any(s.get("id") == cid for s in to_add):
                 to_add.append(_clean_cw_source(cw_map[cid]))
         ops = raw.get("ops") or []
-        if cblocks:
+        if raw.get("auto_apply") and (cblocks or ops):
+            # GUIDED BUILD: materialise the brick into the document immediately —
+            # the paper grows, lego by lego, AS the student answers; they refine
+            # the living draft rather than clicking a commit card per piece.
+            applied = _commit_to_doc(
+                email, doc_id, doc, message=raw.get("message") or "Update the document",
+                section_title=raw.get("section_title") or "", blocks=cblocks,
+                ops=ops, sources_to_add=to_add, replace_all=bool(raw.get("replace_all")))
+        elif cblocks:
             # New prose belongs in the document — stage it for review.
             staged_out = {
                 "id": f"cmt-{uuid.uuid4().hex[:8]}",
@@ -725,7 +733,7 @@ class CommitRequest(BaseModel):
 
 def _commit_to_doc(email: str, doc_id: str, doc: dict, *, message: str,
                    section_title: str, blocks: list[dict], ops: list[dict],
-                   sources_to_add: list[dict]) -> dict:
+                   sources_to_add: list[dict], replace_all: bool = False) -> dict:
     """Apply a commit (ops + content + sources) to the document, log it, and
     return the reloaded doc.  Shared by the /commit endpoint and the inline
     auto-apply of ops-only commits from chat."""
@@ -744,7 +752,10 @@ def _commit_to_doc(email: str, doc_id: str, doc: dict, *, message: str,
     # 1) structural / metadata ops, then 2) content placement.
     new_blocks, title, style = _apply_ops(
         doc["blocks"], ops or [], doc["title"], doc.get("citation_style") or "mla")
-    if blocks:
+    if replace_all:
+        # Live guided-build mirror: the document IS the current materialised set.
+        new_blocks = list(blocks or [])
+    elif blocks:
         new_blocks = _apply_commit(new_blocks, section_title or "", blocks)
 
     entry = {
