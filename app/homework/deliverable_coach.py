@@ -163,12 +163,17 @@ async def interpret_node(state: CoachState) -> dict:
     cur_hint = cur_d["hint"] if cur_d else ""
     system = (
         "/no_think\n"
-        "You route one message in a coaching session building a course "
-        "deliverable. Output ONLY JSON: {\"intent\": \"answer|ask|assemble\", "
-        "\"depth\": 0|1|2}.\n"
-        " intent=answer: responding to the current coaching question.\n"
+        "You route one message in a GUIDED coaching session that builds a course "
+        "deliverable piece by piece. Output ONLY JSON: {\"intent\": "
+        "\"answer|ask|assemble\", \"depth\": 0|1|2}.\n"
+        " intent=answer: responding to the current question, OR starting/continuing "
+        "the work — 'let's start', 'let's build the paper', 'begin', 'help me build', "
+        "'keep going', 'next'. This is the DEFAULT; it CONTINUES the guided build.\n"
         " intent=ask: asking you a question / wants guidance.\n"
-        " intent=assemble: wants you to compile/write up the deliverable now.\n"
+        " intent=assemble: ONLY an explicit request to COMPILE/FINALISE the finished "
+        "deliverable from work ALREADY done — 'assemble it', 'write it up now', "
+        "'put the report together', 'I'm done, compile it'. 'Start building' is NOT "
+        "assemble.\n"
         f" depth (only for answer): how {state['spec']['good']} their answer is "
         "for the current focus — 0 weak/vague, 1 workable, 2 strong."
     )
@@ -348,9 +353,22 @@ async def synthesize_node(state: CoachState) -> dict:
     dims = coach["dimensions"]
     found = [(d["label"], d["student_words"]) for d in dims
              if d.get("captured") and d.get("student_words")]
-    if not found:
-        return {"reply": "We haven't built enough yet — let's work through a few "
-                "more first, then I'll assemble it.", "staged_commit": None,
+    # Don't assemble a near-empty deliverable. Assemble only when essentially all
+    # the pieces are built; otherwise keep GUIDING — name how much is left and
+    # lead to the next open piece (the guided 'lego' build, not a premature dump).
+    total = len(dims)
+    open_dims = [d for d in dims if not d.get("captured")]
+    enough = len(found) >= max(3, (total * 3 + 4) // 5)   # ~60% of the pieces
+    if not found or (open_dims and not enough):
+        nxt = open_dims[0] if open_dims else None
+        if nxt:
+            return {"reply": (f"We've built {len(found)} of {total} pieces so far — let's "
+                              f"not assemble a thin report yet. Next piece: **{nxt['label']}** "
+                              f"— {nxt['hint']}. What's your take?"),
+                    "staged_commit": None,
+                    "trace": (state.get("trace") or []) + [f"synthesize: too thin ({len(found)}/{total}), guiding"]}
+        return {"reply": "We haven't built enough yet — let's work through a few more "
+                "first, then I'll assemble it.", "staged_commit": None,
                 "trace": (state.get("trace") or []) + ["synthesize: empty"]}
 
     discoveries = "\n".join(f"- {label}: {words}" for label, words in found)

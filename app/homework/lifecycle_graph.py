@@ -277,6 +277,18 @@ async def thesis_refine(state: KernelState) -> dict:
                          "_faithful": res.verdict.ok(), "_unsupported": res.verdict.unsupported}}
 
 
+async def _title_from_thesis(thesis: str) -> str:
+    """Generate the paper title FROM the committed thesis — grounded in what the
+    paper actually argues, never invented up front. Returns '' on failure."""
+    system = ("/no_think\nWrite a concise, specific academic paper TITLE for this "
+              "thesis. Base it ONLY on what the thesis says — do NOT add any "
+              "technique, technology, work, or claim the thesis doesn't contain. "
+              "6–14 words, no quotes. Output ONLY JSON: {\"title\":str}.")
+    b = await _chat(system, f"Thesis: {thesis}\n\nReturn ONLY the JSON.",
+                    max_tokens=60, temperature=0.3)
+    return str(b.get("title") or "").strip().strip('"')
+
+
 async def thesis_commit(state: KernelState) -> dict:
     p, pr = dict(state["project"]), state["proposal"]
     # D4: never commit an ungrounded thesis. After the budgeted refine loop, if it
@@ -297,8 +309,19 @@ async def thesis_commit(state: KernelState) -> dict:
     if not p.get("research_question") and p.get("thesis"):
         p["research_question"] = p["thesis"]
     reply = pr.get("reply") or (f"Here's a thesis to work from: {p['thesis']}" if p.get("thesis") else "")
+    # GUIDED: the title is GENERATED from the thesis (the first real brick), not
+    # invented up front. Only when the doc is still untitled — never overwrite a
+    # title the student set. Staged as an ops-only commit (auto-applies).
+    staged = None
+    cur_title = (state["ctx"].get("title") or "").strip().lower()
+    if p.get("thesis") and cur_title in ("", "untitled document", "untitled"):
+        title = await _title_from_thesis(p["thesis"])
+        if title:
+            staged = {"message": f"Title: {title}", "section_title": "", "blocks": [],
+                      "ops": [{"type": "set_title", "title": title}], "new_sources": []}
+            reply = f"{reply}\n\nI've titled it **{title}** — from your thesis."
     return {"project": p, "reply": reply or "Let's forge your thesis.",
-            "staged_commit": None,
+            "staged_commit": staged,
             "coursework_sources": state.get("coursework_sources") or []}
 
 
@@ -1081,24 +1104,32 @@ async def route_node(state: LifecycleState) -> dict:
         move = "operation" if mv == "operation" else "coach"
         return {"move": move, "trace": [f"route · {move} (coached)"]}
 
+    # GUIDED build: the graph LEADS. The default for a turn is to ADVANCE — build
+    # the next brick of the paper — incorporating whatever the student just said.
+    # We only deviate for an explicit command (title/style/section), a request for
+    # a specific move, or an off-task question.
     system = (
         "/no_think\n"
-        "Route ONE turn in a scholarly writing session to the MOVE it calls for. "
-        "Output ONLY JSON: {\"move\":\"<advance|thesis|argument|evidence|draft|"
-        "counter|situate|coherence|operation|discuss>\",\"section\":\"<section "
-        "title if relevant, else empty>\"}.\n"
-        " • advance — 'what's next', 'keep going', 'continue': PERFORM the next "
-        "lifecycle step automatically.\n"
-        " • thesis/argument/evidence/draft/counter/situate/coherence — the named "
-        "scholarly move.\n"
-        " • operation — an explicit command to set the title/style/sections.\n"
-        " • discuss — a question/chat with no change to the paper.\n"
-        "An explicit 'set/create/build the title', 'switch style', 'add a "
-        "section' is operation. 'write/draft X' is draft."
+        "You route ONE turn of a GUIDED paper-building session. The system is "
+        "leading the student through building their paper brick by brick; by "
+        "default it ADVANCES to the next brick. Classify the student's message. "
+        "Output ONLY JSON: {\"move\":\"<advance|draft|operation|discuss|"
+        "<specific:thesis|argument|evidence|counter|situate|coherence>>\","
+        "\"section\":\"<section title if they named one, else empty>\"}.\n"
+        " • advance — DEFAULT. They answered your question, accepted, said "
+        "continue/next/ok/yes, gave substance, or anything that just moves the "
+        "build forward. Use this unless one of the below clearly applies.\n"
+        " • a specific named move (thesis/argument/evidence/draft/counter/situate/"
+        "coherence) — only if they EXPLICITLY ask to work that move now.\n"
+        " • operation — an explicit command to set the title / switch style / "
+        "add or rename a section.\n"
+        " • discuss — an off-task question they want answered before continuing.\n"
+        "When unsure, choose advance."
     )
     user = (f"Thesis so far: {p.get('thesis') or '(none)'}\n"
-            f"Stage: {p.get('stage')}\nStudent says: {state.get('message')}\n\nReturn ONLY the JSON.")
-    move = "thesis" if not p.get("thesis") else "discuss"
+            f"Stage (next brick): {first_incomplete_stage(p) or 'polishing'}\n"
+            f"Student says: {state.get('message')}\n\nReturn ONLY the JSON.")
+    move = "advance"
     section = ""
     b = await _chat(system, user, max_tokens=60, temperature=0)
     valid = set(LIFECYCLE) | set(_UTIL_MOVES) | {"advance"}
@@ -1107,7 +1138,7 @@ async def route_node(state: LifecycleState) -> dict:
     section = str(b.get("section") or "").strip()
     if move == "coach":          # no coach spec → treat as drafting
         move = "draft"
-    # 'advance' resolves to the first incomplete lifecycle stage
+    # 'advance' resolves to the next brick the paper needs.
     if move == "advance":
         move = first_incomplete_stage(p) or "coherence"
     return {"move": move, "target_section": section or state.get("target_section", ""),
@@ -1303,6 +1334,41 @@ def _dispatch(state: LifecycleState) -> str:
     return nxt if (nxt in _STAGE_KERNELS or nxt == "interpret") else "assess"
 
 
+# What each brick IS — so the guide can lead the student to the next one. Data,
+# not prose: the lead sentence itself is synthesised per turn.
+_BRICK = {
+    "interpret": "the research question your paper answers",
+    "thesis": "your arguable thesis",
+    "argument": "the claims that hold your thesis up",
+    "evidence": "evidence for your claims, from your sources",
+    "structure": "the sections that carry the argument",
+    "draft": "the next section, written as an argument",
+    "counter": "the strongest objection and your rebuttal",
+    "situate": "where your thesis enters the scholarly conversation",
+    "coherence": "a coherence pass over the whole argument",
+    "citations": "the citation apparatus",
+    "integrity": "the academic-integrity check",
+}
+
+
+async def _guide_lead(state: LifecycleState, p: dict, nxt_stage: str | None) -> str:
+    """The guided 'lego' lead: name the next brick and ask ONE focused question
+    that moves it forward. Synthesised (no static prose)."""
+    if not nxt_stage or nxt_stage == "complete":
+        return ("Your paper's spine is in place. Want me to polish a section, "
+                "pressure-test the argument, or assemble the full draft?")
+    brick = _BRICK.get(nxt_stage, "the next part of your paper")
+    system = ("/no_think\nYou are guiding a student building their paper brick by "
+              "brick. In ONE or TWO sentences, tell them the NEXT brick you'll "
+              "build and ask ONE concrete, inviting question that moves it forward. "
+              "Speak to 'you'. Don't restate what's done; don't be generic. Output "
+              "ONLY JSON: {\"lead\":str}.")
+    user = (f"Argument so far:\n{project_digest(p)[:700]}\n\n"
+            f"Next brick to build: {brick}\nReturn ONLY the JSON.")
+    b = await _chat(system, user, max_tokens=150, temperature=0.4)
+    return str(b.get("lead") or f"Next, let's build {brick} — what's your take?").strip()
+
+
 # ── assess + persist ────────────────────────────────────────────────────────
 async def assess_node(state: LifecycleState) -> dict:
     p = dict(state.get("project") or {})
@@ -1310,10 +1376,18 @@ async def assess_node(state: LifecycleState) -> dict:
     p["next_moves"] = next_moves(p)
     save_project(state["email"], state["doc_id"], p)
     reply = state.get("reply") or ""
-    nxt = p["next_moves"][0] if p.get("next_moves") else ""
     move = state.get("move") or ""
-    if nxt and move not in ("operation", "discuss", "coach") and nxt.lower()[:20] not in reply.lower():
-        reply = f"{reply}\n\n**Next move:** {nxt}".strip()
+    mode = state.get("mode") or "turn"
+    # GUIDED chat: every build turn ends by leading to the next brick with a
+    # focused question. Utility moves (operation/discuss/coach) lead themselves.
+    if mode == "turn" and move not in ("operation", "discuss", "coach"):
+        lead = await _guide_lead(state, p, first_incomplete_stage(p))
+        if lead and lead.lower()[:24] not in reply.lower():
+            reply = f"{reply}\n\n{lead}".strip()
+    elif move not in ("operation", "discuss", "coach"):
+        nxt = p["next_moves"][0] if p.get("next_moves") else ""
+        if nxt and nxt.lower()[:20] not in reply.lower():
+            reply = f"{reply}\n\n**Next move:** {nxt}".strip()
     return {"project": p, "reply": reply,
             "trace": [f"assess · turn {p['turns']}, stage={p.get('stage')}, "
                       f"{len(p['next_moves'])} next move(s)"]}
