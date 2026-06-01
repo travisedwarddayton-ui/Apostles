@@ -36,11 +36,10 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
-from app.homework.lifecycle_graph import run_scholarly_turn
+from app.homework.lifecycle_graph import run_lifecycle, run_scholarly_turn
 from app.homework.deliverable_spec import coaching_spec_for
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
-from app.homework.writing_graph import run_draft
 from app.neo4j_driver import get_student_graph
 
 logger = logging.getLogger(__name__)
@@ -812,17 +811,26 @@ def _read_draft_run(email: str, doc_id: str) -> dict | None:
         return None
 
 
-def _resolve_draft_commits(doc_sources: list[dict], run: dict) -> list[dict]:
-    """Turn the writing graph's per-section packages into ready-to-apply
-    staged commits: resolve citation refs to stable ids, rewrite tokens, and
-    attach the source records each section needs."""
-    merged, ref_to_id = _merge_new_sources(doc_sources, run.get("new_sources") or [])
+def _resolve_lifecycle_commits(doc_sources: list[dict], result: dict) -> list[dict]:
+    """Turn the lifecycle's staged_commits (one per drafted section) into
+    ready-to-apply commit cards — the same shape the draft-run UI already
+    renders: resolve citation refs to stable ids, rewrite tokens, attach the
+    source records each section cites. Shared by the auto run and the step
+    endpoint."""
+    staged = result.get("staged_commits") or []
+    all_new: list[dict] = []
+    for c in staged:
+        all_new += c.get("new_sources") or []
+    merged, ref_to_id = _merge_new_sources(doc_sources, all_new)
     existing_ids = {s.get("id") for s in doc_sources}
     to_add_all = [s for s in merged if s.get("id") not in existing_ids]
-    cw_map = {c["id"]: c for c in (run.get("coursework_sources") or []) if c.get("id")}
+    cw_map = {c["id"]: c for c in (result.get("coursework_sources") or []) if c.get("id")}
     commits: list[dict] = []
-    for sec in run.get("sections") or []:
+    for sec in staged:
         blocks = _rewrite_cite_refs(sec.get("blocks") or [], ref_to_id)
+        ops = sec.get("ops") or []
+        if not blocks and not ops:
+            continue
         cited = set(cited_ids(blocks))
         sec_sources = [s for s in to_add_all if s.get("id") in cited]
         for cid in cited:
@@ -831,53 +839,60 @@ def _resolve_draft_commits(doc_sources: list[dict], run: dict) -> list[dict]:
                 sec_sources.append(_clean_cw_source(cw_map[cid]))
         commits.append({
             "id": f"cmt-{uuid.uuid4().hex[:8]}",
-            "message": sec.get("message") or f"Draft {sec.get('title', 'section')}",
-            "section_title": sec.get("title", ""),
+            "message": sec.get("message") or f"Draft {sec.get('section_title', 'section')}",
+            "section_title": sec.get("section_title", ""),
             "blocks": blocks,
-            "ops": [],
+            "ops": ops,
             "sources_to_add": sec_sources,
         })
     return commits
 
 
+def _lifecycle_kwargs(email: str, doc: dict) -> dict:
+    """Shared inputs for run_lifecycle from a loaded doc. Resolves course scope
+    (without it, retrieval spans every course and cites the wrong material)."""
+    course_lms_id = doc.get("course_lms_id")
+    if not course_lms_id and doc.get("assignment_lms_id"):
+        crow = first_dict(get_student_graph(email).query(
+            "MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid}) "
+            "RETURN c.lms_id AS cid LIMIT 1", {"aid": doc["assignment_lms_id"]}))
+        course_lms_id = (crow or {}).get("cid")
+    return dict(
+        email=email, doc_id=doc["doc_id"], title=doc.get("title") or "Untitled",
+        assignment_lms_id=doc.get("assignment_lms_id"),
+        assignment_title=doc.get("assignment_title") or "",
+        course_lms_id=course_lms_id, framework=doc.get("framework") or {},
+        citation_style=doc.get("citation_style") or "mla")
+
+
 async def _run_draft_bg(email: str, doc_id: str) -> None:
-    def progress(trace: list[str]) -> None:
-        _write_draft_run(email, doc_id, {"status": "running", "trace": trace})
+    """The ⚡ autonomous button: run the FULL scholarly lifecycle (mode=auto) —
+    thesis → argument → evidence → structure → draft → counter → situate →
+    coherence → citations → integrity — and stage each drafted section as a
+    reviewable commit. The lifecycle mutates only the argument model
+    (project_json); document content still enters the page only via /commit."""
     try:
         doc = _load_doc(email, doc_id)
         if not doc:
             return
-        # Ensure the draft is course-scoped — without a course_lms_id, retrieval
-        # spans every course's chunks and cites the wrong material.
-        course_lms_id = doc.get("course_lms_id")
-        if not course_lms_id and doc.get("assignment_lms_id"):
-            g = get_student_graph(email)
-            crow = first_dict(g.query(
-                "MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid}) "
-                "RETURN c.lms_id AS cid LIMIT 1", {"aid": doc["assignment_lms_id"]}))
-            course_lms_id = (crow or {}).get("cid")
-        run = await run_draft(
-            email=email, title=doc["title"], framework=doc["framework"],
-            assignment_lms_id=doc["assignment_lms_id"], course_lms_id=course_lms_id,
-            existing_sources=doc.get("sources") or [],
-            citation_style=doc.get("citation_style") or "mla",
-            progress_cb=progress)
-        commits = _resolve_draft_commits(doc.get("sources") or [], run)
+        result = await run_lifecycle(**_lifecycle_kwargs(email, doc), mode="auto")
+        commits = _resolve_lifecycle_commits(doc.get("sources") or [], result)
         _write_draft_run(email, doc_id, {
-            "status": "done", "trace": run.get("trace") or [],
-            "global_critique": run.get("global_critique") or {},
+            "status": "done", "trace": result.get("trace") or [],
+            "stage": result.get("stage"), "stages_done": result.get("stages_done") or [],
+            "next_moves": result.get("next_moves") or [],
             "commits": commits, "section_count": len(commits),
             "finished_at": _now()})
     except Exception as e:
-        logger.exception("homework draft background run failed")
+        logger.exception("homework lifecycle background run failed")
         _write_draft_run(email, doc_id, {"status": "error", "error": str(e)})
 
 
 @router.post("/homework/doc/{doc_id}/draft")
 async def start_draft(doc_id: str, request: Request, background: BackgroundTasks):
-    """Kick off an autonomous full-paper draft (runs the writing graph in the
-    background — it's a ~30-70s job). Poll /draft/status for progress and the
-    per-section staged commits."""
+    """⚡ Autonomous: run the full scholarly LIFECYCLE in the background
+    (mode=auto — thesis → … → integrity; a ~3-5 min job). Poll /draft/status for
+    the lifecycle stage, the punch-list, and the per-section staged commits."""
     email = _student_email(request)
     doc = _load_doc(email, doc_id)
     if not doc:
@@ -888,7 +903,7 @@ async def start_draft(doc_id: str, request: Request, background: BackgroundTasks
     if cur and cur.get("status") == "running":
         return cur
     _write_draft_run(email, doc_id, {"status": "running",
-                                     "trace": ["starting the writing graph…"],
+                                     "trace": ["starting the writing lifecycle…"],
                                      "started_at": _now()})
     background.add_task(_run_draft_bg, email, doc_id)
     return {"ok": True, "status": "running"}
@@ -899,6 +914,40 @@ async def draft_status(doc_id: str, request: Request):
     email = _student_email(request)
     run = _read_draft_run(email, doc_id)
     return run or {"status": "idle"}
+
+
+class LifecycleStepRequest(BaseModel):
+    target_stage: str | None = None     # force a stage; else the first incomplete one
+
+
+@router.post("/homework/doc/{doc_id}/lifecycle/step")
+async def lifecycle_step(doc_id: str, body: LifecycleStepRequest, request: Request):
+    """🧭 Guided: advance the lifecycle by exactly ONE stage (mode=step) and
+    return its result for review — the gate at thesis / outline / per-section.
+    A stage that drafts content returns a staged commit the student pushes via
+    /commit; a stage that only advances the argument model returns the reply +
+    where the argument now stands. Call repeatedly to walk the lifecycle under
+    supervision."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    if not doc.get("framework"):
+        raise HTTPException(400, "Mold the assignment into a framework first")
+    result = await run_lifecycle(**_lifecycle_kwargs(email, doc), mode="step",
+                                 target_stage=(body.target_stage or None))
+    commits = _resolve_lifecycle_commits(doc.get("sources") or [], result)
+    return {
+        "ok": True,
+        "doc_id": doc_id,
+        "stage": result.get("stage"),              # the NEXT incomplete stage
+        "stages_done": result.get("stages_done") or [],
+        "performed": result.get("move") or (result.get("trace") or [None])[-1],
+        "reply": result.get("reply") or "",
+        "next_moves": result.get("next_moves") or [],
+        "staged_commits": commits,                 # 0 or 1 — push via /commit
+        "complete": result.get("stage") == "complete",
+    }
 
 
 # ─────────────────────────────────────────────────────────────────────────

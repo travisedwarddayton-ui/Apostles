@@ -63,7 +63,13 @@ def _web_tier(url: str) -> int:
 
 async def find_coursework(*, email: str, text: str, course_lms_id: str | None,
                           assignment_lms_id: str | None,
-                          min_score: float = 0.42) -> dict | None:
+                          min_score: float = 0.25) -> dict | None:
+    # NOTE: this is a coarse NOISE floor, not a precision gate. Voyage-2048d
+    # cosine puts genuinely-relevant course materials around 0.28-0.35 (the old
+    # 0.42 was stale Jina-era calibration and silently hid the student's own
+    # coursework, forcing the agent onto web sources). Fine-grained relevance is
+    # decided downstream by the LLM assessors (evidence `assess` / predict_citation
+    # picker, which can reject with -1), so surfacing the top match is safe.
     try:
         _ctx, cites = await ground(
             email=email, query=text, assignment_lms_id=assignment_lms_id,

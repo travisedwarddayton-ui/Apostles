@@ -17,7 +17,9 @@ Pieces:
   • project_model.py — the persisted argument model with merge-keyed
                       (idempotent) mutations + per-stage convergence criteria.
   • blocks.py       — block/op normalisation + coursework-source grouping.
-  • writing_graph.py — per-section map-reduce drafter (reused by the draft stage).
+  • writing_graph.py — standalone whole-paper map-reduce drafter (Travis's
+                      design); the lifecycle's draft stage mirrors its
+                      per-section loop but is driven by the argument model.
   • retrieval.py    — coursework grounding (assignment- or course-scoped).
   • docx_export.py  — structured blocks → a real .docx via python-docx.
 

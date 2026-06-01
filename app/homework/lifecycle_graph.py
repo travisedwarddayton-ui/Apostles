@@ -37,9 +37,10 @@ Mode C:
   · mode="turn" — interpret a chat message, route it to one stage/move, perform
     it, and return one gated staged commit. The conversational co-writer.
 
-The argument model and lifecycle marker live in project_model; the section
-fan-out drafter is reused from writing_graph; block/op/source primitives from
-blocks.
+The argument model and lifecycle marker live in project_model; the draft stage
+carries its own per-section generate→evaluate→refine→commit loop (the same shape
+as the standalone writing_graph drafter, but driven by the argument model's
+section_plan and claims); block/op/source primitives come from blocks.
 """
 
 from __future__ import annotations
@@ -490,9 +491,9 @@ async def structure_commit(state: KernelState) -> dict:
 
 # ═══════════════════════════════════════════════════════════════════════════
 # STAGE: draft (one section) — retrieve+draft → interrogate → revise → commit
-#   The whole-paper fan-out reuses writing_graph.run_draft (auto mode); this
-#   per-section kernel is the interactive single-section path with the same
-#   claim→evidence→warrant→significance rigor.
+#   A per-section generate→evaluate→refine→commit kernel with claim→evidence→
+#   warrant→significance rigor. The stage runner iterates it over every
+#   undrafted section in auto mode (whole paper) or one section in step/turn.
 # ═══════════════════════════════════════════════════════════════════════════
 def _target_section(ctx: dict, p: dict) -> dict:
     """The section to draft: the explicit target, else the first undrafted."""

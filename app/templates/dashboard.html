@@ -4806,6 +4806,7 @@
                 </label>
                 <span class="hwd-status" id="hwd-status">saved</span>
                 <button type="button" class="hwd-dl" id="hwd-draftall" style="display:none;">&#9889; draft</button>
+                <button type="button" class="hwd-dl" id="hwd-step" style="display:none;" title="Advance the writing lifecycle one stage at a time, reviewing each.">&#129517; step</button>
                 <div class="hwd-log-wrap">
                   <button type="button" class="hwd-dl" id="hwd-log-btn">&#9095; log (0)</button>
                   <div class="hwd-log-pop" id="hwd-log-pop" hidden></div>
@@ -7171,8 +7172,11 @@
     // show only when a framework exists.
     const host = document.getElementById('hwd-framework');
     if (host){ host.hidden = true; host.innerHTML = ''; }
+    const haveFw = !!(fw && fw.sections && fw.sections.length);
     const dab = document.getElementById('hwd-draftall');
-    if (dab) dab.style.display = (fw && fw.sections && fw.sections.length) ? '' : 'none';
+    if (dab) dab.style.display = haveFw ? '' : 'none';
+    const stepb = document.getElementById('hwd-step');
+    if (stepb) stepb.style.display = haveFw ? '' : 'none';
   }
 
   async function hwMold(docId){
@@ -7570,8 +7574,8 @@
     if (!document.getElementById('cc-draftrun')){
       body.insertAdjacentHTML('beforeend',
         `<div class="hwd-draftcard" id="cc-draftrun">
-           <div class="cc-head"><span class="cc-tag">&#9889; drafting full paper</span></div>
-           <div class="dr-trace" id="dr-trace"><span class="blink">starting the writing graph…</span></div>
+           <div class="cc-head"><span class="cc-tag">&#9889; running the writing lifecycle</span></div>
+           <div class="dr-trace" id="dr-trace"><span class="blink">starting the writing lifecycle…</span></div>
          </div>`);
       body.scrollTop = body.scrollHeight;
     }
@@ -7584,7 +7588,7 @@
       window.dio.hw.drafting = false;
       const t = document.getElementById('dr-trace');
       if (t) t.innerHTML = `<span style="color:var(--red);">couldn't start: ${esc(err.message||err)}</span>`;
-      if (btn){ btn.disabled = false; btn.textContent = '⚡ draft full paper'; }
+      if (btn){ btn.disabled = false; btn.textContent = '⚡ draft'; }
     }
   }
 
@@ -7606,7 +7610,7 @@
         if (d.status === 'running'){ window.dio.hw.draftTimer = setTimeout(tick, 2500); return; }
         window.dio.hw.drafting = false;
         const btn = document.getElementById('hwd-draftall');
-        if (btn){ btn.disabled = false; btn.textContent = '⚡ draft full paper'; }
+        if (btn){ btn.disabled = false; btn.textContent = '⚡ draft'; }
         if (d.status === 'done'){ hwRenderDraftResult(d); }
         else if (d.status === 'error' && traceEl){
           traceEl.innerHTML = `<span style="color:var(--red);">draft failed: ${esc(d.error||'')}</span>`;
@@ -7620,9 +7624,9 @@
     const card = document.getElementById('cc-draftrun');
     if (card){
       const t = card.querySelector('.dr-trace');
-      const v = (d.global_critique && d.global_critique.verdict) || '';
+      const stage = d.stage ? ` · lifecycle: ${esc(d.stage)}` : '';
       if (t) t.innerHTML = `<div class="dr-done">&#10003; drafted ${d.section_count || 0} section(s)`
-        + (v ? ` · whole-doc review: ${esc(v)}` : '') + ` — review each below</div>`;
+        + stage + ` — review each below</div>`;
     }
     const body = document.getElementById('hwd-chat-body');
     const commits = d.commits || [];
@@ -7632,7 +7636,51 @@
         `<div class="hwd-commitall-wrap" id="hwd-commitall-wrap">
            <button type="button" class="cc-commit" id="hwd-commitall">commit all ${commits.length} sections &#9656;</button>
          </div>`);
+    }
+    hwRenderNextMoves(d.next_moves);
+    if (body) body.scrollTop = body.scrollHeight;
+  }
+
+  // The lifecycle's honest punch-list — what the argument still needs (e.g.
+  // claims it couldn't evidence from the corpus). Shown, never hidden.
+  function hwRenderNextMoves(moves){
+    const body = document.getElementById('hwd-chat-body');
+    if (!body || !Array.isArray(moves) || !moves.length) return;
+    const old = document.getElementById('hwd-nextmoves'); if (old) old.remove();
+    body.insertAdjacentHTML('beforeend',
+      `<div class="hwd-draftcard" id="hwd-nextmoves">
+         <div class="cc-head"><span class="cc-tag">&#129517; next moves</span></div>
+         <div class="dr-trace">${moves.slice(0,6).map(m => `<div class="dr-line">&bull; ${esc(m)}</div>`).join('')}</div>
+       </div>`);
+  }
+
+  // ── gated lifecycle step (supervised, one stage per click) ──────────────
+  async function hwStepLifecycle(){
+    const docId = window.dio.hw.docId;
+    const body  = document.getElementById('hwd-chat-body');
+    if (!docId || !body) return;
+    const btn = document.getElementById('hwd-step');
+    if (btn){ btn.disabled = true; btn.textContent = '🧭 …'; }
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/lifecycle/step',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin', body: JSON.stringify({}) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const stage = d.complete ? 'lifecycle complete' : ('next: ' + (d.stage || '—'));
+      body.insertAdjacentHTML('beforeend',
+        `<div class="hwd-draftcard">
+           <div class="cc-head"><span class="cc-tag">&#129517; ${esc(stage)}</span></div>
+           ${d.reply ? `<div class="dr-trace"><div class="dr-line">${esc(d.reply)}</div></div>` : ''}
+         </div>`);
+      (d.staged_commits || []).forEach(c => hwRenderCommitCard(c));
+      hwRenderNextMoves(d.next_moves);
       body.scrollTop = body.scrollHeight;
+    } catch (err){
+      body.insertAdjacentHTML('beforeend',
+        `<div class="hwd-draftcard"><div class="dr-trace"><span style="color:var(--red);">step failed: ${esc(err.message||err)}</span></div></div>`);
+    } finally {
+      if (btn){ btn.disabled = false; btn.innerHTML = '&#129517; step'; }
     }
   }
 
@@ -7676,6 +7724,8 @@
     if (clearBtn) clearBtn.addEventListener('click', hwClearChat);
     const draftBtn = document.getElementById('hwd-draftall');
     if (draftBtn) draftBtn.addEventListener('click', () => hwStartDraft());
+    const stepBtn = document.getElementById('hwd-step');
+    if (stepBtn) stepBtn.addEventListener('click', () => hwStepLifecycle());
     if (form && input){
       form.addEventListener('submit', (e) => {
         e.preventDefault();

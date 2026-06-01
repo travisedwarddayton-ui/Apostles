@@ -174,10 +174,15 @@ def stage_complete(p: dict, stage: str) -> bool:
         unresolved = [f for f in p.get("critique_log", []) if not f.get("resolved")]
         return bool(p.get("claims")) and not orphan_claims and not unresolved
     if stage == "citations":
-        # every claim carries a citation, OR the ledger has hit its cap
+        # Every claim carries a citation, OR the ledger hit its cap, OR the
+        # corpus is exhausted (same fixed-point logic as evidence — otherwise a
+        # claim that can't be cited from a finite corpus stalls the apparatus
+        # forever and integrity never runs). Uncited claims become an integrity
+        # punch-list item, not an infinite loop.
         return bool(p.get("evidence")) and (
             all(c.get("evidence") for c in p.get("claims", [])) or
-            len(p.get("evidence", [])) >= evidence_cap(p))
+            len(p.get("evidence", [])) >= evidence_cap(p) or
+            bool(p.get("evidence_exhausted")))
     if stage == "integrity":
         # A review pass (fail-closed): complete once it has run. If it flagged
         # uncited claims / unverifiable sources, those persist in critique_log as

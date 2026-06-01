@@ -128,14 +128,22 @@ async def ground(
     Never raises on an empty graph — returns ("", []) so the agent can
     still write from the student's instructions alone.
     """
-    if assignment_lms_id:
-        candidates = _candidate_chunks(email=email, lms_id=assignment_lms_id)
-    elif course_lms_id:
-        candidates = _course_chunks(email=email, course_lms_id=course_lms_id)
-    else:
-        candidates = _all_chunks(email=email)
+    # Broaden scope until we have usable (embedded) candidates. Many current
+    # assignments have NO directly-linked chunks, but the COURSE corpus does —
+    # so an assignment-scoped query must fall back to the course (then to the
+    # student's whole universe) rather than returning empty and forcing the
+    # agent onto web/knowledge sources. Missing-here is a graph-shape gap, not a
+    # signal that the material doesn't exist.
+    def _usable(rows):
+        return [c for c in rows if c.get("embedding") and c.get("text")]
 
-    candidates = [c for c in candidates if c.get("embedding") and c.get("text")]
+    candidates: list[dict] = []
+    if assignment_lms_id:
+        candidates = _usable(_candidate_chunks(email=email, lms_id=assignment_lms_id))
+    if not candidates and course_lms_id:
+        candidates = _usable(_course_chunks(email=email, course_lms_id=course_lms_id))
+    if not candidates:
+        candidates = _usable(_all_chunks(email=email))
     if not candidates:
         return "", []
 
