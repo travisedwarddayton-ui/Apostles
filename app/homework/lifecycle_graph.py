@@ -1366,7 +1366,12 @@ async def _guide_lead(state: LifecycleState, p: dict, nxt_stage: str | None) -> 
     user = (f"Argument so far:\n{project_digest(p)[:700]}\n\n"
             f"Next brick to build: {brick}\nReturn ONLY the JSON.")
     b = await _chat(system, user, max_tokens=150, temperature=0.4)
-    return str(b.get("lead") or f"Next, let's build {brick} — what's your take?").strip()
+    lead = str(b.get("lead") or "").strip()
+    # The agent LEADS by asking — guarantee the turn ends on a question so it
+    # always feels like a guided interview, not a monologue.
+    if "?" not in lead:
+        lead = (lead + f" To build {brick}, what's your take?").strip()
+    return lead or f"Next, let's build {brick} — what's your take?"
 
 
 # ── assess + persist ────────────────────────────────────────────────────────
