@@ -59,6 +59,28 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# A message that DICTATES a document change (vs an answer to be coached).
+# Used so coached docs still let the student set the title/thesis/style,
+# add/rename sections, or paste content in — the coach would otherwise treat
+# the command as coaching input and never apply it.
+_DOC_COMMAND_RE = re.compile(
+    r"\b("
+    r"(set|change|update|rename|fix|edit|make)\s+(the\s+)?(title|thesis|heading|style|citation|section|name)"
+    r"|call it|title it|name it|rename it"
+    r"|(switch|change|set)\s+(it\s+)?to\s+(apa|mla|chicago|harvard)|use\s+(apa|mla|chicago|harvard)|citation style"
+    r"|add\s+(a|an|the)?\s*\w*\s*section|new section|remove\s+(the\s+)?\w*\s*section|delete\s+(the\s+)?\w*\s*section|reorder"
+    r"|the thesis (is|should be)|thesis:|my thesis"
+    r"|dictate|write (this|the following|down)|put (this|that|it)|insert (this|the)|paste|add the following|type this"
+    r"|make the \w+ (say|read)"
+    r")\b", re.I)
+
+
+def _is_doc_command(message: str) -> bool:
+    """True if the message dictates a document change rather than answering a
+    coaching question."""
+    return bool(_DOC_COMMAND_RE.search(message or ""))
+
+
 def _course_title(email: str, assignment_lms_id: str | None,
                   course_lms_id: str | None) -> str:
     """Title/code of the course a doc belongs to — used to route a deliverable
@@ -630,7 +652,12 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
             course_lms_id=doc["course_lms_id"], course_title=ct)
     coach_state_out = None
 
-    if isinstance(coach_spec, dict) and not body.suppress_commit:
+    # Even in a coached doc, the student must be able to DICTATE document
+    # changes — set the title/thesis/style, add or rename a section, "put this
+    # in". The coach draws content out and would otherwise swallow such a
+    # command; route document commands to the co-writer (which applies ops +
+    # content), and keep substantive answers on the coach.
+    if isinstance(coach_spec, dict) and not body.suppress_commit and not _is_doc_command(message):
         result = await run_coach(
             spec=coach_spec, email=email, message=message, history=history,
             coach_state=doc.get("coach"),
