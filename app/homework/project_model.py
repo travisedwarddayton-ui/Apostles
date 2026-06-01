@@ -117,24 +117,15 @@ def claims_under_evidenced(p: dict, floor: int = 2) -> list[dict]:
     return [c for c in p.get("claims", []) if len(c.get("evidence") or []) < floor]
 
 
-def evidence_cap(p: dict) -> int:
-    """Ceiling on the evidence ledger so gathering CONVERGES even when web
-    retrieval (non-deterministic) can't map a source to every claim. Once the
-    ledger reaches the cap, the evidence stage is 'enough' and stops growing —
-    this is what makes the stage idempotent across re-runs."""
-    return max(8, 2 * len(p.get("claims", [])))
-
-
 def evidence_satisfied(p: dict) -> bool:
-    """Evidence is sufficient when every claim meets the floor, OR the ledger has
-    hit its cap, OR the corpus is exhausted (a gather round added nothing new).
-    Any of the three is a fixed point — without this the stage could chase an
-    un-evidenceable claim forever against a non-deterministic corpus."""
+    """Evidence is sufficient when every claim meets the floor of MAPPED evidence,
+    OR research is exhausted (a gather round mapped nothing new to an
+    under-evidenced claim). Sufficiency keys on evidence that actually SUPPORTS a
+    claim — never on raw ledger size, so a pile of irrelevant gathered sources
+    can't falsely mark the stage 'done' while every claim stays unsupported."""
     if not p.get("claims"):
         return False
-    return (not claims_under_evidenced(p)
-            or len(p.get("evidence", [])) >= evidence_cap(p)
-            or bool(p.get("evidence_exhausted")))
+    return not claims_under_evidenced(p) or bool(p.get("evidence_exhausted"))
 
 
 # Review passes: surfacing gaps IS their job, so running one once is completion.
@@ -174,14 +165,12 @@ def stage_complete(p: dict, stage: str) -> bool:
         unresolved = [f for f in p.get("critique_log", []) if not f.get("resolved")]
         return bool(p.get("claims")) and not orphan_claims and not unresolved
     if stage == "citations":
-        # Every claim carries a citation, OR the ledger hit its cap, OR the
-        # corpus is exhausted (same fixed-point logic as evidence — otherwise a
-        # claim that can't be cited from a finite corpus stalls the apparatus
-        # forever and integrity never runs). Uncited claims become an integrity
-        # punch-list item, not an infinite loop.
-        return bool(p.get("evidence")) and (
+        # Every claim carries a MAPPED citation, OR research is exhausted (same
+        # fixed-point logic as evidence — otherwise a claim that can't be cited
+        # from available sources stalls the apparatus forever and integrity never
+        # runs). Uncited claims become an integrity punch-list item, not a loop.
+        return bool(p.get("claims")) and (
             all(c.get("evidence") for c in p.get("claims", [])) or
-            len(p.get("evidence", [])) >= evidence_cap(p) or
             bool(p.get("evidence_exhausted")))
     if stage == "integrity":
         # A review pass (fail-closed): complete once it has run. If it flagged
@@ -254,9 +243,16 @@ def next_moves(p: dict) -> list[str]:
         return moves
     if not p.get("claims"):
         moves.append("Map the argument: what claims must hold for the thesis to stand?")
+    exhausted = bool(p.get("evidence_exhausted"))
     for c in p.get("claims", []):
         if not c.get("evidence"):
-            moves.append(f"Find evidence for: \"{c.get('claim', '')[:70]}\"")
+            claim = c.get("claim", "")[:70]
+            if exhausted:
+                # Research came up empty for this claim — escalate, don't loop.
+                moves.append(f"No source supports \"{claim}\" — narrow it to what "
+                             "your materials cover, add a source, or revise it")
+            else:
+                moves.append(f"Find evidence for: \"{claim}\"")
     if p.get("claims") and not any(co.get("addressed") for co in p.get("counterarguments", [])):
         moves.append("Surface and answer the strongest counterargument")
     if p.get("thesis") and not p.get("conversation"):

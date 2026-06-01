@@ -45,6 +45,7 @@ section_plan and claims); block/op/source primitives come from blocks.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import operator
@@ -55,7 +56,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.homework.blocks import (_coursework_sources, _doc_to_text,
                                  _normalise_blocks, _normalise_ops)
-from app.homework.cite_finder import find_citations
+from app.homework.cite_finder import find_citations, web_search
 from app.homework.project_model import (LIFECYCLE, claims_under_evidenced,
                                         empty_project, evidence_satisfied,
                                         first_incomplete_stage, load_project,
@@ -130,35 +131,87 @@ def _findings_blob(state: KernelState) -> str:
     return json.dumps(state.get("findings") or [])[:1200]
 
 
+def _web_source(hit: dict) -> dict:
+    """A citable source record for a web result, with a stable id (so re-citing
+    dedupes)."""
+    sid = "web-" + hashlib.md5((hit.get("url") or hit.get("title") or "").encode()).hexdigest()[:8]
+    return {"id": sid, "type": "web", "title": hit.get("title") or "web source",
+            "authors": [], "container": hit.get("domain") or "", "url": hit.get("url") or "",
+            "year": "", "excerpt": (hit.get("snippet") or "")[:300]}
+
+
+async def _research_context(ctx: dict, query: str, *, k: int = 6,
+                            want_web: bool = True, always_web: bool = False):
+    """Grounding for a stage: coursework first, plus real WEB research (titles +
+    snippets) so the model grounds its reasoning in retrieved FACTS and can cite
+    them — instead of inventing. Web fires when the coursework is thin in volume
+    OR `always_web` (the corpus can be thick with general material yet cover
+    nothing about the actual subject — volume ≠ subject coverage). This is the
+    fix for confident hallucination on subjects the course doesn't cover.
+    Returns (context_text, sources, used_web)."""
+    gctx, cites = await _ground(ctx, query, k=k)
+    cw = _coursework_sources(cites)
+    parts, sources = [], list(cw)
+    if gctx and gctx.strip():
+        parts.append("COURSE MATERIAL (the analytical lens):\n" + gctx[:2000])
+    used_web = False
+    if want_web and (always_web or len((gctx or "").strip()) < 500):
+        try:
+            hits = await web_search(query, max_results=5)
+        except Exception:
+            hits = []
+        hits = [h for h in hits if h.get("snippet")]
+        if hits:
+            used_web = True
+            lines = [f"- {h['title']} ({h.get('domain', '')}): {h['snippet']}" for h in hits]
+            parts.append("WEB RESEARCH (real sources about the subject — cite these):\n"
+                         + "\n".join(lines))
+            for h in hits:
+                sources.append(_web_source(h))
+    return ("\n\n".join(parts), sources, used_web)
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # STAGE: thesis — forge an arguable thesis (generate→evaluate→refine→commit)
 # ═══════════════════════════════════════════════════════════════════════════
 async def thesis_generate(state: KernelState) -> dict:
     ctx, p = state["ctx"], state["project"]
     topic = _topic(ctx, p)
-    gctx, _ = await _ground(ctx, topic, k=6)
+    # Ground in coursework AND real web research about the subject, so the thesis
+    # rests on retrieved FACTS, not invention. always_web because a course can be
+    # rich in general material yet say nothing about the student's actual subject.
+    rctx, sources, used_web = await _research_context(ctx, topic, k=6, always_web=True)
     system = (
         "/no_think\n"
         "You are the student's scholarly writing partner. PROACTIVELY forge a "
         "strong, ARGUABLE thesis for THEIR paper — one contestable claim with "
-        "clear stakes — ON THE TOPIC THEY ARE WRITING ABOUT (use the title, the "
-        "conversation, and the course material; do NOT drift to a generic course "
-        "theme). Give them a committed thesis as ONE declarative sentence (never "
-        "a question), grounded in the material. Speak to 'you'.\n"
-        "Output ONLY JSON: {\"thesis\": \"<the committed arguable claim, one "
-        "declarative sentence>\", \"research_question\": \"<the underlying "
-        "inquiry>\", \"significance\": \"<the stakes>\", \"reply\": \"<present "
-        "the thesis + why it's arguable, 2-3 sentences>\"}"
+        "clear stakes — ON THE TOPIC THEY ARE WRITING ABOUT.\n"
+        "GROUNDING RULE (critical): base the thesis ONLY on facts supported by "
+        "the SOURCES below (course material + web research). Do NOT assert "
+        "specifics — techniques, technologies, events, attributes — unless a "
+        "source supports them. If the sources don't support a specialised angle, "
+        "forge a thesis they DO support rather than inventing one. Never state "
+        "something about the subject you cannot ground. In the reply, NAME the "
+        "source the thesis rests on. Give ONE declarative sentence (never a "
+        "question). Speak to 'you'.\n"
+        "Output ONLY JSON: {\"thesis\": \"<committed arguable claim, one "
+        "declarative sentence, grounded in the sources>\", \"research_question\": "
+        "\"<the underlying inquiry>\", \"significance\": \"<the stakes>\", "
+        "\"reply\": \"<present the thesis + the source it rests on, 2-3 "
+        "sentences>\"}"
     )
     user = (f"Paper topic: {topic}\nRecent conversation:\n{_recent(ctx) or '(none)'}\n\n"
-            f"Course material:\n{gctx[:2000]}\n\nCurrent thesis: {p.get('thesis') or '(none yet)'}\n"
+            f"SOURCES:\n{rctx or '(no sources found — say so; do not invent facts)'}\n\n"
+            f"Current thesis: {p.get('thesis') or '(none yet)'}\n"
             f"Student says: {ctx.get('message')}\n\nReturn ONLY the JSON.")
-    b = await _chat(system, user, max_tokens=500, temperature=0.4)
+    b = await _chat(system, user, max_tokens=500, temperature=0.3)
     thesis = str(b.get("thesis") or "").strip()
     return {"proposal": {"thesis": thesis if not thesis.endswith("?") else "",
                          "research_question": str(b.get("research_question") or "").strip(),
                          "significance": str(b.get("significance") or "").strip(),
-                         "reply": str(b.get("reply") or "").strip()}}
+                         "reply": str(b.get("reply") or "").strip()},
+            "coursework_sources": sources,
+            "trace": [f"thesis grounded in {'coursework+web' if used_web else 'coursework'}"]}
 
 
 async def thesis_evaluate(state: KernelState) -> dict:
@@ -207,7 +260,8 @@ async def thesis_commit(state: KernelState) -> dict:
         p["research_question"] = p["thesis"]
     reply = pr.get("reply") or (f"Here's a thesis to work from: {p['thesis']}" if p.get("thesis") else "")
     return {"project": p, "reply": reply or "Let's forge your thesis.",
-            "staged_commit": None, "coursework_sources": []}
+            "staged_commit": None,
+            "coursework_sources": state.get("coursework_sources") or []}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -398,20 +452,32 @@ async def evidence_refine(state: KernelState) -> dict:
 
 async def evidence_commit(state: KernelState) -> dict:
     p, pr = dict(state["project"]), state["proposal"]
-    before = len(p.get("evidence", []))
     p["evidence"], added = merge_evidence(p.get("evidence"), pr.get("ledger_add") or [])
     by_id = {c["id"]: c for c in p.get("claims", [])}
+    mapped_growth = 0
     for e in added:
         for cid in e.get("supports") or []:
             if cid in by_id and e["id"] not in by_id[cid]["evidence"]:
                 by_id[cid]["evidence"].append(e["id"])
                 by_id[cid]["status"] = "supported" if len(by_id[cid]["evidence"]) >= 2 else "thin"
-    # Corpus-exhausted signal: a full stage visit (generate + budgeted refines)
-    # that added no NEW sources means the finite corpus is tapped — record it so
-    # evidence_satisfied reaches a fixed point instead of chasing forever.
-    if not state.get("converged") and len(p["evidence"]) == before and claims_under_evidenced(p):
+                mapped_growth += 1
+    # Exhausted signal keys on MAPPED growth, not raw ledger: a full stage visit
+    # (generate + budgeted refines) that mapped NOTHING new to an under-evidenced
+    # claim means the available sources can't support it — record it so the stage
+    # reaches a fixed point and the claim becomes an honest punch-list item,
+    # instead of looping while the ledger fills with irrelevant sources.
+    still_thin = claims_under_evidenced(p)
+    if not state.get("converged") and mapped_growth == 0 and still_thin:
         p["evidence_exhausted"] = True
-    return {"project": p, "reply": pr.get("reply") or "Gathered and assessed the evidence.",
+    # Honest reply when research couldn't support the claims.
+    reply = pr.get("reply") or "Gathered and assessed the evidence."
+    if p.get("evidence_exhausted") and still_thin:
+        thin_titles = "; ".join(f'"{c.get("claim", "")[:60]}"' for c in still_thin[:2])
+        reply = (reply + " — but I couldn't find sources that actually support "
+                 f"{thin_titles}. Your course materials and the web don't cover "
+                 "this, so either narrow the claim to what the sources DO support, "
+                 "add a source yourself, or revise the thesis.")
+    return {"project": p, "reply": reply,
             "staged_commit": None, "coursework_sources": pr.get("coursework_sources") or []}
 
 

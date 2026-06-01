@@ -136,8 +136,12 @@ async def find_known_work(*, text: str) -> dict | None:
 # open web (keyless DuckDuckGo HTML)
 # ─────────────────────────────────────────────────────────────────────────
 
-_DDG_A = re.compile(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
-                    re.DOTALL)
+# Each DDG HTML result is a block carrying a title link and a snippet link; we
+# parse per-block so the snippet (the real content we ground on + cite) stays
+# paired with its title/url.
+_DDG_RESULT = re.compile(r'<div class="result__body">(.*?)</div>\s*</div>', re.DOTALL)
+_DDG_A = re.compile(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.DOTALL)
+_DDG_SNIPPET = re.compile(r'<a[^>]*class="result__snippet"[^>]*>(.*?)</a>', re.DOTALL)
 
 
 def _ddg_unwrap(href: str) -> str:
@@ -150,8 +154,15 @@ def _ddg_unwrap(href: str) -> str:
     return href
 
 
-async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
-    query = re.sub(r"\s+", " ", text).strip()[:160]
+def _strip(html_text: str) -> str:
+    return _html.unescape(re.sub(r"<[^>]+>", "", html_text)).strip()
+
+
+async def web_search(query: str, *, max_results: int = 5) -> list[dict]:
+    """Keyless DuckDuckGo HTML search returning real results WITH snippets —
+    the factual content the agent grounds a thesis/claim on and cites. Never
+    fabricates titles or URLs."""
+    query = re.sub(r"\s+", " ", query).strip()[:200]
     if not query:
         return []
     try:
@@ -159,28 +170,45 @@ async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
                                      headers={"User-Agent": "Mozilla/5.0"}) as c:
             r = await c.post("https://html.duckduckgo.com/html/", data={"q": query})
             r.raise_for_status()
-        rows = _DDG_A.findall(r.text)
+        blocks = _DDG_RESULT.findall(r.text) or [r.text]
     except Exception as e:
-        logger.debug("cite web search failed: %s", e)
+        logger.debug("web search failed: %s", e)
         return []
     out: list[dict] = []
-    for href, title in rows[:max_results]:
-        url = _ddg_unwrap(href)
-        t = _html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
-        if not t or not url.startswith("http"):
+    for blk in blocks:
+        a = _DDG_A.search(blk)
+        if not a:
             continue
-        domain = urlparse(url).netloc.replace("www.", "")
-        tier = _web_tier(url)
+        url = _ddg_unwrap(a.group(1))
+        title = _strip(a.group(2))
+        if not title or not url.startswith("http"):
+            continue
+        sn = _DDG_SNIPPET.search(blk)
+        snippet = _strip(sn.group(1))[:320] if sn else ""
+        out.append({
+            "title": title, "url": url,
+            "domain": urlparse(url).netloc.replace("www.", ""),
+            "snippet": snippet, "tier": _web_tier(url),
+        })
+        if len(out) >= max_results:
+            break
+    return out
+
+
+async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
+    hits = await web_search(text, max_results=max_results)
+    out: list[dict] = []
+    for h in hits:
         out.append({
             "provider": "web",
-            "tier": tier, "tier_label": _TIER_LABEL[tier],
+            "tier": h["tier"], "tier_label": _TIER_LABEL[h["tier"]],
             "score": 0.3,
-            "snippet": "",
+            "snippet": h.get("snippet", ""),
             "source": normalize_source({
-                "type": "web", "authors": [], "title": t,
-                "container": domain, "url": url, "year": "",
+                "type": "web", "authors": [], "title": h["title"],
+                "container": h["domain"], "url": h["url"], "year": "",
             }),
-            "label": t,
+            "label": h["title"],
         })
     return out
 
