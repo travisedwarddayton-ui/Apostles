@@ -65,7 +65,11 @@ def _now() -> str:
 # the command as coaching input and never apply it.
 _DOC_COMMAND_RE = re.compile(
     r"\b("
-    r"(set|change|update|rename|fix|edit|make)\s+(the\s+)?(title|thesis|heading|style|citation|section|name)"
+    # create / set / suggest a title|thesis|heading|style|section|name —
+    # includes verbs that ask Dio to GENERATE the value, not just set a given one
+    r"(set|change|update|rename|fix|edit|make|create|generate|propose|suggest|"
+    r"come up with|write|draft|give me|need)\s+(me\s+)?(a|an|the|my)?\s*"
+    r"(title|thesis|heading|subtitle|style|citation|section|name)"
     r"|call it|title it|name it|rename it"
     r"|(switch|change|set)\s+(it\s+)?to\s+(apa|mla|chicago|harvard)|use\s+(apa|mla|chicago|harvard)|citation style"
     r"|add\s+(a|an|the)?\s*\w*\s*section|new section|remove\s+(the\s+)?\w*\s*section|delete\s+(the\s+)?\w*\s*section|reorder"
