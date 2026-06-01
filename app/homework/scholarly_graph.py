@@ -229,8 +229,28 @@ async def load_project_node(state: ScholarState) -> dict:
             "trace": ["load_project"]}
 
 
-_MOVES = ("thesis", "argument", "evidence", "draft", "counter", "situate",
-          "critique", "coherence", "operation", "coach", "discuss")
+_MOVES = ("advance", "thesis", "argument", "evidence", "draft", "counter",
+          "situate", "critique", "coherence", "operation", "coach", "discuss")
+
+
+def _next_move_key(p: dict) -> str:
+    """The next scholarly move to PERFORM, derived from the project's gaps.
+    This is the proactive spine — 'advance' routes here, and the graph then
+    executes whatever the argument still needs."""
+    if not p.get("thesis"):
+        return "thesis"
+    if not p.get("claims"):
+        return "argument"
+    if any(len(c.get("evidence") or []) < 2 for c in p["claims"]):
+        return "evidence"
+    if not p.get("conversation"):
+        return "situate"
+    if not any(co.get("addressed") for co in p.get("counterarguments", [])):
+        return "counter"
+    undrafted = [s for s in p.get("section_plan", []) if not s.get("drafted")]
+    if undrafted:
+        return "draft"
+    return "coherence"
 
 
 async def interpret_node(state: ScholarState) -> dict:
@@ -243,10 +263,13 @@ async def interpret_node(state: ScholarState) -> dict:
         "You route ONE turn in a graduate-level scholarly writing session and "
         "name the scholarly MOVE it calls for. Output ONLY JSON: "
         '{"move": "<one of '
-        'thesis|argument|evidence|draft|counter|situate|critique|coherence|'
-        'operation|coach|discuss>", "section": "<section title if the move '
-        'targets one, else empty>"}.\n'
+        'advance|thesis|argument|evidence|draft|counter|situate|critique|'
+        'coherence|operation|coach|discuss>", "section": "<section title if the '
+        'move targets one, else empty>"}.\n'
         "Moves:\n"
+        " • advance   — the student wants to MOVE THE PAPER FORWARD: 'what's "
+        "next', 'keep going', 'do the next step', 'continue', 'help me make "
+        "progress'. You will pick and PERFORM the next scholarly move.\n"
         " • thesis    — forge/sharpen the research question or central thesis.\n"
         " • argument  — map or refine the structure of claims supporting the thesis.\n"
         " • evidence  — find/assess sources for a claim or the topic.\n"
@@ -287,7 +310,11 @@ async def interpret_node(state: ScholarState) -> dict:
 
 
 def _route(state: ScholarState) -> str:
-    return state.get("move") or "discuss"
+    move = state.get("move") or "discuss"
+    # 'advance' is the proactive spine: perform whatever the argument needs next.
+    if move == "advance":
+        return _next_move_key(state.get("project") or {})
+    return move
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -302,37 +329,83 @@ async def _ground(state: ScholarState, query: str, k: int = 6):
         return "", []
 
 
+def _topic(state: ScholarState) -> str:
+    """What the student is actually writing about — from the (student-set)
+    title, the assignment, their thesis, and the conversation — so moves
+    anchor on the real topic, not a generic course theme."""
+    bits: list[str] = []
+    t = (state.get("title") or "").strip()
+    if t and t.lower() not in ("untitled document", "untitled", ""):
+        bits.append(t)
+    if (state.get("assignment_title") or "").strip():
+        bits.append(state["assignment_title"].strip())
+    if (state.get("project") or {}).get("thesis"):
+        bits.append(state["project"]["thesis"])
+    for h in reversed(state.get("history") or []):
+        if h.get("role") == "user" and h.get("content"):
+            bits.append(str(h["content"])[:140])
+        if len(bits) >= 5:
+            break
+    if state.get("message"):
+        bits.append(state["message"])
+    return " — ".join(dict.fromkeys(b for b in bits if b))[:400]
+
+
+def _recent(state: ScholarState, n: int = 4) -> str:
+    out = []
+    for h in (state.get("history") or [])[-n:]:
+        if h.get("role") in ("user", "assistant") and h.get("content"):
+            out.append(f"{h['role']}: {str(h['content'])[:160]}")
+    return "\n".join(out)
+
+
 async def develop_thesis_node(state: ScholarState) -> dict:
     p = dict(state["project"])
-    ctx, _ = await _ground(state, (p.get("thesis") or "") + " " + state.get("message", ""))
+    topic = _topic(state)
+    ctx, _ = await _ground(state, topic, k=6)
     system = (
         "/no_think\n"
-        "You are the student's scholarly writing advisor. Help them forge an "
-        "ARGUABLE thesis — a contestable claim with stakes, not a topic or a "
-        "fact. Push from 'what is the tension or problem here?' to 'what is "
-        "your defensible stance?' to 'why does it matter / what is at stake?'. "
-        "Ground it in the course material. Speak to them as 'you'.\n"
-        "Output ONLY JSON: {\"reply\": \"<2-4 sentences: a sharpened thesis "
-        "candidate (or a pointed question if it's still a topic) + why it's "
-        "arguable>\", \"research_question\": \"<the inquiry, if clear>\", "
-        "\"thesis\": \"<the arguable claim, if ready, else empty>\", "
-        "\"significance\": \"<the stakes, if clear>\"}"
+        "You are the student's scholarly writing partner. PROACTIVELY forge a "
+        "strong, ARGUABLE thesis for THEIR paper — one contestable claim with "
+        "clear stakes — ON THE TOPIC THEY ARE WRITING ABOUT (use the title, the "
+        "conversation, and the course material; do NOT drift to a generic "
+        "course theme). Do not ask them to forge one and do not hand back a "
+        "question — GIVE them a committed thesis they can use or push back on. "
+        "State it as ONE declarative sentence, grounded in the material, then "
+        "one line on why it's arguable and what's at stake. Speak to 'you'.\n"
+        "Output ONLY JSON: {\"thesis\": \"<REQUIRED: the committed arguable "
+        "claim, one declarative sentence — never a question>\", "
+        "\"research_question\": \"<the underlying inquiry>\", \"significance\": "
+        "\"<the stakes>\", \"reply\": \"<present the thesis to them + why it's "
+        "arguable, 2-3 sentences>\"}"
     )
-    user = (f"Course material:\n{ctx[:2000]}\n\nCurrent thesis: {p.get('thesis') or '(none)'}\n"
+    user = (f"Paper topic: {topic}\n"
+            f"Recent conversation:\n{_recent(state) or '(none)'}\n\n"
+            f"Course material:\n{ctx[:2000]}\n\n"
+            f"Current thesis: {p.get('thesis') or '(none yet)'}\n"
             f"Student says: {state.get('message')}\n\nReturn ONLY the JSON.")
-    reply = ""
+    reply, thesis = "", ""
     try:
         b = await chat_json([{"role": "system", "content": system},
                              {"role": "user", "content": user}], max_tokens=500, temperature=0.4)
         if isinstance(b, dict):
             reply = str(b.get("reply") or "").strip()
-            for k in ("research_question", "thesis", "significance"):
+            thesis = str(b.get("thesis") or "").strip()
+            if thesis and not thesis.endswith("?"):
+                p["thesis"] = thesis
+            for k in ("research_question", "significance"):
                 if str(b.get(k) or "").strip():
                     p[k] = str(b[k]).strip()
     except QwenError as e:
         logger.warning("develop_thesis failed: %s", e)
-    return {"project": p, "reply": reply or "Let's sharpen the thesis.",
-            "staged_commit": None, "coursework_sources": [], "trace": ["develop_thesis"]}
+    # Proactive: the move is to PRODUCE a thesis — make sure one is committed so
+    # the project advances (and the next move isn't 'forge a thesis' again).
+    if not p.get("thesis"):
+        p["thesis"] = thesis or (reply.split(".")[0].strip() if reply else "")
+    if not reply and p.get("thesis"):
+        reply = f"Here's a thesis to work from: {p['thesis']}"
+    return {"project": p, "reply": reply or "Let's forge your thesis.",
+            "staged_commit": None, "coursework_sources": [], "trace": ["develop_thesis · committed"]}
 
 
 async def map_argument_node(state: ScholarState) -> dict:
