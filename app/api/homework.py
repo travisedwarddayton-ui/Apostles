@@ -642,6 +642,36 @@ async def doc_revert(doc_id: str, body: RevertRequest, request: Request):
 
 
 # ─────────────────────────────────────────────────────────────────────────
+# Predictive co-writing — suggest the next sentences in the student's voice.
+# A SUGGESTION only (the student accepts / edits / ignores); never auto-applied.
+# ─────────────────────────────────────────────────────────────────────────
+
+class SuggestRequest(BaseModel):
+    context: str | None = None     # what the student has typed in the field so far
+    section: str | None = None
+
+
+@router.post("/homework/doc/{doc_id}/suggest")
+async def suggest(doc_id: str, body: SuggestRequest, request: Request):
+    """Predict the next 2-3 sentences the student would write, in their voice,
+    grounded + faithful. Returns {suggestion, confidence, faithful} for the UI to
+    offer as ghost text / an accept-card — nothing is written to the document."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    paper_text = "\n".join((b.get("text") or "") for b in doc["blocks"])[:2000]
+    samples = [str(m.get("content") or "") for m in doc["chat"]
+               if m.get("role") == "user" and len(str(m.get("content") or "")) >= 12][-12:]
+    from app.homework.predict import predict_continuation
+    r = await predict_continuation(
+        email=email, context=(body.context or ""), section=(body.section or ""),
+        paper_text=paper_text, course_lms_id=doc["course_lms_id"],
+        assignment_lms_id=doc["assignment_lms_id"], samples=samples)
+    return {"ok": True, "doc_id": doc_id, **r}
+
+
+# ─────────────────────────────────────────────────────────────────────────
 # Chat — one co-creation turn through the LangGraph.
 # ─────────────────────────────────────────────────────────────────────────
 

@@ -98,6 +98,47 @@ async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
     raise QwenError(f"Qwen unreachable after {QWEN_RETRIES} retries: {last_err}")
 
 
+async def chat_logprobs(messages: list[dict[str, str]], *, max_tokens: int = 220,
+                        temperature: float = 0.3) -> tuple[str, float]:
+    """Like chat(), but also returns a CONFIDENCE = mean per-token logprob of the
+    generated continuation (OpenAI-compatible `logprobs`). The predictor uses this
+    to gauge how high-probability a continuation is under its conditioning — the
+    proxy for 'a token the student would choose'. Degrades to confidence 0.0 if
+    the backend doesn't return logprobs."""
+    import asyncio
+    payload: dict[str, Any] = {
+        "model": QWEN_MODEL, "messages": messages, "max_tokens": max_tokens,
+        "temperature": temperature, "chat_template_kwargs": {"enable_thinking": False},
+        "logprobs": True, "top_logprobs": 1,
+    }
+    last_err: Exception | None = None
+    for attempt in range(QWEN_RETRIES + 1):
+        try:
+            async with _QWEN_INFLIGHT:
+                async with httpx.AsyncClient(timeout=QWEN_TIMEOUT) as client:
+                    r = await client.post(f"{QWEN_URL}/chat/completions", json=payload)
+                    if r.status_code >= 500:
+                        raise httpx.HTTPStatusError("server error", request=r.request, response=r)
+                    r.raise_for_status()
+                    data = r.json()
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            toks = ((choice.get("logprobs") or {}).get("content")) or []
+            lps = [t.get("logprob") for t in toks if isinstance(t.get("logprob"), (int, float))]
+            mean = sum(lps) / len(lps) if lps else 0.0
+            return content, float(mean)
+        except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError,
+                httpx.HTTPStatusError) as e:
+            last_err = e
+            if attempt < QWEN_RETRIES:
+                await asyncio.sleep(QWEN_RETRY_BACKOFF * (attempt + 1))
+                continue
+            break
+        except (KeyError, IndexError, json.JSONDecodeError) as e:
+            raise QwenError(f"Qwen logprobs unexpected response: {e}") from e
+    raise QwenError(f"Qwen unreachable after {QWEN_RETRIES} retries: {last_err}")
+
+
 # Qwen 3.6 is a reasoning model — it often prepends "*Here's a thinking
 # process:" or wraps content in <think>...</think> blocks before emitting
 # the JSON object.  Strip both, then locate the outermost balanced { ... }.
