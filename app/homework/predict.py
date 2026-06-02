@@ -136,6 +136,7 @@ def prewarm_grounding(*, email, question, course_lms_id, assignment_lms_id) -> N
 
 
 async def predict_continuation(*, email: str, context: str = "", question: str = "",
+                               conversation: str = "",
                                section: str = "", section_purpose: str = "",
                                paper_text: str = "",
                                course_lms_id: str | None = None,
@@ -190,10 +191,11 @@ async def predict_continuation(*, email: str, context: str = "", question: str =
             "materials, never inventing facts. Output ONLY the reply (no preamble, "
             "no quotes)."
             + _POSTURE + voice + GROUNDING_RULE)
-        user = (f"The coach asked: {question}\n"
+        user = ((f"The conversation so far:\n{conversation}\n\n" if (conversation or '').strip() else "")
+                + f"The coach just asked: {question}\n"
                 + (f"The paper so far:\n{paper_text[:800]}\n\n" if (paper_text or '').strip() else "")
                 + (f"SOURCES (for accuracy only):\n{g.context_block()}\n\n" if g.sources else "")
-                + "Write ONLY the short, assertive first-person reply that states a claim.")
+                + "Write ONLY the short, assertive first-person reply that states a claim and fits the conversation.")
     try:
         # continuation needs only a short phrase (snappier); a reply gets a bit more.
         text, mean_lp = await chat_logprobs(

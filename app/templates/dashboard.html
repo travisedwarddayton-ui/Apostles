@@ -7324,6 +7324,8 @@
       hwLeadWithInitiative(doc.doc_id);
       const input = document.getElementById('hwd-chat-input');
       if (input) input.focus();
+      // mid-conversation doc → proactively offer a reply to the coach's last question
+      if ((doc.chat || []).some(m => (m.role === 'assistant' || m.role === 'dio'))) hwChatAutoSuggest();
     } catch (err){
       if (body) body.innerHTML = `<div class="em-loading" style="color:var(--red);">couldn't open document — ${esc(err.message||err)}</div>`;
     }
@@ -7466,6 +7468,16 @@
     clearTimeout(window.dio.hw.ghost.timer);
     window.dio.hw.ghost.timer = setTimeout(() => hwChatRequestGhost(false), 650);
   }
+  // PROACTIVE: when the coach has just spoken (or a doc opens mid-conversation)
+  // and the answer box is empty, show a suggested reply as a ghost the student can
+  // Tab to accept — without them doing anything. Based on the ongoing conversation.
+  function hwChatAutoSuggest(){
+    const { input } = hwChatGhostEls();
+    if (!input || input.value.trim()) return;        // never clobber what they're writing
+    if (window.dio.hw.ghost && window.dio.hw.ghost.text) return;
+    input.focus();                                   // so it's acceptable with Tab
+    hwChatRequestGhost(true, false);                 // empty allowed, SHOW (not insert)
+  }
 
   // Explain → ask in the chat (no document change).
   function hwSelectionAction(kind){
@@ -7574,6 +7586,8 @@
       // server → re-render the document live.
       if (d.staged_commit){ hwRenderCommitCard(d.staged_commit); }
       else if (d.applied){ hwRenderDoc(d.applied, {flash: true}); }
+      // the coach just asked something → proactively offer a reply to accept
+      hwChatAutoSuggest();
     } catch (err){
       const pending = body.querySelector('#' + pendingId);
       if (pending) pending.outerHTML = hwMsg('dio', 'dio',

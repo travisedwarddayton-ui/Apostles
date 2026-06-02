@@ -667,10 +667,15 @@ async def suggest(doc_id: str, body: SuggestRequest, request: Request):
     # reply when the box is empty (Tab-to-suggest), and to steer a continuation.
     question = next((str(m.get("content") or "") for m in reversed(doc["chat"])
                      if m.get("role") in ("assistant", "dio")), "")
+    # Recent turns so the suggested reply fits the ONGOING conversation, not just
+    # the last line.
+    conversation = "\n".join(
+        f"{'You' if m.get('role') == 'user' else 'Coach'}: {str(m.get('content') or '')[:200]}"
+        for m in doc["chat"][-6:] if str(m.get("content") or "").strip())
     from app.homework.predict import predict_continuation
     r = await predict_continuation(
         email=email, context=(body.context or ""), question=question,
-        section=(body.section or ""),
+        conversation=conversation, section=(body.section or ""),
         paper_text=paper_text, course_lms_id=doc["course_lms_id"],
         assignment_lms_id=doc["assignment_lms_id"], samples=samples)
     return {"ok": True, "doc_id": doc_id, **r}
