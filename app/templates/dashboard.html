@@ -2112,6 +2112,16 @@
   .hwd-doc h3{ font-size: 16px; font-weight: 700; margin: 14px 0 4px; }
   .hwd-doc p{ margin: 0 0 12px; }
   .hwd-doc .hwd-fresh{ animation: hwdFlash 1.4s ease; }
+  /* ghost-text: dio's predicted continuation, greyed and never persisted */
+  .hwd-ghost{
+    color: var(--muted); opacity: 0.62; font-style: italic;
+    user-select: none; -webkit-user-select: none;
+  }
+  .hwd-ghost::after{
+    content: 'Tab'; font-style: normal; font-size: 10px; letter-spacing: .04em;
+    vertical-align: super; margin-left: 4px; padding: 1px 4px; opacity: .85;
+    border: 1px solid var(--border); border-radius: 3px; color: var(--muted);
+  }
   @keyframes hwdFlash{
     0%{ background: rgba(87,6,140,0.14); }
     100%{ background: transparent; }
@@ -7044,6 +7054,9 @@
   }
 
   function hwDomToBlocks(docEl){
+    // Ghost-text predictions are presentation-only — never let them leak into a
+    // saved/serialised block. Strip any stragglers before reading the surface.
+    docEl.querySelectorAll('.hwd-ghost').forEach(g => g.remove());
     // Read the contenteditable surface back into the canonical block list.
     // Walk DIRECT children so contenteditable's stray <div> line wrappers
     // are captured as paragraphs and list items keep their type.
@@ -7080,7 +7093,8 @@
   window.dio = window.dio || {};
   window.dio.hw = window.dio.hw || { docId: null, saveTimer: null, dirty: false,
                                      citations: {}, style: 'mla', sources: [],
-                                     savedRange: null, drafting: false, draftTimer: null };
+                                     savedRange: null, drafting: false, draftTimer: null,
+                                     ghost: { el: null, text: '', timer: null, reqId: 0 } };
 
   async function loadHomework(){
     const body = document.getElementById('hw-body');
@@ -7342,6 +7356,109 @@
     hwSetStatus('edited');
     clearTimeout(window.dio.hw.saveTimer);
     window.dio.hw.saveTimer = setTimeout(hwSaveEdits, 1200);
+  }
+
+  // ── ghost-text: dio predicts the next sentences in the student's voice ──
+  // The prediction is rendered as a greyed, non-editable inline span trailing
+  // the caret. Tab accepts it (materialises as real text); anything else
+  // dismisses it. Predictions are SUGGESTIONS — never auto-written, never saved.
+  function hwGhostClear(){
+    const g = window.dio.hw && window.dio.hw.ghost;
+    if (g && g.el){
+      if (g.el.parentNode) g.el.parentNode.removeChild(g.el);
+      g.el = null; g.text = '';
+    }
+  }
+  // The direct child of #hwd-doc that currently holds the caret (a paragraph,
+  // heading, list item…). null when the caret isn't inside a wrapped block.
+  function hwCaretBlock(docEl){
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    let n = sel.getRangeAt(0).startContainer;
+    while (n && n.parentNode && n.parentNode !== docEl) n = n.parentNode;
+    return (n && n.parentNode === docEl) ? n : null;
+  }
+  // Only continue when the caret sits at the END of its block — ghost-text is a
+  // continuation, not a mid-sentence insertion (which would split the text node).
+  function hwCaretAtBlockEnd(docEl){
+    const sel = window.getSelection();
+    const block = hwCaretBlock(docEl);
+    if (!block || !sel.rangeCount) return false;
+    const r = sel.getRangeAt(0).cloneRange();
+    if (!r.collapsed) return false;
+    r.setEnd(block, block.childNodes.length);
+    return !r.toString().replace(/[\s ]/g, '');
+  }
+  function hwTextBeforeCaret(docEl){
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return '';
+    const r = sel.getRangeAt(0).cloneRange();
+    r.setStart(docEl, 0);
+    return r.toString();
+  }
+  function hwGhostShow(text){
+    hwGhostClear();
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const r = sel.getRangeAt(0);
+    if (!r.collapsed) return;
+    const span = document.createElement('span');
+    span.className = 'hwd-ghost';
+    span.contentEditable = 'false';
+    span.textContent = text;
+    r.insertNode(span);
+    // keep the caret BEFORE the ghost so it reads as a trailing suggestion
+    const nr = document.createRange();
+    nr.setStartBefore(span); nr.collapse(true);
+    sel.removeAllRanges(); sel.addRange(nr);
+    window.dio.hw.ghost.el = span;
+    window.dio.hw.ghost.text = text;
+  }
+  function hwGhostAccept(){
+    const g = window.dio.hw.ghost;
+    if (!g.el) return;
+    const tn = document.createTextNode(g.text);
+    g.el.parentNode.replaceChild(tn, g.el);
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.setStart(tn, tn.length); r.collapse(true);
+    sel.removeAllRanges(); sel.addRange(r);
+    g.el = null; g.text = '';
+    hwScheduleSave();
+  }
+  async function hwRequestGhost(){
+    const docEl = document.getElementById('hwd-doc');
+    const docId = window.dio.hw.docId;
+    if (!docEl || !docId || document.activeElement !== docEl) return;
+    if (window.dio.hw.ghost.el) return;            // one ghost at a time
+    if (!hwCaretAtBlockEnd(docEl)) return;
+    const ctx = hwTextBeforeCaret(docEl).slice(-600);
+    if (ctx.replace(/\s/g, '').length < 20) return;  // need something to continue
+    const titleEl = document.getElementById('hwd-title');
+    const reqId = ++window.dio.hw.ghost.reqId;
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/suggest', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ context: ctx,
+                               section: (titleEl && titleEl.textContent.trim()) || '' }),
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      // bail if the user kept typing, moved the caret, or left the field
+      if (reqId !== window.dio.hw.ghost.reqId) return;
+      if (document.activeElement !== docEl || !hwCaretAtBlockEnd(docEl)) return;
+      const sug = (d.suggestion || '').trim();
+      if (!sug || !d.faithful || (d.confidence || 0) < 0.45) return;
+      const lead = /\s$/.test(ctx) ? '' : ' ';
+      hwGhostShow(lead + sug);
+    } catch (_){ /* network/transient — just no suggestion */ }
+  }
+  function hwGhostOnInput(){
+    hwGhostClear();                                // typing dismisses any ghost
+    window.dio.hw.ghost.reqId++;                   // invalidate in-flight request
+    clearTimeout(window.dio.hw.ghost.timer);
+    window.dio.hw.ghost.timer = setTimeout(hwRequestGhost, 650);
   }
 
   // Explain → ask in the chat (no document change).
@@ -7745,9 +7862,19 @@
     }
     if (docEl){
       docEl.addEventListener('input', hwScheduleSave);
+      docEl.addEventListener('input', hwGhostOnInput);
+      // a click or focus-loss kills any pending/visible suggestion
+      docEl.addEventListener('mousedown', hwGhostClear);
+      docEl.addEventListener('blur', hwGhostClear);
       // Word-processor behaviour: Tab indents instead of leaving the field;
       // Shift+Tab removes a leading tab (outdent).
       docEl.addEventListener('keydown', (e) => {
+        // ghost-text: Tab accepts a showing suggestion; any other key dismisses it
+        if (window.dio.hw.ghost.el){
+          if (e.key === 'Tab' && !e.shiftKey){ e.preventDefault(); hwGhostAccept(); return; }
+          if (e.key === 'Escape'){ e.preventDefault(); hwGhostClear(); return; }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key !== 'Shift') hwGhostClear();
+        }
         if (e.key !== 'Tab') return;
         e.preventDefault();
         if (e.shiftKey){

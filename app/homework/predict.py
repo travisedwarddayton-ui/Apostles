@@ -25,7 +25,8 @@ import math
 import re
 
 from app.homework.faithfulness import check_faithfulness
-from app.homework.grounding import (GROUNDING_RULE, gather_grounding, strip_stags)
+from app.homework.grounding import (GROUNDING_RULE, gather_grounding,
+                                     strip_stags, student_source)
 from app.homework.style import get_style_profile, style_directive, writing_samples
 from app.qwen import QwenError, chat_logprobs
 
@@ -56,6 +57,13 @@ async def predict_continuation(*, email: str, context: str = "", section: str = 
     g = await gather_grounding(email=email, query=(section + " " + context)[:400],
                                course_lms_id=course_lms_id,
                                assignment_lms_id=assignment_lms_id, want_web=False)
+    # The student's OWN already-written prose is ground truth by authorship: a
+    # continuation echoes premises THEY introduced (the song they're analysing,
+    # their thesis), and those must not read as fabrications. Fold context + the
+    # paper so far into the source-of-truth as highest-authority student sources.
+    for own in (paper_text, context):
+        if own and own.strip():
+            g.sources.append(student_source(own[:1500], title="the student's draft so far"))
     samp = list(samples or []) + ([context] if context else [])
     profile = await get_style_profile(email, samp)
     system = (
