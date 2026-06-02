@@ -237,11 +237,17 @@ GROUNDING_RULE = (
 )
 
 _STAG = re.compile(r"\[\[s:([^\]]+)\]\]")
+# Strip ANY internal grounding tag from display — the intended [[s:ID]] form AND
+# the variants the model sometimes emits by copying a source's display label,
+# e.g. [[cw-56f74685 · course]]. Real document citations ([[cite:ID]]) are
+# preserved. (A model citing as [[cw-.. · course]] leaked into a student's paper.)
+_STRIP = re.compile(r"\[\[(?!cite:)[^\]]*\]\]")
 
 
 def strip_stags(text: str) -> str:
-    """Remove the internal [[s:ID]] grounding tags from user-facing text."""
-    return _STAG.sub("", text or "").replace("  ", " ").strip()
+    """Remove internal grounding tags from user-facing text (keeps [[cite:ID]])."""
+    out = _STRIP.sub("", text or "")
+    return re.sub(r"\s{2,}", " ", out).replace(" .", ".").replace(" ,", ",").strip()
 
 
 def cited_ids(text: str) -> set[str]:

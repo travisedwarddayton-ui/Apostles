@@ -228,15 +228,18 @@ def _live_blocks(coach: dict) -> list[dict]:
     """The document as a live mirror of the captured state: the subject first,
     then a section per captured dimension — showing the ENRICHED prose where the
     enrichment graph produced a faithful one, else the student's own words."""
+    from app.homework.grounding import strip_stags
     raw: list[dict] = []
     topic = (coach.get("piece") or {}).get("topic")
     if topic:
         raw.append({"type": "heading", "level": 2, "text": "Subject"})
-        raw.append({"type": "paragraph", "text": topic})
+        raw.append({"type": "paragraph", "text": strip_stags(topic)})
     for d in coach.get("dimensions", []):
         if d.get("captured") and d.get("student_words"):
             raw.append({"type": "heading", "level": 2, "text": d["label"]})
-            raw.append({"type": "paragraph", "text": d.get("enriched") or d["student_words"]})
+            # strip_stags defensively clears any internal grounding tag that leaked
+            # into a stored 'enriched' value before the fix.
+            raw.append({"type": "paragraph", "text": strip_stags(d.get("enriched") or d["student_words"])})
     return _normalise_blocks(raw)
 
 
