@@ -459,18 +459,39 @@ async def create_or_open_doc(body: CreateDocRequest, request: Request):
 
 @router.post("/homework/doc/{doc_id}/clear-chat")
 async def clear_chat(doc_id: str, request: Request):
-    """Start the conversation over: wipe the chat history (and any in-flight
-    draft run state).  The document, framework, sources, and commits are
-    left intact."""
+    """Start the conversation over: reset the coaching state and re-seed dio's
+    opening prompt so the agent LEADS again — the student is never left with a
+    blank chat. The document, framework, sources, and commits are left intact."""
     email = _student_email(request)
+    graph = get_student_graph(email)
     doc = _load_doc(email, doc_id)
     if not doc:
         raise HTTPException(404, "Document not found")
-    get_student_graph(email).query(
+    row = first_dict(graph.query(
         "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
-        "SET d.chat_json = '[]', d.draft_run_json = NULL, d.updated_at = $now",
-        {"e": email, "id": doc_id, "now": _now()})
-    return {"ok": True, "doc_id": doc_id}
+        "RETURN d.opening_message AS opening", {"e": email, "id": doc_id}))
+    opening = (row or {}).get("opening") or ""
+    # Legacy docs (molded before openings were stored): regenerate the opening so
+    # start-over still re-prompts. Take only the opening — keep the framework.
+    if not opening and doc.get("assignment_lms_id"):
+        try:
+            result = await run_mold(email=email, assignment_lms_id=doc["assignment_lms_id"],
+                                    course_lms_id=doc["course_lms_id"])
+            opening = result.get("opening_message") or ""
+            if opening:
+                graph.query("MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+                            "SET d.opening_message = $o", {"e": email, "id": doc_id, "o": opening})
+        except Exception as e:
+            logger.debug("clear-chat opening regen failed: %s", e)
+    seed_chat = [{"role": "assistant", "content": opening, "ops_summary": "framework"}] if opening else []
+    # Reset the coaching state (captured dimensions) AND re-seed the opening, so
+    # "start over" genuinely restarts the guided session and re-prompts.
+    graph.query(
+        "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+        "SET d.chat_json = $chat, d.coach_json = NULL, d.draft_run_json = NULL, "
+        "d.updated_at = $now",
+        {"e": email, "id": doc_id, "chat": json.dumps(seed_chat), "now": _now()})
+    return {"ok": True, "doc_id": doc_id, "opening": opening, "chat": seed_chat}
 
 
 @router.get("/homework/doc/{doc_id}")
@@ -545,11 +566,12 @@ async def mold_doc(doc_id: str, request: Request):
         """
         MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e})
         SET d.framework_json = $fw, d.blocks_json = $blocks,
-            d.chat_json = $chat, d.head_seq = $seq, d.updated_at = $now
+            d.chat_json = $chat, d.opening_message = $opening,
+            d.head_seq = $seq, d.updated_at = $now
         """,
         {"e": email, "id": doc_id, "fw": json.dumps(framework),
          "blocks": json.dumps(seed_blocks), "chat": json.dumps(seed_chat),
-         "seq": seq, "now": _now()},
+         "opening": opening or "", "seq": seq, "now": _now()},
     )
     return _load_doc(email, doc_id)
 

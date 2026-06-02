@@ -7702,11 +7702,19 @@
     const docId = window.dio.hw.docId;
     if (!docId) return;
     const body = document.getElementById('hwd-chat-body');
+    let opening = '';
     try {
-      await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/clear-chat',
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/clear-chat',
         { method: 'POST', credentials: 'same-origin' });
+      const d = await r.json();
+      opening = (d && d.opening) || '';
     } catch (_){}
-    if (body) body.innerHTML = '';
+    if (body){
+      body.innerHTML = '';
+      // Start over re-prompts: the agent LEADS again with its opening question.
+      if (opening) body.insertAdjacentHTML('beforeend',
+        hwMsg('dio', 'dio', renderAgentMarkdown(opening)));
+    }
     window.dio.hw.staged = {};
     clearTimeout(window.dio.hw.draftTimer);
     window.dio.hw.drafting = false;
