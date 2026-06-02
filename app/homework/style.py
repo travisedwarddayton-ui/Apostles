@@ -107,16 +107,20 @@ async def get_style_profile(email: str, samples: list[str]) -> dict:
     return profile
 
 
-def style_directive(profile: dict | None) -> str:
-    """A prompt directive that makes a generator write in the student's voice.
-    Empty when the profile is too thin to be useful (don't impose a fake voice)."""
+def style_directive(profile: dict | None, *, register: str = "college-level academic") -> str:
+    """A prompt directive that writes in the deliverable's REGISTER while echoing
+    the student's voice. Their voice supplies PERSPECTIVE and personal angle — not
+    casual register: a college paper must read at a college level, not as chat.
+    Works even with a thin profile (still enforces the register)."""
+    base = (f"\nREGISTER: write polished, {register} prose — precise and scholarly. "
+            "Do NOT use slang, casual fillers ('yeah', 'like', 'you know'), "
+            "conversational openers, or chatty fragments.\n")
     if not profile or profile.get("thin") or not profile.get("voice"):
-        return ""
-    traits = ", ".join(profile.get("traits") or [])
-    return (
-        "\nVOICE (match the student's own writing — how they sound, NOT what they "
-        f"claim): {profile['voice']} Register: {profile.get('register')}. Person: "
-        f"{profile.get('person')}. Sentences: {profile.get('sentence_length')}."
-        + (f" Habits: {traits}." if traits else "")
-        + " Keep their voice; do NOT change or invent facts to fit it.\n"
+        return base
+    return base + (
+        "VOICE: keep the student's PERSPECTIVE and personal angle so it reads as "
+        f"THEIR thinking — {profile['voice']} Preserve their first-person honesty, "
+        "emphasis, and the connections they draw, but ELEVATE the diction to the "
+        "register above; do NOT reproduce their casual phrasing. Never change or "
+        "invent facts to fit the voice.\n"
     )
