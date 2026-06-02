@@ -813,6 +813,13 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     if applied is not None:
         applied = _load_doc(email, doc_id)
 
+    # Pre-warm the grounding cache for the question the coach just asked, so the
+    # student's first Tab-suggestion on the (still-empty) answer box is fast.
+    from app.homework.predict import prewarm_grounding
+    prewarm_grounding(email=email, question=result.get("reply") or "",
+                      course_lms_id=doc["course_lms_id"],
+                      assignment_lms_id=doc["assignment_lms_id"])
+
     return {
         "ok": True,
         "doc_id": doc_id,

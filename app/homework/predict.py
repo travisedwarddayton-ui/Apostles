@@ -114,6 +114,27 @@ def _trim_reply(text: str, *, max_words: int = 32) -> str:
     return text
 
 
+def prewarm_grounding(*, email, question, course_lms_id, assignment_lms_id) -> None:
+    """Fire-and-forget: warm the grounding cache for the question the student is
+    about to answer (the coach's latest message), so even the FIRST suggestion is
+    fast. Retrieval is Voyage+graph (no GPU), so it won't contend with the coder."""
+    if not (question or "").strip():
+        return
+
+    async def _w():
+        try:
+            await _base_grounding(email=email, query=question,
+                                  course_lms_id=course_lms_id,
+                                  assignment_lms_id=assignment_lms_id)
+        except Exception as e:
+            logger.debug("grounding pre-warm failed: %s", e)
+    try:
+        import asyncio
+        asyncio.get_running_loop().create_task(_w())
+    except RuntimeError:
+        pass
+
+
 async def predict_continuation(*, email: str, context: str = "", question: str = "",
                                section: str = "", section_purpose: str = "",
                                paper_text: str = "",
