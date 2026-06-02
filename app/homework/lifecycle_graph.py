@@ -645,11 +645,14 @@ async def draft_generate(state: KernelState) -> dict:
     ctx, p = state["ctx"], state["project"]
     sec = _target_section(ctx, p)
     sec_title = sec.get("title") or "this section"
-    gctx, cites = await _ground(ctx, sec_title + " " + (p.get("thesis") or ""))
-    coursework = _coursework_sources(cites)
-    src_lines = "\n".join(
-        f"  - id={s['id']} | \"{s.get('title', '')}\"\n      {s.get('excerpt', '')[:200]}"
-        for s in coursework) or "  (no course materials retrieved)"
+    # One grounding entry point: coursework sources (to cite) + course vocabulary.
+    g = await gather_grounding(email=ctx["email"], query=sec_title + " " + (p.get("thesis") or ""),
+                               course_lms_id=ctx.get("course_lms_id"),
+                               assignment_lms_id=ctx.get("assignment_lms_id"), want_web=False)
+    cw = [s for s in g.sources if s.kind == "coursework"]
+    coursework = [s.as_dict() for s in cw]
+    src_lines = "\n".join(f'  - id={s.id} | "{s.title}"\n      {(s.text or "")[:200]}'
+                          for s in cw) or "  (no course materials retrieved)"
     claim_ids = set(sec.get("claim_ids") or [])
     section_claims = [c.get("claim") for c in p.get("claims", [])
                       if c["id"] in claim_ids or c.get("section") in ("", sec_title)][:4]
@@ -659,22 +662,31 @@ async def draft_generate(state: KernelState) -> dict:
         "paragraph: a CLAIM (topic sentence) → EVIDENCE cited from the course "
         "materials by id [[cite:ID|loc]] → an explicit WARRANT (reasoning "
         "linking evidence to claim) → its significance to the thesis. Engage "
-        "sources critically. Do not fabricate. Output ONLY JSON: {\"reply\":"
-        "\"<one sentence: what you drafted>\",\"section_title\":str,\"blocks\":"
-        "[{\"type\":\"paragraph|bullet|number|quote\",\"text\":str}],"
-        "\"new_sources\":[...]}"
+        "sources critically. Do NOT fabricate facts, sources, or figures — assert "
+        "only what the course materials support. Prefer the course's vocabulary. "
+        "Output ONLY JSON: {\"reply\":\"<one sentence: what you drafted>\","
+        "\"section_title\":str,\"blocks\":[{\"type\":\"paragraph|bullet|number|"
+        "quote\",\"text\":str}],\"new_sources\":[...]}"
     )
     user = (f"Thesis: {p.get('thesis')}\nStakes: {p.get('significance')}\nThis section: {sec_title}\n"
             f"Section purpose: {sec.get('purpose', '')}\nClaims it must carry: {section_claims}\n"
+            f"Course vocabulary to prefer: {', '.join(g.vocab[:15]) or '(none)'}\n"
             f"Course materials (cite by id):\n{src_lines}\n\n"
             f"Student asked: {ctx.get('message')}\n\nReturn ONLY the JSON.")
     b = await _chat(system, user, max_tokens=1700, temperature=0.4)
     blocks = _normalise_blocks(b.get("blocks"))
+    # Faithfulness signal: flag fabricated concrete facts in the prose so the
+    # committee refine loop fixes them before the section commits.
+    unsupported = []
+    if blocks:
+        from app.homework.faithfulness import check_faithfulness
+        text = " ".join(bb.get("text", "") for bb in blocks)[:2400]
+        unsupported = (await check_faithfulness(text, g, mode="judge")).unsupported
     return {"proposal": {"blocks": blocks, "section_id": sec.get("id"),
                          "section_title": str(b.get("section_title") or sec_title).strip(),
                          "new_sources": [s for s in (b.get("new_sources") or [])
                                          if isinstance(s, dict) and (s.get("title") or s.get("ref"))],
-                         "reply": str(b.get("reply") or "").strip()},
+                         "reply": str(b.get("reply") or "").strip(), "_unsupported": unsupported},
             "coursework_sources": coursework}
 
 
@@ -695,10 +707,13 @@ async def draft_evaluate(state: KernelState) -> dict:
     )
     user = f"Thesis: {p.get('thesis')}\n\nDraft:\n{text}\n\nReturn ONLY the JSON."
     b = await _chat(system, user, max_tokens=600, temperature=0.2)
-    # normalise 'revise' → 'weak' for the kernel gate
+    findings = [f for f in (b.get("findings") or []) if isinstance(f, dict) and f.get("issue")]
+    # fold in the grounding faithfulness signal (fabricated facts)
+    findings += [{"dimension": "faithfulness", "issue": f"not supported by sources: {u}"}
+                 for u in (pr.get("_unsupported") or [])]
     v = str(b.get("verdict") or "strong").lower()
-    return {"verdict": "weak" if v in ("weak", "revise") else "strong",
-            "findings": b.get("findings")}
+    weak = v in ("weak", "revise") or bool(pr.get("_unsupported"))
+    return {"verdict": "weak" if weak else "strong", "findings": findings}
 
 
 async def draft_refine(state: KernelState) -> dict:
@@ -747,54 +762,80 @@ async def draft_commit(state: KernelState) -> dict:
 # ═══════════════════════════════════════════════════════════════════════════
 async def counter_generate(state: KernelState) -> dict:
     ctx, p = state["ctx"], state["project"]
-    gctx, _ = await _ground(ctx, (p.get("thesis") or "") + " counterargument objection")
+    g = await gather_grounding(email=ctx["email"],
+                               query=(p.get("thesis") or "") + " counterargument objection",
+                               student_facts=_student_facts(ctx),
+                               course_lms_id=ctx.get("course_lms_id"),
+                               assignment_lms_id=ctx.get("assignment_lms_id"))
     system = ("/no_think\nSteelman the STRONGEST scholarly objection to the "
               "thesis, then give the most honest rebuttal (concede what's fair, "
-              "then defend). Ground in the material where possible. Output ONLY "
-              "JSON: {\"reply\":str,\"objection\":str,\"response\":str}")
-    user = (f"Thesis: {p.get('thesis')}\nMaterial:\n{gctx[:1500]}\n"
-            f"Student says: {ctx.get('message')}\n\nReturn ONLY the JSON.")
-    b = await _chat(system, user, max_tokens=600, temperature=0.4)
-    return {"proposal": {"objection": str(b.get("objection") or "").strip(),
-                         "response": str(b.get("response") or "").strip(),
-                         "reply": str(b.get("reply") or "").strip()}}
+              "then defend). Speak to 'you'.")
+    user = f"Thesis: {p.get('thesis')}\nStudent says: {ctx.get('message')}"
+    res = await grounded_generate(system=system, user=user, grounding=g,
+                                  factual_keys=["objection", "response"], judge=True,
+                                  max_tokens=600, temperature=0.4,
+                                  schema_hint='Output ONLY JSON: {"reply":str,"objection":str,"response":str}')
+    d = res.data
+    return {"proposal": {"objection": str(d.get("objection") or "").strip(),
+                         "response": str(d.get("response") or "").strip(),
+                         "reply": str(d.get("reply") or "").strip(), "_grounding": g,
+                         "_faithful": res.verdict.ok(), "_unsupported": res.verdict.unsupported}}
 
 
 async def counter_evaluate(state: KernelState) -> dict:
     pr = state["proposal"]
+    findings = [{"issue": f"asserts something not in the sources: {u}"}
+                for u in (pr.get("_unsupported") or [])]
     if not pr.get("objection") or not pr.get("response"):
-        return {"verdict": "weak", "findings": [{"issue": "objection or rebuttal missing"}]}
+        findings.append({"issue": "objection or rebuttal missing"})
+        return {"verdict": "weak", "findings": findings}
     system = ("/no_think\nJudge an objection+rebuttal. STRONG only if the "
               "objection is the genuinely strongest (not a strawman) AND the "
               "rebuttal concedes what's fair then defends substantively. Output "
               "ONLY JSON: {\"verdict\":\"strong|weak\",\"findings\":[{\"issue\":str}]}")
     user = f"Objection: {pr['objection']}\nRebuttal: {pr['response']}\n\nReturn ONLY the JSON."
     b = await _chat(system, user, max_tokens=300, temperature=0.1)
-    return {"verdict": b.get("verdict"), "findings": b.get("findings")}
+    if str(b.get("verdict") or "").lower() == "weak":
+        findings += [f for f in (b.get("findings") or []) if isinstance(f, dict) and f.get("issue")]
+    return {"verdict": "weak" if findings else "strong", "findings": findings}
 
 
 async def counter_refine(state: KernelState) -> dict:
     p, pr = state["project"], state["proposal"]
+    g = pr.get("_grounding") or await gather_grounding(
+        email=state["ctx"]["email"], query=(p.get("thesis") or "") + " counterargument",
+        course_lms_id=state["ctx"].get("course_lms_id"),
+        assignment_lms_id=state["ctx"].get("assignment_lms_id"))
     system = ("/no_think\nStrengthen the objection to the strongest version and "
-              "make the rebuttal concede-then-defend. Output ONLY JSON: "
-              "{\"reply\":str,\"objection\":str,\"response\":str}")
+              "make the rebuttal concede-then-defend. Fix the critique; remove any "
+              "assertion not supported by the sources.")
     user = (f"Thesis: {p.get('thesis')}\nCritique:\n{_findings_blob(state)}\n"
-            f"Objection: {pr.get('objection')}\nRebuttal: {pr.get('response')}\n\nReturn ONLY the JSON.")
-    b = await _chat(system, user, max_tokens=600, temperature=0.4)
-    return {"proposal": {"objection": str(b.get("objection") or pr.get("objection")).strip(),
-                         "response": str(b.get("response") or pr.get("response")).strip(),
-                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+            f"Objection: {pr.get('objection')}\nRebuttal: {pr.get('response')}")
+    res = await grounded_generate(system=system, user=user, grounding=g,
+                                  factual_keys=["objection", "response"], judge=True,
+                                  max_tokens=600, temperature=0.4,
+                                  schema_hint='Output ONLY JSON: {"reply":str,"objection":str,"response":str}')
+    d = res.data
+    return {"proposal": {**pr,
+                         "objection": str(d.get("objection") or pr.get("objection")).strip(),
+                         "response": str(d.get("response") or pr.get("response")).strip(),
+                         "reply": str(d.get("reply") or pr.get("reply")).strip(),
+                         "_faithful": res.verdict.ok(), "_unsupported": res.verdict.unsupported}}
 
 
 async def counter_commit(state: KernelState) -> dict:
     p, pr = dict(state["project"]), state["proposal"]
-    if pr.get("objection"):
+    # D4: don't record an objection that asserts ungrounded facts.
+    if pr.get("objection") and pr.get("_faithful", True):
         p["counterarguments"] = merge_unique(
             p.get("counterarguments"),
             {"objection": pr["objection"], "response": pr.get("response") or "",
              "addressed": bool(pr.get("response"))}, ("objection",))
-    return {"project": p, "reply": pr.get("reply") or "Here's the strongest objection and the rebuttal.",
-            "staged_commit": None, "coursework_sources": []}
+        reply = pr.get("reply") or "Here's the strongest objection and the rebuttal."
+    else:
+        reply = ("I couldn't ground a solid objection in your sources without "
+                 "inventing — point me to a source or angle and I'll build one that holds.")
+    return {"project": p, "reply": reply, "staged_commit": None, "coursework_sources": []}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -802,47 +843,67 @@ async def counter_commit(state: KernelState) -> dict:
 # ═══════════════════════════════════════════════════════════════════════════
 async def situate_generate(state: KernelState) -> dict:
     ctx, p = state["ctx"], state["project"]
-    gctx, _ = await _ground(ctx, (p.get("thesis") or "") + " " + (ctx.get("message") or ""))
-    system = ("/no_think\nPosition the thesis in the scholarly conversation: "
-              "what do the sources/field already establish, and what TENSION or "
-              "GAP does this paper address? Name the move the paper makes. Output "
-              "ONLY JSON: {\"reply\":str,\"conversation\":\"<the gap/contribution, "
-              "one sentence>\"}")
-    user = f"Thesis: {p.get('thesis')}\nMaterial:\n{gctx[:1800]}\n\nReturn ONLY the JSON."
-    b = await _chat(system, user, max_tokens=500, temperature=0.4)
-    return {"proposal": {"conversation": str(b.get("conversation") or "").strip(),
-                         "reply": str(b.get("reply") or "").strip()}}
+    g = await gather_grounding(email=ctx["email"],
+                               query=(p.get("thesis") or "") + " " + (ctx.get("message") or ""),
+                               course_lms_id=ctx.get("course_lms_id"),
+                               assignment_lms_id=ctx.get("assignment_lms_id"), always_web=True)
+    system = ("/no_think\nPosition the thesis in the scholarly conversation: what "
+              "do the sources/field already establish, and what TENSION or GAP "
+              "does this paper address? Name the move the paper makes.")
+    user = f"Thesis: {p.get('thesis')}"
+    res = await grounded_generate(system=system, user=user, grounding=g,
+                                  factual_keys=["conversation"], judge=True,
+                                  max_tokens=500, temperature=0.4,
+                                  schema_hint='Output ONLY JSON: {"reply":str,"conversation":"<the gap/contribution, one sentence>"}')
+    d = res.data
+    return {"proposal": {"conversation": str(d.get("conversation") or "").strip(),
+                         "reply": str(d.get("reply") or "").strip(), "_grounding": g,
+                         "_faithful": res.verdict.ok(), "_unsupported": res.verdict.unsupported}}
 
 
 async def situate_evaluate(state: KernelState) -> dict:
     pr = state["proposal"]
+    findings = [{"issue": f"asserts something not in the sources: {u}"}
+                for u in (pr.get("_unsupported") or [])]
     conv = pr.get("conversation") or ""
     if not conv:
-        return {"verdict": "weak", "findings": [{"issue": "no gap identified"}]}
+        findings.append({"issue": "no gap identified"})
+        return {"verdict": "weak", "findings": findings}
     system = ("/no_think\nJudge a 'scholarly gap' statement. STRONG only if it "
               "names a SPECIFIC tension/gap and the paper's distinct move — not a "
               "vague 'more research is needed'. Output ONLY JSON: "
               "{\"verdict\":\"strong|weak\",\"findings\":[{\"issue\":str}]}")
     user = f"Gap statement: {conv}\n\nReturn ONLY the JSON."
     b = await _chat(system, user, max_tokens=250, temperature=0.1)
-    return {"verdict": b.get("verdict"), "findings": b.get("findings")}
+    if str(b.get("verdict") or "").lower() == "weak":
+        findings += [f for f in (b.get("findings") or []) if isinstance(f, dict) and f.get("issue")]
+    return {"verdict": "weak" if findings else "strong", "findings": findings}
 
 
 async def situate_refine(state: KernelState) -> dict:
     p, pr = state["project"], state["proposal"]
+    g = pr.get("_grounding") or await gather_grounding(
+        email=state["ctx"]["email"], query=p.get("thesis") or "",
+        course_lms_id=state["ctx"].get("course_lms_id"),
+        assignment_lms_id=state["ctx"].get("assignment_lms_id"), always_web=True)
     system = ("/no_think\nMake the gap statement specific: name the tension and "
-              "the paper's distinct move. Output ONLY JSON: {\"reply\":str,"
-              "\"conversation\":str}")
-    user = (f"Thesis: {p.get('thesis')}\nCritique:\n{_findings_blob(state)}\n"
-            f"Current: {pr.get('conversation')}\n\nReturn ONLY the JSON.")
-    b = await _chat(system, user, max_tokens=400, temperature=0.4)
-    return {"proposal": {"conversation": str(b.get("conversation") or pr.get("conversation")).strip(),
-                         "reply": str(b.get("reply") or pr.get("reply")).strip()}}
+              "the paper's distinct move. Fix the critique; assert only what the "
+              "sources support.")
+    user = f"Thesis: {p.get('thesis')}\nCritique:\n{_findings_blob(state)}\nCurrent: {pr.get('conversation')}"
+    res = await grounded_generate(system=system, user=user, grounding=g,
+                                  factual_keys=["conversation"], judge=True,
+                                  max_tokens=400, temperature=0.4,
+                                  schema_hint='Output ONLY JSON: {"reply":str,"conversation":str}')
+    d = res.data
+    return {"proposal": {**pr,
+                         "conversation": str(d.get("conversation") or pr.get("conversation")).strip(),
+                         "reply": str(d.get("reply") or pr.get("reply")).strip(),
+                         "_faithful": res.verdict.ok(), "_unsupported": res.verdict.unsupported}}
 
 
 async def situate_commit(state: KernelState) -> dict:
     p, pr = dict(state["project"]), state["proposal"]
-    if pr.get("conversation"):
+    if pr.get("conversation") and pr.get("_faithful", True):
         p["conversation"] = pr["conversation"]
     return {"project": p, "reply": pr.get("reply") or "Here's where your argument enters the conversation.",
             "staged_commit": None, "coursework_sources": []}

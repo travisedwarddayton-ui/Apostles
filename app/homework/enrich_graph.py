@@ -25,7 +25,6 @@ from langgraph.graph import END, START, StateGraph
 
 from app.homework.blocks import _normalise_blocks
 from app.homework.grounding import gather_grounding, grounded_generate
-from app.neo4j_driver import get_student_graph
 from app.qwen import QwenError, chat_json
 
 logger = logging.getLogger(__name__)
@@ -35,24 +34,6 @@ _MAX_ROUNDS = 1
 
 def _norm(s) -> str:
     return " ".join(str(s or "").lower().split())
-
-
-def _course_concepts(email: str, course_lms_id: str | None, like: str, k: int = 15) -> list[str]:
-    """The course's domain vocabulary (LMSConcept via COVERS), ranked by overlap
-    with the student's answer so the enrichment prefers RELEVANT terms."""
-    if not course_lms_id:
-        return []
-    try:
-        rows = get_student_graph(email).query(
-            "MATCH (c:LMSCourse {lms_id:$c})-[:COVERS]->(k:LMSConcept) RETURN k.name",
-            {"c": course_lms_id}).result_set or []
-    except Exception as e:
-        logger.debug("concept fetch failed: %s", e)
-        return []
-    names = [r[0] for r in rows if r and r[0]]
-    toks = {w for w in _norm(like).split() if len(w) > 3}
-    ranked = sorted(names, key=lambda n: (-len(toks & set(_norm(n).split())), len(n)))
-    return ranked[:k]
 
 
 class EnrichState(TypedDict, total=False):
@@ -94,7 +75,7 @@ async def retrieve_node(state: EnrichState) -> dict:
         email=state["email"], query=f"{state.get('section', '')} {state['answer']}",
         course_lms_id=state.get("course_lms_id"),
         assignment_lms_id=state.get("assignment_lms_id"), want_web=True)
-    vocab = _course_concepts(state["email"], state.get("course_lms_id"), state["answer"])
+    vocab = g.vocab   # vocabulary now flows from the shared grounding contract
     return {"grounding": g, "vocab": vocab, "round": 0,
             "trace": [f"retrieve · {len(g.sources)} sources, {len(vocab)} terms"]}
 

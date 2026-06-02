@@ -72,6 +72,7 @@ def student_source(text: str, *, title: str = "their stated choice") -> Source:
 class Grounding:
     query: str
     sources: list[Source] = field(default_factory=list)
+    vocab: list = field(default_factory=list)   # course's domain terms (LMSConcept)
 
     def student(self) -> list[Source]:
         return [s for s in self.sources if s.kind == "student"]
@@ -103,6 +104,11 @@ class Grounding:
             for s in rest:
                 tag = {"coursework": "course", "web": "web", "known_work": "work"}.get(s.kind, s.kind)
                 lines.append(f"  [{s.id} · {tag}] {s.title}: {(s.text or '')[:240]}")
+        if self.vocab:
+            lines.append("")
+            lines.append("PREFERRED COURSE VOCABULARY (use these terms where they "
+                         "genuinely fit — match the paper to the course's language): "
+                         + ", ".join(self.vocab[:18]))
         out = "\n".join(lines)
         return out[:limit_chars]
 
@@ -150,16 +156,37 @@ async def _web(query, k) -> list[Source]:
     return out
 
 
+def course_vocabulary(email: str, course_lms_id: str | None, like: str, k: int = 15) -> list[str]:
+    """The course's domain TERMS (LMSConcept via COVERS), ranked by overlap with
+    the query so generators prefer RELEVANT vocabulary. This is how the paper is
+    matched to the course's language — it flows to every grounded node."""
+    if not course_lms_id:
+        return []
+    try:
+        from app.neo4j_driver import get_student_graph
+        rows = get_student_graph(email).query(
+            "MATCH (c:LMSCourse {lms_id:$c})-[:COVERS]->(k:LMSConcept) RETURN k.name",
+            {"c": course_lms_id}).result_set or []
+    except Exception as e:
+        logger.debug("vocab fetch failed: %s", e)
+        return []
+    names = [r[0] for r in rows if r and r[0]]
+    toks = {w for w in _norm(like).split() if len(w) > 3}
+    ranked = sorted(names, key=lambda n: (-len(toks & set(_norm(n).split())), len(n)))
+    return ranked[:k]
+
+
 async def gather_grounding(*, email: str, query: str,
                            student_facts: Optional[list[Source]] = None,
                            course_lms_id: str | None = None,
                            assignment_lms_id: str | None = None,
                            want_web: bool = True, always_web: bool = False,
-                           k: int = 6) -> Grounding:
+                           include_vocab: bool = True, k: int = 6) -> Grounding:
     """The single grounding entry point. Authority order: student facts →
-    coursework (cascade lives in retrieval.ground) → web research. Web fires when
-    coursework is thin OR always_web (a course can be thick with general material
-    yet cover nothing about the subject — volume ≠ subject coverage)."""
+    coursework (cascade lives in retrieval.ground) → web research, plus the
+    course's preferred VOCABULARY (so every generator matches the course's
+    language). Web fires when coursework is thin OR always_web (a course can be
+    thick with general material yet cover nothing about the subject)."""
     sources: list[Source] = list(student_facts or [])
     cw = await _coursework(email, query, course_lms_id, assignment_lms_id, k)
     sources += cw
@@ -171,7 +198,8 @@ async def gather_grounding(*, email: str, query: str,
     for s in sources:
         if s.id not in best or (s.authority, s.score) > (best[s.id].authority, best[s.id].score):
             best[s.id] = s
-    return Grounding(query=query, sources=list(best.values()))
+    vocab = course_vocabulary(email, course_lms_id, query) if include_vocab else []
+    return Grounding(query=query, sources=list(best.values()), vocab=vocab)
 
 
 # ─────────────────────────────────────────────────────────────────────────
