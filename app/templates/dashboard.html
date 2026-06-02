@@ -8462,7 +8462,7 @@
     // "page has been blocked" overlay, and Firefox/Chrome behaviour
     // diverges enough that an iframe path is fragile. pdf.js is plain JS,
     // works everywhere, and bypasses the browser PDF plugin entirely.
-    function renderPdfIframe(resourceId){
+    function renderPdfIframe(resourceId, fallbackText){
       const stageId = 'pdfjs-stage-' + Math.random().toString(36).slice(2);
       const fileUrl = '/api/syllabus/' + encodeURIComponent(resourceId) + '/file';
       setTimeout(async () => {
@@ -8501,16 +8501,23 @@
         } catch (err){
           console.error('[syllabus] pdf render failed:', err);
           if (host && host.parentElement){
-            host.parentElement.innerHTML = renderIngestionPending(
-              {resource_id: resourceId, title: 'this syllabus'},
-              {kind: 'PDF', render_mode: 'ingestion_pending'},
-            );
-            const btn = host.parentElement.querySelector('#ingest-pending-resync');
-            if (btn) btn.addEventListener('click', () => {
-              triggerResync({source: 'syllabus-pdf-fail'});
-              btn.disabled = true;
-              btn.textContent = 're-sync queued';
-            });
+            // Live LMS PDF unreachable (expired session / not a PDF). If we have
+            // the extracted text from the DB, SHOW IT — the content is ingested;
+            // only the live binary failed. Otherwise fall back to pending.
+            if (fallbackText && fallbackText.length > 0){
+              host.parentElement.innerHTML = renderTextAsPages(fallbackText);
+            } else {
+              host.parentElement.innerHTML = renderIngestionPending(
+                {resource_id: resourceId, title: 'this syllabus'},
+                {kind: 'PDF', render_mode: 'ingestion_pending'},
+              );
+              const btn = host.parentElement.querySelector('#ingest-pending-resync');
+              if (btn) btn.addEventListener('click', () => {
+                triggerResync({source: 'syllabus-pdf-fail'});
+                btn.disabled = true;
+                btn.textContent = 're-sync queued';
+              });
+            }
           }
         }
       }, 0);
@@ -8575,37 +8582,35 @@
       chatBody.innerHTML = '';
       chatInput.value = '';
 
-      const isPdf = isPdfResource(c);
-      if (isPdf){
-        stage.innerHTML = renderPdfIframe(c.resource_id);
-      } else {
-        stage.innerHTML = `<div class="em-loading">loading text…</div>`;
-      }
-      // For non-PDFs we still need /text to decide between text-render
-      // and ingestion-pending. For PDFs the iframe is already up; skip.
-      if (isPdf) return;
+      // Always consult /text first — the SERVER decides render_mode from what's
+      // actually ingested (the DB content). Don't guess PDF from the card URL: a
+      // card can look like a PDF while its live LMS file is unreachable (expired
+      // session) yet its extracted text is already in the database.
+      stage.innerHTML = `<div class="em-loading">loading…</div>`;
       try {
         const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/text',
                               {credentials:'same-origin'});
-        if (r.ok){
-          const data = await r.json();
-          if (data.render_mode === 'pdf' || data.file_url){
-            stage.innerHTML = renderPdfIframe(c.resource_id);
-          } else if (data.render_mode === 'text' && (data.text || '').length > 0){
-            stage.innerHTML = renderTextAsPages(data.text || '');
-          } else {
-            stage.innerHTML = renderIngestionPending(c, data);
-            const btn = stage.querySelector('#ingest-pending-resync');
-            if (btn){
-              btn.addEventListener('click', () => {
-                triggerResync({source: 'syllabus-pending'});
-                btn.disabled = true;
-                btn.textContent = 're-sync queued · this view will refresh when chunks land';
-              });
-            }
-          }
-        } else {
+        if (!r.ok){
           stage.innerHTML = `<div class="em-loading" style="color:var(--red);">text load failed (HTTP ${r.status}) — chat still works via on-the-fly PDF parse</div>`;
+          return;
+        }
+        const data = await r.json();
+        const text = data.text || '';
+        if (data.render_mode === 'pdf' || data.file_url){
+          // try the live PDF, but fall back to the ingested DB text we already have
+          stage.innerHTML = renderPdfIframe(c.resource_id, text);
+        } else if (text.length > 0){
+          stage.innerHTML = renderTextAsPages(text);          // ingested DB content
+        } else {
+          stage.innerHTML = renderIngestionPending(c, data);
+          const btn = stage.querySelector('#ingest-pending-resync');
+          if (btn){
+            btn.addEventListener('click', () => {
+              triggerResync({source: 'syllabus-pending'});
+              btn.disabled = true;
+              btn.textContent = 're-sync queued · this view will refresh when chunks land';
+            });
+          }
         }
       } catch (err){
         stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
