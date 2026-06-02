@@ -25,6 +25,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.homework.blocks import _normalise_blocks
 from app.homework.grounding import gather_grounding, grounded_generate
+from app.homework.style import get_style_profile, style_directive
 from app.qwen import QwenError, chat_json
 
 logger = logging.getLogger(__name__)
@@ -43,9 +44,11 @@ class EnrichState(TypedDict, total=False):
     section: str
     answer: str            # the student's raw words (preserved)
     paper_text: str        # the paper so far (consistency)
+    samples: list          # the student's writing samples (for the voice model)
     # working
     grounding: object      # Grounding
     vocab: list
+    style_dir: str         # voice directive from the student's style profile
     enriched: str
     faithful: bool
     unsupported: list
@@ -75,9 +78,16 @@ async def retrieve_node(state: EnrichState) -> dict:
         email=state["email"], query=f"{state.get('section', '')} {state['answer']}",
         course_lms_id=state.get("course_lms_id"),
         assignment_lms_id=state.get("assignment_lms_id"), want_web=True)
-    vocab = g.vocab   # vocabulary now flows from the shared grounding contract
-    return {"grounding": g, "vocab": vocab, "round": 0,
-            "trace": [f"retrieve · {len(g.sources)} sources, {len(vocab)} terms"]}
+    # Model the student's VOICE from their own writing (the answer + prior samples)
+    # so the enrichment sounds like them, not generic.
+    samples = list(state.get("samples") or [])
+    if state.get("answer"):
+        samples = samples + [state["answer"]]
+    profile = await get_style_profile(state["email"], samples)
+    return {"grounding": g, "vocab": g.vocab, "round": 0,
+            "style_dir": style_directive(profile),
+            "trace": [f"retrieve · {len(g.sources)} sources, {len(g.vocab)} terms, "
+                      f"voice={'modelled' if not profile.get('thin') else 'thin'}"]}
 
 
 def _enrich_user(state: EnrichState) -> str:
@@ -88,9 +98,9 @@ def _enrich_user(state: EnrichState) -> str:
 
 async def enrich_node(state: EnrichState) -> dict:
     res = await grounded_generate(
-        system=_ENRICH_SYS, user=_enrich_user(state), grounding=state["grounding"],
-        factual_keys=["enriched"], judge=True, max_tokens=300, temperature=0.3,
-        schema_hint=_ENRICH_SCHEMA)
+        system=_ENRICH_SYS + (state.get("style_dir") or ""), user=_enrich_user(state),
+        grounding=state["grounding"], factual_keys=["enriched"], judge=True,
+        max_tokens=300, temperature=0.3, schema_hint=_ENRICH_SCHEMA)
     return {"enriched": res.clean("enriched"), "faithful": res.verdict.ok(),
             "unsupported": res.verdict.unsupported,
             "trace": [f"enrich · faithful={res.verdict.ok()}"]}
@@ -189,15 +199,18 @@ def _graph():
 
 async def enrich_answer(*, email: str, section: str, answer: str, paper_text: str = "",
                         course_lms_id: str | None = None,
-                        assignment_lms_id: str | None = None) -> dict:
-    """Enrich one raw answer into course-vocabulary-matched, faithful prose.
-    Returns {blocks, enriched, sources, faithful, trace}. On failure to enrich
-    faithfully, `enriched` is the student's original answer (D4)."""
+                        assignment_lms_id: str | None = None,
+                        samples: list[str] | None = None) -> dict:
+    """Enrich one raw answer into course-vocabulary-matched, faithful prose IN THE
+    STUDENT'S VOICE (modelled from `samples` — their prior writing). Returns
+    {blocks, enriched, sources, faithful, trace}. On a faithfulness/fidelity
+    failure, `enriched` is the student's original answer (D4)."""
     if not (answer or "").strip():
         return {"blocks": [], "enriched": "", "sources": [], "faithful": True, "trace": []}
     out = await _graph().ainvoke({
         "email": email, "section": section, "answer": answer, "paper_text": paper_text,
-        "course_lms_id": course_lms_id, "assignment_lms_id": assignment_lms_id, "trace": [],
+        "course_lms_id": course_lms_id, "assignment_lms_id": assignment_lms_id,
+        "samples": samples or [], "trace": [],
     })
     return {"blocks": out.get("blocks") or [], "enriched": out.get("enriched") or answer,
             "sources": out.get("sources") or [],

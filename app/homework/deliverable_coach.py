@@ -338,11 +338,13 @@ async def coach_node(state: CoachState) -> dict:
         # in the material (RAG), FAITHFULLY — the raw words are preserved above, so
         # if enrichment can't stay faithful it falls back to them.
         try:
+            from app.homework.style import writing_samples
             enr = await enrich_answer(
                 email=state["email"], section=cur_d["label"], answer=words,
                 paper_text=_paper_so_far(coach),
                 course_lms_id=state.get("course_lms_id"),
-                assignment_lms_id=state.get("assignment_lms_id"))
+                assignment_lms_id=state.get("assignment_lms_id"),
+                samples=writing_samples(state.get("history") or []))
             cur_d["enriched"] = enr.get("enriched") or words
         except Exception as e:
             logger.debug("enrich failed: %s", e)
