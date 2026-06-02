@@ -367,6 +367,17 @@ class CreateDocRequest(BaseModel):
     title: str | None = None
 
 
+def _prewarm_doc_grounding(email: str, doc: dict) -> None:
+    """Warm the per-assignment grounding cache the moment a doc opens — before any
+    question — so the FIRST chat suggestion is already a sub-second cache hit."""
+    from app.homework.predict import prewarm_grounding
+    prewarm_grounding(
+        email=email,
+        question=doc.get("title") or doc.get("assignment_title") or "assignment analysis",
+        course_lms_id=doc.get("course_lms_id"),
+        assignment_lms_id=doc.get("assignment_lms_id"))
+
+
 @router.post("/homework/doc")
 async def create_or_open_doc(body: CreateDocRequest, request: Request):
     """Open the existing document for an assignment, or create a new one.
@@ -391,6 +402,7 @@ async def create_or_open_doc(body: CreateDocRequest, request: Request):
         if existing:
             doc = _load_doc(email, existing["doc_id"])
             if doc:
+                _prewarm_doc_grounding(email, doc)
                 return doc
 
     # Resolve assignment + course context for a fresh doc.
@@ -454,6 +466,7 @@ async def create_or_open_doc(body: CreateDocRequest, request: Request):
     doc = _load_doc(email, doc_id)
     if not doc:
         raise HTTPException(500, "Failed to create document")
+    _prewarm_doc_grounding(email, doc)
     return doc
 
 

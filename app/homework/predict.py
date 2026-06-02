@@ -20,6 +20,7 @@ empirical answer to 'would the student choose this'.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import re
@@ -32,24 +33,35 @@ from app.qwen import QwenError, chat_logprobs
 
 logger = logging.getLogger(__name__)
 
-# Retrieval (Voyage embed + graph/vector lookup) is ~1.9s and dominates the
-# suggestion latency — the LLM itself is ~0.15s. The relevant course material
-# doesn't change while the student types ONE answer, so cache the base grounding
-# keyed on the QUESTION (stable), not the typed text. This turns every keystroke/
-# pause suggestion after the first into a sub-second call → real autocomplete.
+# Retrieval (Voyage embed + graph/vector lookup) is ~2.0s and DOMINATES the
+# suggestion latency — the LLM itself is ~0.15s. The relevant material is the
+# assignment's course material, which is STABLE across the whole doc session — so
+# cache it per (student, course, assignment), NOT per question. Pre-warmed on doc
+# open (before any question), so even the first suggestion is a sub-second hit.
+# In-flight fetches are shared, so a pre-warm and a suggest never double up.
 _GROUND_CACHE: dict[tuple, Grounding] = {}
 _GROUND_ORDER: list[tuple] = []
+_GROUND_INFLIGHT: dict[tuple, "asyncio.Future"] = {}
 _GROUND_MAX = 256
 
 
 async def _base_grounding(*, email, query, course_lms_id, assignment_lms_id) -> Grounding:
-    key = (email, course_lms_id or "", assignment_lms_id or "", (query or "").strip()[:120].lower())
+    key = (email, course_lms_id or "", assignment_lms_id or "")
     cached = _GROUND_CACHE.get(key)
     if cached is not None:
         return cached
-    g = await gather_grounding(email=email, query=(query or "")[:400],
-                               course_lms_id=course_lms_id,
-                               assignment_lms_id=assignment_lms_id, want_web=False)
+    inflight = _GROUND_INFLIGHT.get(key)
+    if inflight is not None:
+        return await inflight                       # share the in-flight fetch
+    fut = asyncio.ensure_future(
+        gather_grounding(email=email, query=(query or "")[:400],
+                         course_lms_id=course_lms_id,
+                         assignment_lms_id=assignment_lms_id, want_web=False))
+    _GROUND_INFLIGHT[key] = fut
+    try:
+        g = await fut
+    finally:
+        _GROUND_INFLIGHT.pop(key, None)
     _GROUND_CACHE[key] = g
     _GROUND_ORDER.append(key)
     if len(_GROUND_ORDER) > _GROUND_MAX:
