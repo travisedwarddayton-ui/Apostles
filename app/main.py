@@ -55,6 +55,8 @@ async def lifespan(app: FastAPI):
     try:
         from app.mongo_driver import ensure_mongo_indexes
         await ensure_mongo_indexes()
+        from app.homework.doc_store import ensure_indexes as ensure_doc_versions
+        await ensure_doc_versions()
     except Exception as e:
         log.warning(f"Mongo index ensure warning: {e}")
 

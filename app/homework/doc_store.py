@@ -130,6 +130,17 @@ async def append_version(doc_id: str, blocks: list, *, change: dict) -> int:
     return seq
 
 
+async def seed_if_empty(doc_id: str, blocks: list) -> Optional[int]:
+    """Lazy migration: if a pre-existing document has no versions yet, record its
+    CURRENT content as v0 before the next change touches it — so legacy content
+    enters the immutable timeline instead of being overwritten. Idempotent: a
+    no-op once any version exists."""
+    if await head_seq(doc_id) >= 0:
+        return None
+    return await append_version(doc_id, blocks or [], change={
+        "kind": "seed", "summary": "existing content", "actor": "system"})
+
+
 async def history(doc_id: str, *, limit: int = 200) -> list[dict]:
     """The change log, newest first — metadata only (no content)."""
     cur = _coll().find({"doc_id": doc_id}, projection={"content": 0, "_id": 0}) \

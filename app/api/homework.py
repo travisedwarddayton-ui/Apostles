@@ -36,6 +36,7 @@ from app.falkordb_helpers import first_dict, rows_to_dicts
 from app.homework.citation_engine import (
     STYLES, build_payload, cited_ids, normalize_source,
 )
+from app.homework import doc_store
 from app.homework.lifecycle_graph import run_lifecycle, run_scholarly_turn
 from app.homework.deliverable_spec import coaching_spec_for
 from app.homework.docx_export import build_docx
@@ -538,15 +539,17 @@ async def mold_doc(doc_id: str, request: Request):
     if not seed_chat and opening:
         seed_chat = [{"role": "assistant", "content": opening,
                       "ops_summary": "framework"}]
+    seq = await doc_store.append_version(doc_id, seed_blocks, change={
+        "kind": "mold", "summary": "initial framework", "actor": "agent"})
     graph.query(
         """
         MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e})
         SET d.framework_json = $fw, d.blocks_json = $blocks,
-            d.chat_json = $chat, d.updated_at = $now
+            d.chat_json = $chat, d.head_seq = $seq, d.updated_at = $now
         """,
         {"e": email, "id": doc_id, "fw": json.dumps(framework),
          "blocks": json.dumps(seed_blocks), "chat": json.dumps(seed_chat),
-         "now": _now()},
+         "seq": seq, "now": _now()},
     )
     return _load_doc(email, doc_id)
 
@@ -568,15 +571,52 @@ async def save_doc(doc_id: str, body: SaveDocRequest, request: Request):
 
     title = (body.title or existing["title"]).strip() or existing["title"]
     blocks = body.blocks if body.blocks is not None else existing["blocks"]
+    # A student edit is a change too — preserve prior content, then append.
+    await doc_store.seed_if_empty(doc_id, existing["blocks"])
+    seq = await doc_store.append_version(doc_id, blocks, change={
+        "kind": "student-edit", "summary": "student edit", "actor": "student"})
     graph.query(
         """
         MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e})
-        SET d.title = $title, d.blocks_json = $blocks, d.updated_at = $now
+        SET d.title = $title, d.blocks_json = $blocks, d.head_seq = $seq, d.updated_at = $now
         """,
         {"e": email, "id": doc_id, "title": title,
-         "blocks": json.dumps(blocks), "now": _now()},
+         "blocks": json.dumps(blocks), "seq": seq, "now": _now()},
     )
     return {"ok": True, "doc_id": doc_id, "title": title, "blocks": blocks}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Version history — the immutable log makes every change recoverable.
+# ─────────────────────────────────────────────────────────────────────────
+
+@router.get("/homework/doc/{doc_id}/history")
+async def doc_history(doc_id: str, request: Request):
+    """The document's change log (newest first) — every version, no content."""
+    email = _student_email(request)
+    if not _load_doc(email, doc_id):
+        raise HTTPException(404, "Document not found")
+    return {"doc_id": doc_id, "versions": await doc_store.history(doc_id)}
+
+
+class RevertRequest(BaseModel):
+    to_seq: int
+
+
+@router.post("/homework/doc/{doc_id}/revert")
+async def doc_revert(doc_id: str, body: RevertRequest, request: Request):
+    """Undo to an earlier version. Non-destructive: appends the old content as a
+    NEW version, so the timeline (and what you reverted from) stays intact."""
+    email = _student_email(request)
+    if not _load_doc(email, doc_id):
+        raise HTTPException(404, "Document not found")
+    seq = await doc_store.revert(doc_id, body.to_seq, actor="student")
+    blocks = await doc_store.head_blocks(doc_id)
+    get_student_graph(email).query(
+        "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+        "SET d.blocks_json = $b, d.head_seq = $s, d.updated_at = $n",
+        {"e": email, "id": doc_id, "b": json.dumps(blocks), "s": seq, "n": _now()})
+    return {"ok": True, "doc_id": doc_id, "head_seq": seq, "blocks": blocks}
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -663,7 +703,7 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
             # GUIDED BUILD: materialise the brick into the document immediately —
             # the paper grows, lego by lego, AS the student answers; they refine
             # the living draft rather than clicking a commit card per piece.
-            applied = _commit_to_doc(
+            applied = await _commit_to_doc(
                 email, doc_id, doc, message=raw.get("message") or "Update the document",
                 section_title=raw.get("section_title") or "", blocks=cblocks,
                 ops=ops, sources_to_add=to_add, replace_all=bool(raw.get("replace_all")))
@@ -681,7 +721,7 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
             # Pure structural/metadata change (title, style, sections) — low
             # risk and easily reversed, so just DO IT immediately rather than
             # making the student click a commit card.
-            applied = _commit_to_doc(
+            applied = await _commit_to_doc(
                 email, doc_id, doc, message=raw.get("message") or "Update the document",
                 section_title="", blocks=[], ops=ops, sources_to_add=to_add)
 
@@ -731,12 +771,27 @@ class CommitRequest(BaseModel):
     sources_to_add: list[dict] | None = None
 
 
-def _commit_to_doc(email: str, doc_id: str, doc: dict, *, message: str,
-                   section_title: str, blocks: list[dict], ops: list[dict],
-                   sources_to_add: list[dict], replace_all: bool = False) -> dict:
-    """Apply a commit (ops + content + sources) to the document, log it, and
-    return the reloaded doc.  Shared by the /commit endpoint and the inline
-    auto-apply of ops-only commits from chat."""
+def _change_kind(ops: list[dict], blocks: list[dict], replace_all: bool) -> str:
+    for o in ops or []:
+        if o.get("type") == "set_title":
+            return "title"
+        if o.get("type") == "set_style":
+            return "style"
+    if replace_all:
+        return "rebuild"
+    if blocks:
+        return "section"
+    return "edit"
+
+
+async def _commit_to_doc(email: str, doc_id: str, doc: dict, *, message: str,
+                         section_title: str, blocks: list[dict], ops: list[dict],
+                         sources_to_add: list[dict], replace_all: bool = False) -> dict:
+    """Apply a commit (ops + content + sources) to the document and return the
+    reloaded doc.  Every change is appended to the IMMUTABLE version log
+    (doc_store, the authoritative history in Mongo); the FalkorDB node keeps the
+    head projection (blocks_json) + head_seq as a fast cache for graph queries.
+    Shared by the /commit endpoint and the inline auto-apply from chat."""
     sources = [normalize_source(s) for s in (doc.get("sources") or []) if s.get("id")]
     keys = {_src_key(s): s["id"] for s in sources}
     for raw in (sources_to_add or []):
@@ -765,16 +820,23 @@ def _commit_to_doc(email: str, doc_id: str, doc: dict, *, message: str,
         "at": _now(),
     }
     commits = (doc.get("commits") or []) + [entry]
+    # Lazy-migrate legacy docs: preserve the pre-change content as v0 first.
+    await doc_store.seed_if_empty(doc_id, doc["blocks"])
+    # IMMUTABLE LOG (authoritative): append this change as a new binary version.
+    seq = await doc_store.append_version(doc_id, new_blocks, change={
+        "kind": _change_kind(ops, blocks, replace_all),
+        "summary": entry["message"], "actor": "agent"})
+    # Graph node = fast cache of the head projection + metadata for tile queries.
     get_student_graph(email).query(
         """
         MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e})
         SET d.blocks_json = $blocks, d.sources_json = $sources,
             d.commits_json = $commits, d.title = $title,
-            d.citation_style = $style, d.updated_at = $now
+            d.citation_style = $style, d.head_seq = $seq, d.updated_at = $now
         """,
         {"e": email, "id": doc_id, "blocks": json.dumps(new_blocks),
          "sources": json.dumps(sources), "commits": json.dumps(commits),
-         "title": title, "style": style, "now": _now()},
+         "title": title, "style": style, "seq": seq, "now": _now()},
     )
     out = _load_doc(email, doc_id)
     out["committed"] = entry
@@ -792,7 +854,7 @@ async def commit_doc(doc_id: str, body: CommitRequest, request: Request):
         raise HTTPException(404, "Document not found")
     if not (body.blocks or body.ops):
         raise HTTPException(400, "Commit has no content or operations")
-    return _commit_to_doc(
+    return await _commit_to_doc(
         email, doc_id, doc, message=body.message,
         section_title=body.section_title or "", blocks=body.blocks or [],
         ops=body.ops or [], sources_to_add=body.sources_to_add or [])
