@@ -7415,7 +7415,7 @@
     }
     return (best > 0 ? sug.slice(best) : sug).replace(/^\s+/, '');
   }
-  async function hwChatRequestGhost(force){
+  async function hwChatRequestGhost(force, insert){
     const { input, overlay } = hwChatGhostEls();
     const docId = window.dio.hw.docId;
     if (!input || !docId || document.activeElement !== input) return;
@@ -7449,7 +7449,15 @@
       sug = hwDedupeContinuation(ctx, sug);
       if (!sug) return bail();
       const lead = (/\s$/.test(ctx) || /^[\s,.;:!?'")\]]/.test(sug)) ? '' : ' ';
-      hwChatGhostShow(lead + sug);
+      if (insert){
+        // Tab summon: drop it straight into the box, editable — no preview step.
+        hwChatGhostClear();
+        input.value = ctx + lead + sug;
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      } else {
+        hwChatGhostShow(lead + sug);
+      }
     } catch (_){ if (force) hwChatGhostClear(); }
   }
   function hwChatGhostOnInput(){
@@ -7874,8 +7882,9 @@
           if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') hwChatGhostClear();
           return;
         }
-        // no ghost yet → Tab SUMMONS one (a reply if empty, a continuation if typing)
-        if (e.key === 'Tab'){ e.preventDefault(); hwChatRequestGhost(true); }
+        // no ghost yet → Tab summons AND inserts directly (reply if empty,
+        // continuation if mid-sentence) — one tap, no preview.
+        if (e.key === 'Tab'){ e.preventDefault(); hwChatRequestGhost(true, true); }
       });
       // a caret move via click/selection also invalidates the trailing ghost
       input.addEventListener('click', () => {
