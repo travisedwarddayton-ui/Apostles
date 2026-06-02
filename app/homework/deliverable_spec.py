@@ -28,7 +28,7 @@ from app.qwen import QwenError, chat_json
 logger = logging.getLogger(__name__)
 
 _COLLECTION = "deliverable_spec_cache"
-_PROMPT_VERSION = "v4"  # bump on prompt change so cached decisions refresh
+_PROMPT_VERSION = "v5"  # bump on prompt change so cached decisions refresh
 
 # Exemplars shown to the synthesiser to convey the SHAPE of a good spec
 # (reflective discovery vs analytical construction). Not routes.
@@ -81,8 +81,19 @@ If pedagogy is "coach", return {"pedagogy": "coach", "spec": {...}} where spec h
   good: short phrase naming what "good" looks like for this deliverable.
   dimensions: 5-11 [key, label, prompt] triples — the ordered facets to coach
         through. key = short snake_case id; label = human title; prompt =
-        what to draw out of the student for that facet. Make them specific to
-        the deliverable and grounded in the course's concepts where relevant.
+        what to draw out of the student for that facet.
+        CRITICAL: dimensions are the analytical facets of the DELIVERABLE'S
+        SUBJECT — the work/song/text being analysed and the student's interpretive
+        choices about IT (e.g. for a circumstance report: the piece; who you are
+        in it; the given circumstances; your objective; the obstacles; your
+        tactics). They are NOT about the course's LOGISTICS or the coaching /
+        working-session PROCESS. IGNORE any course concept that is class mechanics
+        (sessions, workshops, pairings, scheduling, registration, feedback loops,
+        room/section assignment, instructional process) — those are how the class
+        is RUN, not what the deliverable analyses. NEVER frame a dimension around
+        'a moment during coaching', 'your coaching environment', or the student's
+        learning journey unless the deliverable is EXPLICITLY a reflection on that
+        process. Ground in the course's ANALYTICAL concepts only.
   assemble: 1-2 sentences on how to organise the captured dimensions into the
         final document (substance, not narrative padding).
   bridge: one sentence on what the student does with it next.
@@ -120,6 +131,23 @@ async def _save_cached(key: str, result: dict) -> None:
         logger.debug("deliverable spec cache write failed: %s", e)
 
 
+# Class-MECHANICS markers. The concept extraction surfaces how a course is RUN
+# (coaching sessions, workshops, scheduling) alongside what it TEACHES; those
+# pollute deliverable-dimension derivation (a "circumstance report" became a
+# coaching-process journal). Drop them so the spec grounds in SUBJECT concepts.
+# This cleans retrieval noise — the pedagogical choice still stays with the LLM.
+_LOGISTICS_MARKERS = (
+    "coaching", "session", "workshop", "pairing", "registration", "schedul",
+    "room", "coordinat", "meeting", "switching", "attendance", "roster",
+    "enrol", "instructional", "feedback loop", "recording", "working session",
+)
+
+
+def _is_class_logistics(name: str) -> bool:
+    n = (name or "").lower()
+    return any(m in n for m in _LOGISTICS_MARKERS)
+
+
 def _course_concepts(email: str, course_lms_id: str) -> list[str]:
     if not course_lms_id:
         return []
@@ -127,9 +155,11 @@ def _course_concepts(email: str, course_lms_id: str) -> list[str]:
         g = get_student_graph(email)
         rows = g.query(
             "MATCH (c:LMSCourse {lms_id:$cid})-[:COVERS]->(k:LMSConcept) "
-            "RETURN k.name AS n ORDER BY coalesce(k.mention_count,1) DESC LIMIT 18",
+            "RETURN k.name AS n ORDER BY coalesce(k.mention_count,1) DESC LIMIT 30",
             {"cid": course_lms_id}).result_set or []
-        return [n for (n,) in rows if n]
+        names = [n for (n,) in rows if n]
+        content = [n for n in names if not _is_class_logistics(n)]
+        return content[:18]
     except Exception:
         return []
 
