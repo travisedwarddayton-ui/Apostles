@@ -2884,6 +2884,16 @@
   }
   .pdf-page p, .pdf-page li, .pdf-page td{ font-family: var(--serif); font-weight: 400; color: #1a1410; }
   .pdf-page th{ font-family: var(--body); font-weight: 700; color: #6d6d6d; }
+  /* readable syllabus copy (built from chunks): document-like structure */
+  .syl-readable{ line-height: 1.6; }
+  .syl-readable h2{ margin: 22px 0 8px; padding-bottom: 4px; }
+  .syl-readable h3{ font-family: var(--body); font-weight: 700; color: #18120b; font-size: 15px; margin: 16px 0 6px; }
+  .syl-readable p{ margin: 0 0 11px; font-size: 14.5px; }
+  .syl-readable ul, .syl-readable ol{ margin: 8px 0 12px 22px; }
+  .syl-readable li{ margin: 3px 0; font-size: 14.5px; }
+  .syl-readable table{ width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 13.5px; }
+  .syl-readable th, .syl-readable td{ border: 1px solid #d6d6d6; padding: 6px 9px; text-align: left; vertical-align: top; }
+  .syl-readable th{ background: #f1ece0; }
 
   /* MONO — small labels, status, codes, timestamps */
   .topbar, .botbar,
@@ -8585,6 +8595,10 @@
       return `<div class="pdf-page">${parts}<div class="pdf-pagenum">&mdash; extracted text &mdash;</div></div>`;
     }
 
+    function renderReadableDoc(html){
+      return `<div class="syl-readable pdf-page">${html}<div class="pdf-pagenum">&mdash; readable copy &mdash;</div></div>`;
+    }
+
     async function openSyllabus(c){
       active = c;
       activeHistory = [];
@@ -8595,20 +8609,44 @@
       chatBody.innerHTML = '';
       chatInput.value = '';
 
-      // PREFER the original PDF (rendered INSIDE Dio via pdf.js — not an external
-      // iframe). We still fetch /text first, but only to have the ingested text as
-      // a graceful FALLBACK for when the live LMS file can't be fetched (e.g. the
-      // Brightspace session has expired — re-authenticate to restore the PDF).
-      stage.innerHTML = `<div class="em-loading">loading…</div>`;
-      let text = '';
+      // Render a clean, READABLE copy built from the ingested chunks — no
+      // dependency on the live LMS PDF. Cached in localStorage so reopening is
+      // instant; refreshed from the server in the background when the hash changes.
+      const key = 'dio:syl-readable:' + c.resource_id;
+      let shown = false;
       try {
-        const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/text',
+        const cached = JSON.parse(localStorage.getItem(key) || 'null');
+        if (cached && cached.html){ stage.innerHTML = renderReadableDoc(cached.html); shown = true; }
+      } catch (_){}
+      if (!shown) stage.innerHTML = `<div class="em-loading">building a readable copy…</div>`;
+      try {
+        const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/readable',
                               {credentials:'same-origin'});
-        if (r.ok){ const data = await r.json(); text = data.text || ''; }
-      } catch (_){ /* fall through — the PDF attempt is what matters */ }
-      // Always attempt the PDF; renderPdfIframe shows the ingested text if the
-      // live file is unreachable, or an ingestion-pending panel if there's neither.
-      stage.innerHTML = renderPdfIframe(c.resource_id, text);
+        if (!r.ok){
+          if (!shown) stage.innerHTML = `<div class="em-loading" style="color:var(--red);">couldn't build a readable view (HTTP ${r.status})</div>`;
+          return;
+        }
+        const d = await r.json();
+        if (d.html){
+          let cached = null;
+          try { cached = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_){}
+          if (!cached || cached.hash !== d.hash){
+            try { localStorage.setItem(key, JSON.stringify({hash: d.hash, html: d.html})); } catch (_){}
+            stage.innerHTML = renderReadableDoc(d.html);
+          } else if (!shown){
+            stage.innerHTML = renderReadableDoc(d.html);
+          }
+        } else if (!shown){
+          stage.innerHTML = renderIngestionPending(c, d);
+          const btn = stage.querySelector('#ingest-pending-resync');
+          if (btn) btn.addEventListener('click', () => {
+            triggerResync({source: 'syllabus-readable-empty'});
+            btn.disabled = true; btn.textContent = 're-sync queued · reopen when chunks land';
+          });
+        }
+      } catch (err){
+        if (!shown) stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
+      }
     }
 
     function chatBubbleHtml(role, fromLabel, html, citations, charts){

@@ -287,6 +287,57 @@ async def syllabus_text_legacy(resource_id: str, request: Request):
     }
 
 
+@router.get("/syllabus/{resource_id}/readable")
+async def syllabus_readable(resource_id: str, request: Request):
+    """A clean, FAITHFUL HTML rendering of the syllabus built from the ingested
+    chunks — readable inside Dio without the live LMS PDF. Generated once per
+    (resource, content-hash) and cached in Mongo; the client caches it in
+    localStorage. Returns {ok, html, hash}."""
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    graph = get_student_graph(email)
+    res = graph.query(
+        """
+        MATCH (r:LMSResource {student_email: $e})-[:HAS_CHUNK]->(ch:LMSChunk)
+        WHERE coalesce(r.resource_id, r.id) = $rid
+        RETURN ch.text AS text ORDER BY ch.position ASC
+        """,
+        {"e": email, "rid": resource_id})
+    rows = res.result_set
+    if not rows:
+        res = graph.query(
+            """
+            MATCH (a:LMSAssignment {student_email: $e, lms_id: $rid})-[:HAS_CHUNK]->(ch:LMSChunk)
+            RETURN ch.text AS text ORDER BY ch.position ASC
+            """,
+            {"e": email, "rid": resource_id})
+        rows = res.result_set
+    full_text = _join_chunks_dedupe_overlap([(r[0] or "") for r in rows])
+    if not full_text.strip():
+        return {"ok": True, "html": "", "hash": "", "empty": True}
+
+    from app.syllabus.readable import content_hash, reformat_to_html
+    h = content_hash(full_text)
+    try:
+        from app.mongo_driver import get_db
+        coll = get_db()["syllabus_readable"]
+        cached = await coll.find_one({"_id": resource_id})
+        if cached and cached.get("hash") == h and cached.get("html"):
+            return {"ok": True, "html": cached["html"], "hash": h, "cached": True}
+    except Exception as e:
+        logger.debug("readable cache read failed: %s", e)
+        coll = None
+    html = await reformat_to_html(full_text)
+    if coll is not None:
+        try:
+            await coll.update_one({"_id": resource_id},
+                                  {"$set": {"hash": h, "html": html}}, upsert=True)
+        except Exception as e:
+            logger.debug("readable cache write failed: %s", e)
+    return {"ok": True, "html": html, "hash": h}
+
+
 @router.get("/syllabus/{resource_id}/file")
 async def syllabus_file(resource_id: str, request: Request):
     """Stream the raw syllabus file bytes (PDF, DOCX, etc.) authenticated
