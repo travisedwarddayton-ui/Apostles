@@ -8505,7 +8505,20 @@
             // the extracted text from the DB, SHOW IT — the content is ingested;
             // only the live binary failed. Otherwise fall back to pending.
             if (fallbackText && fallbackText.length > 0){
-              host.parentElement.innerHTML = renderTextAsPages(fallbackText);
+              host.parentElement.innerHTML =
+                `<div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+                            margin:10px 12px; padding:9px 12px; border:1px solid var(--line);
+                            border-radius:8px; background:var(--bg); font-size:12.5px; color:var(--fg-dim);">
+                  <span>The original <b>PDF</b> couldn't be loaded — your Brightspace session has expired.</span>
+                  <button type="button" id="syl-reauth" class="rh-nav-btn" style="cursor:pointer;">↻ reconnect &amp; re-sync</button>
+                  <span style="opacity:.7;">Showing the ingested text meanwhile.</span>
+                </div>`
+                + renderTextAsPages(fallbackText);
+              const rb = host.parentElement.querySelector('#syl-reauth');
+              if (rb) rb.addEventListener('click', () => {
+                triggerResync({source: 'syllabus-pdf-reauth'});
+                rb.disabled = true; rb.textContent = 're-sync queued — reopen once it completes';
+              });
             } else {
               host.parentElement.innerHTML = renderIngestionPending(
                 {resource_id: resourceId, title: 'this syllabus'},
@@ -8582,39 +8595,20 @@
       chatBody.innerHTML = '';
       chatInput.value = '';
 
-      // Always consult /text first — the SERVER decides render_mode from what's
-      // actually ingested (the DB content). Don't guess PDF from the card URL: a
-      // card can look like a PDF while its live LMS file is unreachable (expired
-      // session) yet its extracted text is already in the database.
+      // PREFER the original PDF (rendered INSIDE Dio via pdf.js — not an external
+      // iframe). We still fetch /text first, but only to have the ingested text as
+      // a graceful FALLBACK for when the live LMS file can't be fetched (e.g. the
+      // Brightspace session has expired — re-authenticate to restore the PDF).
       stage.innerHTML = `<div class="em-loading">loading…</div>`;
+      let text = '';
       try {
         const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/text',
                               {credentials:'same-origin'});
-        if (!r.ok){
-          stage.innerHTML = `<div class="em-loading" style="color:var(--red);">text load failed (HTTP ${r.status}) — chat still works via on-the-fly PDF parse</div>`;
-          return;
-        }
-        const data = await r.json();
-        const text = data.text || '';
-        if (data.render_mode === 'pdf' || data.file_url){
-          // try the live PDF, but fall back to the ingested DB text we already have
-          stage.innerHTML = renderPdfIframe(c.resource_id, text);
-        } else if (text.length > 0){
-          stage.innerHTML = renderTextAsPages(text);          // ingested DB content
-        } else {
-          stage.innerHTML = renderIngestionPending(c, data);
-          const btn = stage.querySelector('#ingest-pending-resync');
-          if (btn){
-            btn.addEventListener('click', () => {
-              triggerResync({source: 'syllabus-pending'});
-              btn.disabled = true;
-              btn.textContent = 're-sync queued · this view will refresh when chunks land';
-            });
-          }
-        }
-      } catch (err){
-        stage.innerHTML = `<div class="em-loading" style="color:var(--red);">${esc(err.message || err)}</div>`;
-      }
+        if (r.ok){ const data = await r.json(); text = data.text || ''; }
+      } catch (_){ /* fall through — the PDF attempt is what matters */ }
+      // Always attempt the PDF; renderPdfIframe shows the ingested text if the
+      // live file is unreachable, or an ingestion-pending panel if there's neither.
+      stage.innerHTML = renderPdfIframe(c.resource_id, text);
     }
 
     function chatBubbleHtml(role, fromLabel, html, citations, charts){
