@@ -15,10 +15,10 @@ across all degrees:
   · infra + every surface answers
   · agents are data-driven (frames derive per course, no generic default)
   · tutor stance holds (no instructor impersonation / third-person students)
-  · pedagogy routing is principled (reflection→coach, exam→draft)
+  · one general process: every paper is an analysis (any type → analytical coach)
   · the tutor chat answers, grounded
   · the initiative layer leads
-  · a draft-routed deliverable produces cited output
+  · a coached deliverable accretes cited output
 
 Nothing here is hardcoded to a course; the data-dependent checks discover
 their own targets.
@@ -123,14 +123,19 @@ async def _check_tutor_stance(ctx) -> tuple[bool, str]:
 
 
 async def _check_pedagogy_routing(ctx) -> tuple[bool, str]:
-    """Principled coach-vs-draft routing: a reflection coaches, an exam drafts."""
+    """ONE general process: every paper is an ANALYSIS. Any deliverable type — a
+    reflection, an exam — derives an analytical coach spec with subject-facets
+    (no coach-vs-draft fork, no reflective mode)."""
     from app.homework.deliverable_spec import coaching_spec_for
     refl = await coaching_spec_for(email=ctx["email"], deliverable_type="reflection essay",
                                    course_lms_id=ctx["course"], course_title=ctx["course_title"])
     exam = await coaching_spec_for(email=ctx["email"], deliverable_type="take-home midterm exam",
                                    course_lms_id=ctx["course"], course_title=ctx["course_title"])
-    ok = (refl is not None) and (exam is None)
-    return ok, f"reflection→{'coach' if refl else 'draft'}, exam→{'coach' if exam else 'draft'}"
+    def _analytical(s):
+        return bool(s) and s.get("mode") == "analytical" and len(s.get("dimensions") or []) >= 3
+    ok = _analytical(refl) and _analytical(exam)
+    return ok, (f"reflection→{'analysis' if _analytical(refl) else 'BAD'}, "
+                f"exam→{'analysis' if _analytical(exam) else 'BAD'}")
 
 
 async def _check_initiative_leads(ctx) -> tuple[bool, str]:

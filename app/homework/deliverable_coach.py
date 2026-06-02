@@ -2,13 +2,13 @@
 deliverables that are best *built with* the student rather than written for
 them.
 
-One engine, ANY deliverable.  A spec defines a deliverable's coaching
-identity: its persona, its mode (reflective vs analytical), the ordered
-checklist of dimensions to work through, how to judge a "good enough"
-answer, and how to assemble the final artifact.  Specs are NOT hardcoded —
-they are derived per (deliverable, course) from data by
-app/homework/deliverable_spec.coaching_spec_for() and passed in.  The graph
-is the verb layer; the data-derived spec is the noun.
+One engine, ANY paper — and every paper is an ANALYSIS. A spec defines the
+analysis's coaching identity: its persona, the ordered ANALYTICAL FACETS of the
+subject to work through, what a strong point looks like, and how to assemble the
+whole. Specs are NOT hardcoded and there is NO per-type / reflective-vs-analytical
+branching — they are derived per (deliverable, course) from data by
+app/homework/deliverable_spec.coaching_spec_for() and passed in. The graph is the
+verb layer; the data-derived spec is the noun.
 
 Per chat turn:
 
@@ -16,11 +16,12 @@ Per chat turn:
                        ─ask?────▶ answer  ─▶ END
                        ─assemble▶ synthesize ─▶ END
 
-Engagement lives in the nodes: it works one focused question at a time,
-captures the student's own articulation, refuses weak answers (reflective:
-push for the performable; analytical: correct the inaccurate and teach the
-right structure), grounds in the student's course materials, and assembles
-the artifact from what they discovered.  State persists as coach_json.
+CONTINUOUS ACCRETION: each answer EXTENDS the current facet's paragraph (it gets
+richer) and re-enriches it grounded in the course material and connected to the
+prior paragraphs; the live doc is rebuilt + auto-applied every turn, so the paper
+grows on the page with every question. We advance to the next facet — a new
+connected paragraph — only when the current one holds a clear analytical point.
+State persists as coach_json.
 """
 
 from __future__ import annotations
@@ -65,22 +66,22 @@ _TUTOR_GUARD = (
 # course) by app/homework/deliverable_spec.coaching_spec_for().  This generic
 # spec is only the absolute fallback if run_coach is ever called without one.
 _GENERIC_SPEC: dict = {
-    "name": "Deliverable",
-    "mode": "reflective",
+    "name": "Analysis",
+    "mode": "analytical",
     "ground": True,
     "persona": (
-        "You are a coach helping the student build this deliverable from their "
-        "own work and the course materials, dimension by dimension. You draw "
-        "out their thinking and never write it for them."
+        "You are a coach helping you analyse your chosen subject, facet by facet, "
+        "in your own voice and grounded in the course materials. You draw out a "
+        "specific claim for each facet and never write the analysis for you."
     ),
-    "good": "specific, grounded, and in the student's own voice",
+    "good": "a specific, grounded analytical point in your own voice",
     "dimensions": [
-        ("focus", "Your focus", "what exactly this deliverable is about and the angle you are taking"),
-        ("material", "Your material", "the specific examples, experiences, or sources this draws on"),
-        ("analysis", "Your thinking", "what you make of it — your argument, insight, or discovery"),
-        ("significance", "Why it matters", "the stakes and the takeaway"),
+        ("subject", "Subject & angle", "the subject you are analysing and the specific angle or question you are taking on it"),
+        ("evidence", "What's there", "the concrete features, examples, or details of the subject that your analysis rests on"),
+        ("analysis", "Your reading", "what you make of those features — your specific interpretive claim"),
+        ("significance", "Why it matters", "the larger point the analysis lands — the takeaway and its stakes"),
     ],
-    "assemble": "Organise the captured dimensions into clear sections in the student's own words.",
+    "assemble": "Organise the facet-paragraphs into one coherent analysis in your own words.",
     "bridge": "Review it and refine.",
 }
 
@@ -91,17 +92,46 @@ def _new_state_for(spec: dict) -> dict:
         "current": spec["dimensions"][0][0],
         "dimensions": [
             {"key": k, "label": l, "hint": h,
-             "captured": False, "student_words": "", "depth": 0}
+             "done": False, "captured": False, "student_words": "",
+             "enriched": "", "depth": 0}
             for k, l, h in spec["dimensions"]
         ],
     }
 
 
+def _is_done(d: dict) -> bool:
+    # 'done' = we've moved past this facet. Legacy docs only have 'captured';
+    # treat a legacy captured facet as done so we don't re-coach it from scratch.
+    return bool(d.get("done", d.get("captured", False)))
+
+
 def _first_open(dims: list[dict]) -> str:
+    """The current facet = the first one we haven't moved past yet. A facet stays
+    'open' (the live focus) while the student keeps deepening it, so its paragraph
+    can grow turn over turn before we advance."""
     for d in dims:
-        if not d.get("captured"):
+        if not _is_done(d):
             return d["key"]
     return ""
+
+
+def _has_content(d: dict) -> bool:
+    return bool((d.get("enriched") or d.get("student_words") or "").strip())
+
+
+def _accumulate(old: str, new: str) -> str:
+    """Grow a facet's articulation across turns: append the new point to what the
+    student already said for this facet (so the paragraph gets richer), avoiding
+    duplication. This is what makes paragraphs get BIGGER, not just appear once."""
+    old = (old or "").strip()
+    new = (new or "").strip()
+    if not new:
+        return old
+    if not old or new.lower() in old.lower():
+        return old or new
+    if old.lower() in new.lower():       # the new phrasing subsumes the old
+        return new[:1400]
+    return (old + " " + new).strip()[:1400]
 
 
 def _reconcile_dimensions(coach: dict, spec: dict) -> dict:
@@ -117,6 +147,7 @@ def _reconcile_dimensions(coach: dict, spec: dict) -> dict:
     by_key = {d.get("key"): d for d in cur}
     coach["dimensions"] = [
         {"key": k, "label": l, "hint": h,
+         "done": _is_done(by_key.get(k, {})) if k in by_key else False,
          "captured": bool(by_key.get(k, {}).get("captured")),
          "student_words": by_key.get(k, {}).get("student_words", ""),
          "enriched": by_key.get(k, {}).get("enriched", ""),
@@ -225,30 +256,33 @@ async def interpret_node(state: CoachState) -> dict:
 
 
 def _live_blocks(coach: dict) -> list[dict]:
-    """The document as a live mirror of the captured state: the subject first,
-    then a section per captured dimension — showing the ENRICHED prose where the
-    enrichment graph produced a faithful one, else the student's own words."""
+    """The document as a live mirror that GROWS every turn: a section per facet
+    that has any content yet (including the one being actively deepened), showing
+    the ENRICHED paragraph where the enrichment graph produced a faithful one,
+    else the student's own words. No separate 'Subject' block — the first facet
+    IS the subject-and-angle, so the analysis reads as one continuous paper."""
     from app.homework.grounding import strip_stags
     raw: list[dict] = []
-    topic = (coach.get("piece") or {}).get("topic")
-    if topic:
-        raw.append({"type": "heading", "level": 2, "text": "Subject"})
-        raw.append({"type": "paragraph", "text": strip_stags(topic)})
     for d in coach.get("dimensions", []):
-        if d.get("captured") and d.get("student_words"):
+        if _has_content(d):
             raw.append({"type": "heading", "level": 2, "text": d["label"]})
             # strip_stags defensively clears any internal grounding tag that leaked
             # into a stored 'enriched' value before the fix.
-            raw.append({"type": "paragraph", "text": strip_stags(d.get("enriched") or d["student_words"])})
+            raw.append({"type": "paragraph",
+                        "text": strip_stags(d.get("enriched") or d["student_words"])})
     return _normalise_blocks(raw)
 
 
-def _paper_so_far(coach: dict) -> str:
-    """The captured/enriched text so far — for the enrichment to keep vocabulary
-    consistent WITH the student's paper."""
+def _paper_so_far(coach: dict, *, exclude_key: str | None = None) -> str:
+    """The analysis written so far — fed to enrichment so each new/continuing
+    paragraph CONNECTS to the previous ones and keeps the vocabulary consistent.
+    Excludes the facet currently being (re)written so it connects to PRIOR prose,
+    not to itself."""
     parts = []
     for d in coach.get("dimensions", []):
-        if d.get("captured") and (d.get("enriched") or d.get("student_words")):
+        if d.get("key") == exclude_key:
+            continue
+        if _has_content(d):
             parts.append(f"{d['label']}: {d.get('enriched') or d['student_words']}")
     return "\n".join(parts)[:1500]
 
@@ -279,70 +313,68 @@ async def _coach_title(spec: dict, topic: str) -> str:
 
 
 async def coach_node(state: CoachState) -> dict:
+    """One turn of CONTINUOUS ACCRETION. Every substantive answer extends the
+    CURRENT facet's paragraph (it gets bigger/richer) and re-enriches it grounded
+    in the course material + connected to the prior paragraphs. We advance to the
+    next facet — a NEW connected paragraph — only when this one holds a clear
+    analytical point (move_on). So every question visibly grows the paper, and the
+    paper reads as one continuous analysis."""
     spec = state["spec"]
     coach = state["coach"]
     dims = coach["dimensions"]
-    cur = state.get("current")
+    cur = state.get("current") or _first_open(dims)
     cur_d = next((d for d in dims if d["key"] == cur), None)
     keys = [d["key"] for d in dims]
     nxt = None
     if cur in keys:
         for k in keys[keys.index(cur) + 1:]:
             d = next(x for x in dims if x["key"] == k)
-            if not d.get("captured"):
+            if not _is_done(d):
                 nxt = d
                 break
-    captured_block = "\n".join(
-        f"  - {d['label']}: {d['student_words']}" for d in dims
-        if d.get("captured") and d.get("student_words"))
-
-    if spec["mode"] == "analytical":
-        judge = (
-            " • If their answer is accurate and specific, CAPTURE it (tightened, "
-            "in their words) and move on — reply with a one-line confirmation, "
-            "then ONE focused question about the next focus.\n"
-            " • If it is vague OR INACCURATE, do NOT capture — briefly TEACH the "
-            "correct structure (grounded in the course material and real figures) "
-            "and ask them to refine it.\n")
-    else:
-        judge = (
-            " • If it is specific and performable, CAPTURE it (in their own "
-            "words, tightened) and move on — reply with a one-line reflection of "
-            "what they found, then ONE focused question about the next focus.\n"
-            " • If it is vague or generic, do NOT capture — reply with ONE "
-            "pointed follow-up that pushes for the concrete and playable.\n")
 
     system = (
         "/no_think\n" + spec["persona"] + _TUTOR_GUARD +
-        "Work ONE thing at a time. Judge the student's answer to the current "
-        "focus:\n" + judge +
-        "ALSO: if this message names the SUBJECT of the deliverable — the song, "
-        "work, text, or topic they will analyse — record it (faithfully, "
-        "abbreviations expanded, exactly their choice) in 'topic'. Otherwise "
-        "leave 'topic' empty. This is remembered so you never later ask what "
-        "they chose or substitute a different work.\n"
-        "Keep it to 2-4 sentences. Output ONLY JSON: {\"captured\": bool, "
-        "\"student_words\": \"<their point, tightened, accurate>\", "
-        "\"topic\": \"<the subject they named, faithfully, or empty>\", "
-        "\"reply\": \"<your response + the single next question>\"}."
+        "You are building an ANALYSIS of the student's subject ONE facet at a time; "
+        "the analysis grows on the page as you go. For the CURRENT facet:\n"
+        " • Distil what the student just said into 1-2 tightened, accurate "
+        "sentences in THEIR voice (student_words) — this becomes or EXTENDS this "
+        "facet's paragraph. If their answer is vague or inaccurate, still distil "
+        "the usable core, and in your reply TEACH the sharper analytical version "
+        "(grounded in the course material) and ask them to make it specific.\n"
+        " • move_on: true (DEFAULT) once this facet holds a specific analytical "
+        "point worth its paragraph — open the NEXT facet. Set false ONLY when "
+        "their answer is too vague to form even one real analytical sentence and "
+        "one more nudge on THIS facet is needed.\n"
+        " • reply (2-4 sentences, college-level register, never casual filler): "
+        "reflect their point in analytical terms, then ask ONE focused question — "
+        "deepening THIS facet (move_on=false) or opening the NEXT facet "
+        "(move_on=true).\n"
+        "ALSO: if the message names the SUBJECT being analysed, record it in 'topic' "
+        "(faithfully; expand an obvious abbreviation to the SAME title; never "
+        "substitute another work). Otherwise leave 'topic' empty.\n"
+        "Output ONLY JSON: {\"move_on\": bool, \"student_words\": \"<their point, "
+        "tightened, accurate>\", \"topic\": \"<subject named, faithfully, or "
+        "empty>\", \"reply\": \"<your response + the single next question>\"}."
     )
     user = (
-        f"Deliverable: {spec['name']}\n"
-        f"Current focus: {cur_d['label'] if cur_d else ''} — {cur_d['hint'] if cur_d else ''}\n"
-        f"Their answer's strength (0 weak, 2 strong): {state.get('depth', 1)}\n"
-        f"Next focus if captured: {(nxt['label'] + ' — ' + nxt['hint']) if nxt else 'none left (suggest assembling)'}\n\n"
+        f"Paper: {spec['name']} (an analysis)\n"
+        f"Current facet: {cur_d['label'] if cur_d else ''} — {cur_d['hint'] if cur_d else ''}\n"
+        f"This facet so far (extend, don't repeat): {(cur_d.get('student_words') if cur_d else '') or '(empty)'}\n"
+        f"Next facet if you move on: {(nxt['label'] + ' — ' + nxt['hint']) if nxt else 'none left (suggest assembling)'}\n\n"
         + (f"Course material to ground/check against:\n{state.get('cw_excerpt')}\n\n"
            if state.get("cw_excerpt") else "")
-        + (f"Already captured:\n{captured_block}\n\n" if captured_block else "")
+        + (f"The analysis so far:\n{_paper_so_far(coach, exclude_key=cur)}\n\n"
+           if _paper_so_far(coach, exclude_key=cur) else "")
         + f"Student's answer: {state.get('message') or ''}\n\nReturn ONLY the JSON."
     )
-    reply, captured, words, topic = "", False, "", ""
+    reply, move_on, words, topic = "", False, "", ""
     try:
         b = await chat_json([{"role": "system", "content": system},
                              {"role": "user", "content": user}],
                             max_tokens=600, temperature=0.3)
         if isinstance(b, dict):
-            captured = bool(b.get("captured"))
+            move_on = bool(b.get("move_on"))
             words = str(b.get("student_words") or "").strip()
             topic = str(b.get("topic") or "").strip()
             reply = str(b.get("reply") or "").strip()
@@ -350,39 +382,44 @@ async def coach_node(state: CoachState) -> dict:
         logger.warning("coach failed: %s", e)
         reply = "Let's stay with this — tell me more, as specifically as you can."
 
-    # Remember the named subject immediately, even when the dimension still needs
-    # more depth — so the coach never later asks what they chose or hallucinates a
-    # different work from course-material examples.
+    # Remember the named subject immediately so the coach never later asks what
+    # they chose or hallucinates a different work from course-material examples.
     if topic and not (coach.get("piece", {}) or {}).get("topic"):
         coach.setdefault("piece", {})["topic"] = topic[:120]
 
-    if captured and cur_d is not None and words:
+    # ACCRETE: append this turn's point to the current facet and re-enrich the
+    # whole facet paragraph — grounded (RAG) + connected to the prior paragraphs +
+    # FAITHFUL (raw words preserved, so enrichment falls back to them if needed).
+    if cur_d is not None and words:
+        cur_d["student_words"] = _accumulate(cur_d.get("student_words"), words)
         cur_d["captured"] = True
-        cur_d["student_words"] = words
-        cur_d["depth"] = state.get("depth", 1)
-        # ENRICH: elevate the captured answer into the course's vocabulary, grounded
-        # in the material (RAG), FAITHFULLY — the raw words are preserved above, so
-        # if enrichment can't stay faithful it falls back to them.
+        cur_d["depth"] = max(int(cur_d.get("depth", 0)), int(state.get("depth", 1)))
         try:
             from app.homework.style import writing_samples
             enr = await enrich_answer(
-                email=state["email"], section=cur_d["label"], answer=words,
+                email=state["email"], section=cur_d["label"],
+                answer=cur_d["student_words"],
                 section_purpose=cur_d.get("hint") or "",
-                paper_text=_paper_so_far(coach),
+                paper_text=_paper_so_far(coach, exclude_key=cur),
                 course_lms_id=state.get("course_lms_id"),
                 assignment_lms_id=state.get("assignment_lms_id"),
                 samples=writing_samples(state.get("history") or []))
-            cur_d["enriched"] = enr.get("enriched") or words
+            cur_d["enriched"] = enr.get("enriched") or cur_d["student_words"]
         except Exception as e:
             logger.debug("enrich failed: %s", e)
-            cur_d["enriched"] = words
-        if cur in ("piece", "scope"):
-            coach.setdefault("piece", {})["topic"] = words[:120]
-        coach["current"] = _first_open(dims)
-    # GUIDED BUILD: the document is a LIVE MIRROR of what's been captured — rebuilt
-    # and auto-applied every turn, so the paper grows on the page as the student
-    # answers (the subject appears from the first answer), instead of staying
-    # invisible until final assembly.
+            cur_d["enriched"] = cur_d["student_words"]
+        if not (coach.get("piece", {}) or {}).get("topic") and cur == keys[0]:
+            coach.setdefault("piece", {})["topic"] = cur_d["student_words"][:120]
+
+    # ADVANCE by default — every question gets its own facet paragraph, so the
+    # paper builds out section by section. Stay on the SAME facet (to deepen its
+    # paragraph next turn) ONLY when the answer was genuinely too thin (depth 0)
+    # and the judge agrees more is needed.
+    if cur_d is not None and (move_on or int(state.get("depth", 1)) >= 1):
+        cur_d["done"] = True
+    coach["current"] = _first_open(dims)
+
+    # LIVE MIRROR: rebuild + auto-apply every turn, so the paper grows on the page.
     staged = None
     lb = _live_blocks(coach)
     if lb:
@@ -399,7 +436,7 @@ async def coach_node(state: CoachState) -> dict:
     if not reply:
         reply = "Tell me more — be as specific and concrete as you can."
     return {"coach": coach, "reply": reply, "staged_commit": staged,
-            "trace": (state.get("trace") or []) + [f"coach: {'capture' if captured else 'deepen'} {cur}"]}
+            "trace": (state.get("trace") or []) + [f"coach: {'advance' if move_on else 'deepen'} {cur}"]}
 
 
 async def answer_node(state: CoachState) -> dict:

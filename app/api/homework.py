@@ -713,12 +713,19 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     # (derived at mold time, re-derived for legacy/None docs) is just passed in.
     framework = doc.get("framework") or {}
     deliverable = (framework.get("deliverable") or {}).get("deliverable_type", "")
-    coach_spec = framework.get("coach_spec")
-    if coach_spec is None or isinstance(coach_spec, str):
-        ct = _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"])
-        coach_spec = await coaching_spec_for(
-            email=email, deliverable_type=deliverable,
-            course_lms_id=doc["course_lms_id"], course_title=ct)
+    # Always derive the CURRENT analytical spec (cached per course/deliverable), so
+    # every doc — including legacy ones whose framework embeds a stale reflective
+    # spec — adopts the one general analytical process. The coach's
+    # _reconcile_dimensions migrates the saved facets to it; the immutable doc
+    # store keeps the old version revertible. Fall back to any stored spec only if
+    # derivation fails.
+    ct = _course_title(email, doc["assignment_lms_id"], doc["course_lms_id"])
+    coach_spec = await coaching_spec_for(
+        email=email, deliverable_type=deliverable,
+        course_lms_id=doc["course_lms_id"], course_title=ct)
+    if not isinstance(coach_spec, dict):
+        stored = framework.get("coach_spec")
+        coach_spec = stored if isinstance(stored, dict) else None
 
     result = await run_scholarly_turn(
         email=email, doc_id=doc_id, title=doc["title"], message=message,
