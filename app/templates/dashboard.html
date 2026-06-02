@@ -4789,7 +4789,7 @@
                   <span class="hwc-inputwrap">
                     <div class="hwc-ghost-overlay" id="hwd-chat-ghost" aria-hidden="true"></div>
                     <input id="hwd-chat-input" type="text" autocomplete="off"
-                           placeholder="tell dio what to write — grounded in your coursework" />
+                           placeholder="type your answer — or press Tab for a suggestion" />
                   </span>
                   <button type="submit" class="hwc-send">Send</button>
                 </form>
@@ -7415,16 +7415,21 @@
     }
     return (best > 0 ? sug.slice(best) : sug).replace(/^\s+/, '');
   }
-  async function hwChatRequestGhost(){
-    const { input } = hwChatGhostEls();
+  async function hwChatRequestGhost(force){
+    const { input, overlay } = hwChatGhostEls();
     const docId = window.dio.hw.docId;
     if (!input || !docId || document.activeElement !== input) return;
     if (window.dio.hw.ghost.text) return;            // one suggestion at a time
     if (!hwChatCaretAtEnd(input)) return;            // continuation only
     const ctx = input.value;
-    if (ctx.replace(/\s/g, '').length < 8) return;   // need something to continue
+    // While typing we only auto-suggest once there's something to continue; a
+    // forced Tab summons even on an empty box (→ a suggested reply to the question).
+    if (!force && ctx.replace(/\s/g, '').length < 8) return;
     const titleEl = document.getElementById('hwd-title');
     const reqId = ++window.dio.hw.ghost.reqId;
+    if (force && overlay){                            // visible "thinking" feedback
+      overlay.innerHTML = `<span class="gm">${esc(ctx)}</span><span class="gs">…</span>`;
+    }
     try {
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/suggest', {
         method: 'POST', credentials: 'same-origin',
@@ -7432,24 +7437,26 @@
         body: JSON.stringify({ context: ctx,
                                section: (titleEl && titleEl.textContent.trim()) || '' }),
       });
-      if (!r.ok) return;
+      // clear a forced "thinking…" overlay if this request can't produce a ghost
+      const bail = () => { if (force && reqId === window.dio.hw.ghost.reqId) hwChatGhostClear(); };
+      if (!r.ok) return bail();
       const d = await r.json();
       // bail if the user kept typing, moved the caret, or left the field
       if (reqId !== window.dio.hw.ghost.reqId) return;
-      if (document.activeElement !== input || input.value !== ctx || !hwChatCaretAtEnd(input)) return;
+      if (document.activeElement !== input || input.value !== ctx || !hwChatCaretAtEnd(input)) return bail();
       let sug = (d.suggestion || '').trim();
-      if (!sug || !d.faithful || (d.confidence || 0) < 0.45) return;
+      if (!sug || !d.faithful || (d.confidence || 0) < 0.45) return bail();
       sug = hwDedupeContinuation(ctx, sug);
-      if (!sug) return;
+      if (!sug) return bail();
       const lead = (/\s$/.test(ctx) || /^[\s,.;:!?'")\]]/.test(sug)) ? '' : ' ';
       hwChatGhostShow(lead + sug);
-    } catch (_){ /* network/transient -- just no suggestion */ }
+    } catch (_){ if (force) hwChatGhostClear(); }
   }
   function hwChatGhostOnInput(){
     hwChatGhostClear();                              // typing dismisses any ghost
     window.dio.hw.ghost.reqId++;                     // invalidate in-flight request
     clearTimeout(window.dio.hw.ghost.timer);
-    window.dio.hw.ghost.timer = setTimeout(hwChatRequestGhost, 650);
+    window.dio.hw.ghost.timer = setTimeout(() => hwChatRequestGhost(false), 650);
   }
 
   // Explain → ask in the chat (no document change).
@@ -7859,12 +7866,16 @@
       });
       input.addEventListener('blur', hwChatGhostClear);
       input.addEventListener('keydown', (e) => {
-        if (window.dio.hw.ghost && window.dio.hw.ghost.text){
+        const g = window.dio.hw.ghost;
+        if (g && g.text){
           if (e.key === 'Tab'){ e.preventDefault(); hwChatGhostAccept(); return; }
           if (e.key === 'Escape'){ e.preventDefault(); hwChatGhostClear(); return; }
           // arrow/caret moves off the end → the mirror would misalign; drop it
           if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') hwChatGhostClear();
+          return;
         }
+        // no ghost yet → Tab SUMMONS one (a reply if empty, a continuation if typing)
+        if (e.key === 'Tab'){ e.preventDefault(); hwChatRequestGhost(true); }
       });
       // a caret move via click/selection also invalidates the trailing ghost
       input.addEventListener('click', () => {

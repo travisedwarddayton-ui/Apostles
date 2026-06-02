@@ -41,48 +41,82 @@ def _confidence(mean_logprob: float) -> float:
     return round(min(1.0, math.exp(mean_logprob)), 3)
 
 
-async def predict_continuation(*, email: str, context: str = "", section: str = "",
-                               section_purpose: str = "", paper_text: str = "",
+def _trim_reply(text: str, *, max_words: int = 32) -> str:
+    """Keep a SHORT autocomplete-sized suggestion: at most ~2 sentences and a word
+    cap. A chat answer ghost must fit the input — not be a 3-paragraph essay."""
+    text = (text or "").strip().strip('"')
+    sents = re.split(r"(?<=[.!?])\s+", text)
+    text = " ".join(sents[:2]).strip()
+    words = text.split()
+    if len(words) > max_words:
+        text = " ".join(words[:max_words]).rstrip(",;:") + "…"
+    return text
+
+
+async def predict_continuation(*, email: str, context: str = "", question: str = "",
+                               section: str = "", section_purpose: str = "",
+                               paper_text: str = "",
                                course_lms_id: str | None = None,
                                assignment_lms_id: str | None = None,
                                samples: list[str] | None = None) -> dict:
-    """Predict the next 2-4 sentences in the student's voice, grounded + faithful.
-    Returns {suggestion, confidence, faithful, unsupported}. Empty suggestion when
-    it can't be grounded faithfully (never a fabricated prediction)."""
-    # Continuation only: never cold-predict from nothing — a student's free choice
-    # (which song, which memory) isn't predictable, and predicting it blind just
-    # fabricates from the corpus. Suggest only when there's something to continue.
-    if not (context or "").strip() and not (paper_text or "").strip():
+    """Suggest the student's next words for the CHAT answer box — SHORT, in their
+    own natural voice, grounded + faithful. Two modes:
+      • continuation — they've started typing (`context`): finish the thought.
+      • reply — the box is empty but the coach asked a `question`: offer a brief
+        first-person reply they can accept and edit (a blank-page primer).
+    Returns {suggestion, confidence, faithful, unsupported}; empty when it can't be
+    grounded faithfully (never a fabricated suggestion)."""
+    context = (context or "").strip()
+    question = (question or "").strip()
+    # Need SOMETHING to condition on — typed text, the paper, or a question to
+    # answer. Never cold-predict a student's free choice from nothing.
+    if not context and not (paper_text or "").strip() and not question:
         return {"suggestion": "", "confidence": 0.0, "faithful": True, "unsupported": []}
-    g = await gather_grounding(email=email, query=(section + " " + context)[:400],
+    qbase = context or question or section
+    g = await gather_grounding(email=email, query=qbase[:400],
                                course_lms_id=course_lms_id,
                                assignment_lms_id=assignment_lms_id, want_web=False)
-    # The student's OWN already-written prose is ground truth by authorship: a
-    # continuation echoes premises THEY introduced (the song they're analysing,
-    # their thesis), and those must not read as fabrications. Fold context + the
-    # paper so far into the source-of-truth as highest-authority student sources.
+    # The student's OWN words are ground truth by authorship — fold the typed text +
+    # paper into the source-of-truth so a continuation of their premises isn't
+    # flagged as fabrication.
     for own in (paper_text, context):
         if own and own.strip():
             g.sources.append(student_source(own[:1500], title="the student's draft so far"))
     samp = list(samples or []) + ([context] if context else [])
     profile = await get_style_profile(email, samp)
-    system = (
-        "/no_think\nYou CONTINUE the student's writing — predict the next 2-3 "
-        "sentences they would write next, advancing the paper. Output ONLY the "
-        "continuation prose (no preamble, no JSON)."
-        + style_directive(profile) + GROUNDING_RULE)
-    user = (f"Section: {section}" + (f" — {section_purpose}" if section_purpose else "") + "\n"
-            f"The paper so far:\n{(paper_text or '(empty)')[:1500]}\n\n"
-            + (f"Continue directly from: \"...{context[-240:]}\"\n\n" if context else "")
-            + f"SOURCES:\n{g.context_block()}\n\nWrite ONLY the next 2-3 sentences.")
+    voice = style_directive(profile, register="the student's OWN natural, conversational "
+                            "voice — match how they actually write here; do NOT elevate or "
+                            "formalise (the academic polish happens later, not now)")
+    if context:
+        system = (
+            "/no_think\nYou are an inline autocomplete in a chat box. CONTINUE the "
+            "student's half-typed sentence with a SHORT phrase — at most one short "
+            "sentence — that flows directly from their words. Output ONLY the "
+            "continuation (no preamble, no quotes, no restating their text)."
+            + voice + GROUNDING_RULE)
+        user = (f"They are answering: {question or section}\n"
+                + (f"SOURCES (for accuracy only):\n{g.context_block()}\n\n" if g.sources else "")
+                + f"Their text so far: \"{context[-240:]}\"\n\nWrite ONLY the short continuation.")
+    else:
+        system = (
+            "/no_think\nThe coach asked the student a question and the answer box is "
+            "empty. Suggest a SHORT first-person reply (1-2 sentences) the student "
+            "could give as a STARTING POINT to edit — concrete and in their own "
+            "voice, grounded in their materials, never inventing facts. Output ONLY "
+            "the reply (no preamble, no quotes)."
+            + voice + GROUNDING_RULE)
+        user = (f"The coach asked: {question}\n"
+                + (f"The paper so far:\n{paper_text[:800]}\n\n" if (paper_text or '').strip() else "")
+                + (f"SOURCES (for accuracy only):\n{g.context_block()}\n\n" if g.sources else "")
+                + "Write ONLY the short first-person reply.")
     try:
         text, mean_lp = await chat_logprobs(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            max_tokens=180, temperature=0.4)
+            max_tokens=80, temperature=0.4)
     except QwenError as e:
         logger.debug("predict failed: %s", e)
         return {"suggestion": "", "confidence": 0.0, "faithful": True, "unsupported": []}
-    text = strip_stags(text).strip()
+    text = _trim_reply(strip_stags(text))
     if not text:
         return {"suggestion": "", "confidence": 0.0, "faithful": True, "unsupported": []}
     verdict = await check_faithfulness(text, g, mode="judge")

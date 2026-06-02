@@ -663,9 +663,14 @@ async def suggest(doc_id: str, body: SuggestRequest, request: Request):
     paper_text = "\n".join((b.get("text") or "") for b in doc["blocks"])[:2000]
     samples = [str(m.get("content") or "") for m in doc["chat"]
                if m.get("role") == "user" and len(str(m.get("content") or "")) >= 12][-12:]
+    # The coach's last message is the QUESTION being answered — used to suggest a
+    # reply when the box is empty (Tab-to-suggest), and to steer a continuation.
+    question = next((str(m.get("content") or "") for m in reversed(doc["chat"])
+                     if m.get("role") in ("assistant", "dio")), "")
     from app.homework.predict import predict_continuation
     r = await predict_continuation(
-        email=email, context=(body.context or ""), section=(body.section or ""),
+        email=email, context=(body.context or ""), question=question,
+        section=(body.section or ""),
         paper_text=paper_text, course_lms_id=doc["course_lms_id"],
         assignment_lms_id=doc["assignment_lms_id"], samples=samples)
     return {"ok": True, "doc_id": doc_id, **r}
