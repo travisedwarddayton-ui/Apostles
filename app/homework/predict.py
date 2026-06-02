@@ -25,12 +25,36 @@ import math
 import re
 
 from app.homework.faithfulness import check_faithfulness
-from app.homework.grounding import (GROUNDING_RULE, gather_grounding,
+from app.homework.grounding import (GROUNDING_RULE, Grounding, gather_grounding,
                                      strip_stags, student_source)
 from app.homework.style import get_style_profile, style_directive, writing_samples
 from app.qwen import QwenError, chat_logprobs
 
 logger = logging.getLogger(__name__)
+
+# Retrieval (Voyage embed + graph/vector lookup) is ~1.9s and dominates the
+# suggestion latency — the LLM itself is ~0.15s. The relevant course material
+# doesn't change while the student types ONE answer, so cache the base grounding
+# keyed on the QUESTION (stable), not the typed text. This turns every keystroke/
+# pause suggestion after the first into a sub-second call → real autocomplete.
+_GROUND_CACHE: dict[tuple, Grounding] = {}
+_GROUND_ORDER: list[tuple] = []
+_GROUND_MAX = 256
+
+
+async def _base_grounding(*, email, query, course_lms_id, assignment_lms_id) -> Grounding:
+    key = (email, course_lms_id or "", assignment_lms_id or "", (query or "").strip()[:120].lower())
+    cached = _GROUND_CACHE.get(key)
+    if cached is not None:
+        return cached
+    g = await gather_grounding(email=email, query=(query or "")[:400],
+                               course_lms_id=course_lms_id,
+                               assignment_lms_id=assignment_lms_id, want_web=False)
+    _GROUND_CACHE[key] = g
+    _GROUND_ORDER.append(key)
+    if len(_GROUND_ORDER) > _GROUND_MAX:
+        _GROUND_CACHE.pop(_GROUND_ORDER.pop(0), None)
+    return g
 
 
 def _confidence(mean_logprob: float) -> float:
@@ -109,16 +133,17 @@ async def predict_continuation(*, email: str, context: str = "", question: str =
     # answer. Never cold-predict a student's free choice from nothing.
     if not context and not (paper_text or "").strip() and not question:
         return {"suggestion": "", "confidence": 0.0, "faithful": True, "unsupported": []}
-    qbase = context or question or section
-    g = await gather_grounding(email=email, query=qbase[:400],
-                               course_lms_id=course_lms_id,
-                               assignment_lms_id=assignment_lms_id, want_web=False)
+    # Ground on the QUESTION (stable across keystrokes) so the cache hits while the
+    # student types one answer; fall back to section/typed text only if no question.
+    qbase = question or section or context
+    base = await _base_grounding(email=email, query=qbase,
+                                 course_lms_id=course_lms_id,
+                                 assignment_lms_id=assignment_lms_id)
     # The student's OWN words are ground truth by authorship — fold the typed text +
-    # paper into the source-of-truth so a continuation of their premises isn't
-    # flagged as fabrication.
-    for own in (paper_text, context):
-        if own and own.strip():
-            g.sources.append(student_source(own[:1500], title="the student's draft so far"))
+    # paper in per-call (cheap) WITHOUT mutating the cached base grounding.
+    extra = [student_source(own[:1500], title="the student's draft so far")
+             for own in (paper_text, context) if own and own.strip()]
+    g = Grounding(query=qbase, sources=list(base.sources) + extra, vocab=base.vocab)
     samp = list(samples or []) + ([context] if context else [])
     profile = await get_style_profile(email, samp)
     voice = style_directive(profile, register="the student's OWN natural, conversational "
@@ -149,9 +174,10 @@ async def predict_continuation(*, email: str, context: str = "", question: str =
                 + (f"SOURCES (for accuracy only):\n{g.context_block()}\n\n" if g.sources else "")
                 + "Write ONLY the short, assertive first-person reply that states a claim.")
     try:
+        # continuation needs only a short phrase (snappier); a reply gets a bit more.
         text, mean_lp = await chat_logprobs(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            max_tokens=80, temperature=0.4)
+            max_tokens=(34 if context else 90), temperature=0.4)
     except QwenError as e:
         logger.debug("predict failed: %s", e)
         return {"suggestion": "", "confidence": 0.0, "faithful": True, "unsupported": []}
