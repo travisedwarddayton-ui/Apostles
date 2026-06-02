@@ -104,6 +104,28 @@ def _first_open(dims: list[dict]) -> str:
     return ""
 
 
+def _reconcile_dimensions(coach: dict, spec: dict) -> dict:
+    """Keep the coach's dimensions in sync with the CURRENT spec. If the spec has
+    changed (e.g. the derivation was fixed), migrate: rebuild the dimension list
+    from the spec, carrying over any captured value whose key still exists — so a
+    stale coach_json can't keep coaching dimensions the spec no longer has (the
+    'why coaching?' leak survived on already-molded docs)."""
+    spec_dims = spec.get("dimensions") or []
+    cur = coach.get("dimensions") or []
+    if [d[0] for d in spec_dims] == [d.get("key") for d in cur]:
+        return coach
+    by_key = {d.get("key"): d for d in cur}
+    coach["dimensions"] = [
+        {"key": k, "label": l, "hint": h,
+         "captured": bool(by_key.get(k, {}).get("captured")),
+         "student_words": by_key.get(k, {}).get("student_words", ""),
+         "enriched": by_key.get(k, {}).get("enriched", ""),
+         "depth": by_key.get(k, {}).get("depth", 0)}
+        for k, l, h in spec_dims]
+    coach["current"] = _first_open(coach["dimensions"])
+    return coach
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # State
 # ─────────────────────────────────────────────────────────────────────────
@@ -135,6 +157,7 @@ class CoachState(TypedDict, total=False):
 async def orient_node(state: CoachState) -> dict:
     spec = state["spec"]
     coach = state.get("coach") or _new_state_for(spec)
+    coach = _reconcile_dimensions(coach, spec)   # migrate stale dimensions to the current spec
     dims = coach.get("dimensions") or _new_state_for(spec)["dimensions"]
     current = _first_open(dims)
     coach["current"] = current
