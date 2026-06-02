@@ -32,6 +32,7 @@ from typing import Optional, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.homework.blocks import _coursework_sources, _normalise_blocks
+from app.homework.enrich_graph import enrich_answer
 from app.homework.retrieval import ground
 from app.qwen import QwenError, chat_json
 
@@ -201,9 +202,9 @@ async def interpret_node(state: CoachState) -> dict:
 
 
 def _live_blocks(coach: dict) -> list[dict]:
-    """The document as a live mirror of the captured state: the subject first
-    (from the moment it's named), then a section per captured dimension — all in
-    the student's own words."""
+    """The document as a live mirror of the captured state: the subject first,
+    then a section per captured dimension — showing the ENRICHED prose where the
+    enrichment graph produced a faithful one, else the student's own words."""
     raw: list[dict] = []
     topic = (coach.get("piece") or {}).get("topic")
     if topic:
@@ -212,8 +213,18 @@ def _live_blocks(coach: dict) -> list[dict]:
     for d in coach.get("dimensions", []):
         if d.get("captured") and d.get("student_words"):
             raw.append({"type": "heading", "level": 2, "text": d["label"]})
-            raw.append({"type": "paragraph", "text": d["student_words"]})
+            raw.append({"type": "paragraph", "text": d.get("enriched") or d["student_words"]})
     return _normalise_blocks(raw)
+
+
+def _paper_so_far(coach: dict) -> str:
+    """The captured/enriched text so far — for the enrichment to keep vocabulary
+    consistent WITH the student's paper."""
+    parts = []
+    for d in coach.get("dimensions", []):
+        if d.get("captured") and (d.get("enriched") or d.get("student_words")):
+            parts.append(f"{d['label']}: {d.get('enriched') or d['student_words']}")
+    return "\n".join(parts)[:1500]
 
 
 async def _coach_title(spec: dict, topic: str) -> str:
@@ -323,6 +334,19 @@ async def coach_node(state: CoachState) -> dict:
         cur_d["captured"] = True
         cur_d["student_words"] = words
         cur_d["depth"] = state.get("depth", 1)
+        # ENRICH: elevate the captured answer into the course's vocabulary, grounded
+        # in the material (RAG), FAITHFULLY — the raw words are preserved above, so
+        # if enrichment can't stay faithful it falls back to them.
+        try:
+            enr = await enrich_answer(
+                email=state["email"], section=cur_d["label"], answer=words,
+                paper_text=_paper_so_far(coach),
+                course_lms_id=state.get("course_lms_id"),
+                assignment_lms_id=state.get("assignment_lms_id"))
+            cur_d["enriched"] = enr.get("enriched") or words
+        except Exception as e:
+            logger.debug("enrich failed: %s", e)
+            cur_d["enriched"] = words
         if cur in ("piece", "scope"):
             coach.setdefault("piece", {})["topic"] = words[:120]
         coach["current"] = _first_open(dims)
