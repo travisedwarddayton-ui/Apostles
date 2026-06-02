@@ -41,10 +41,47 @@ def _confidence(mean_logprob: float) -> float:
     return round(min(1.0, math.exp(mean_logprob)), 3)
 
 
+# A PROGRESSIVE posture: every suggestion advances the paper toward completion by
+# asserting a claim — it never hedges or narrates the writing process. This is both
+# instructed in the prompt and enforced here as a backstop.
+_POSTURE = (
+    "\nPOSTURE — write to ADVANCE the paper toward completion: state a CONCRETE, "
+    "confident analytical claim or observation and commit to it. NEVER hedge or "
+    "narrate the writing process — do NOT write 'I'm still working on', 'I think I "
+    "need to', 'I'm trying to', 'I'm exploring', 'I'm not sure', 'I still have to', "
+    "'I want to figure out', 'I haven't decided'. Decide, and say the point.\n")
+
+# Hedging / process-meta openers that pull AWAY from a finished paper.
+_HEDGE = re.compile(
+    r"(?i)(i['’]?m\s+(?:still\s+)?(?:working|trying|figuring|exploring|thinking|learning|unsure)"
+    r"|i\s+(?:think|believe)\s+i\s+(?:need|have|want|should)\s+to"
+    r"|i\s+(?:still\s+)?(?:need|have|want|plan|hope|aim|intend)\s+to\s+(?:figure|work|think|explore|decide|connect|understand|consider)"
+    r"|i['’]?m\s+not\s+(?:sure|certain)|i\s+still\s+(?:need|have)\s+to"
+    r"|i['’]?m\s+in\s+the\s+process|i\s+guess|i\s+haven['’]?t\s+(?:quite\s+)?(?:figured|decided|worked))")
+
+
+def _strip_hedging(text: str) -> str:
+    """Backstop: cut any hedging / process-meta clause so a suggestion can't trail
+    into 'I think I need to…'. Keeps the assertive part; drops a sentence that is
+    only hedging."""
+    out = []
+    for s in re.split(r"(?<=[.!?])\s+", (text or "").strip()):
+        m = _HEDGE.search(s)
+        if m:
+            s = s[:m.start()].strip().rstrip(",;:—–- ").strip()
+            if len(s.split()) < 3:
+                continue
+            if not re.search(r"[.!?…]$", s):
+                s += "."
+        if s.strip():
+            out.append(s.strip())
+    return " ".join(out).strip()
+
+
 def _trim_reply(text: str, *, max_words: int = 32) -> str:
     """Keep a SHORT autocomplete-sized suggestion: at most ~2 sentences and a word
     cap. A chat answer ghost must fit the input — not be a 3-paragraph essay."""
-    text = (text or "").strip().strip('"')
+    text = _strip_hedging((text or "").strip().strip('"'))
     sents = re.split(r"(?<=[.!?])\s+", text)
     text = " ".join(sents[:2]).strip()
     words = text.split()
@@ -91,24 +128,26 @@ async def predict_continuation(*, email: str, context: str = "", question: str =
         system = (
             "/no_think\nYou are an inline autocomplete in a chat box. CONTINUE the "
             "student's half-typed sentence with a SHORT phrase — at most one short "
-            "sentence — that flows directly from their words. Output ONLY the "
-            "continuation (no preamble, no quotes, no restating their text)."
-            + voice + GROUNDING_RULE)
+            "sentence — that flows directly from their words and LANDS a definite "
+            "analytical point. Output ONLY the continuation (no preamble, no quotes, "
+            "no restating their text)."
+            + _POSTURE + voice + GROUNDING_RULE)
         user = (f"They are answering: {question or section}\n"
                 + (f"SOURCES (for accuracy only):\n{g.context_block()}\n\n" if g.sources else "")
-                + f"Their text so far: \"{context[-240:]}\"\n\nWrite ONLY the short continuation.")
+                + f"Their text so far: \"{context[-240:]}\"\n\nWrite ONLY the short, assertive continuation.")
     else:
         system = (
             "/no_think\nThe coach asked the student a question and the answer box is "
-            "empty. Suggest a SHORT first-person reply (1-2 sentences) the student "
-            "could give as a STARTING POINT to edit — concrete and in their own "
-            "voice, grounded in their materials, never inventing facts. Output ONLY "
-            "the reply (no preamble, no quotes)."
-            + voice + GROUNDING_RULE)
+            "empty. Suggest a SHORT first-person reply (1-2 sentences) that makes a "
+            "CONCRETE analytical CLAIM answering the question and advancing the paper "
+            "— a point they've decided on, in their own voice, grounded in their "
+            "materials, never inventing facts. Output ONLY the reply (no preamble, "
+            "no quotes)."
+            + _POSTURE + voice + GROUNDING_RULE)
         user = (f"The coach asked: {question}\n"
                 + (f"The paper so far:\n{paper_text[:800]}\n\n" if (paper_text or '').strip() else "")
                 + (f"SOURCES (for accuracy only):\n{g.context_block()}\n\n" if g.sources else "")
-                + "Write ONLY the short first-person reply.")
+                + "Write ONLY the short, assertive first-person reply that states a claim.")
     try:
         text, mean_lp = await chat_logprobs(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
