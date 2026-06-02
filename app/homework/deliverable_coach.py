@@ -341,6 +341,7 @@ async def coach_node(state: CoachState) -> dict:
             from app.homework.style import writing_samples
             enr = await enrich_answer(
                 email=state["email"], section=cur_d["label"], answer=words,
+                section_purpose=cur_d.get("hint") or "",
                 paper_text=_paper_so_far(coach),
                 course_lms_id=state.get("course_lms_id"),
                 assignment_lms_id=state.get("assignment_lms_id"),

@@ -42,6 +42,7 @@ class EnrichState(TypedDict, total=False):
     course_lms_id: Optional[str]
     assignment_lms_id: Optional[str]
     section: str
+    section_purpose: str   # what this section is for (the question's intent)
     answer: str            # the student's raw words (preserved)
     paper_text: str        # the paper so far (consistency)
     samples: list          # the student's writing samples (for the voice model)
@@ -63,14 +64,18 @@ class EnrichState(TypedDict, total=False):
 
 _ENRICH_SYS = (
     "/no_think\n"
-    "You ELEVATE a student's point into the course's scholarly vocabulary, grounded "
-    "in the course material and consistent with their paper. PRESERVE their meaning "
-    "and voice — it must stay recognisably THEIR point, just better expressed. Do "
-    "NOT add any claim, fact, name, or example not in their words or the SOURCES. "
-    "Prefer the course TERMS listed where they genuinely fit; don't force them. Cite "
-    "material you draw on with [[s:ID]]. 1–3 sentences."
+    "You CRAFT a rich paragraph of paper prose from the student's point — you are "
+    "building their paper, using their answer as the seed of what to write. Take "
+    "their point and DEVELOP it: state it, then deepen and support it with the "
+    "course material (analysis, the relevant concept, an example the SOURCES give "
+    "you), and connect it to the section's purpose and the paper's through-line. "
+    "Write a full paragraph (about 4–7 sentences), not a one-line rephrase.\n"
+    "DISCIPLINE: the student's point stays CENTRAL — develop it, never replace or "
+    "contradict it. Assert ONLY facts the student's words or the SOURCES support; "
+    "do NOT invent specifics, examples, names, or figures. Prefer the course TERMS "
+    "where they fit. Cite material you draw on with [[s:ID]]."
 )
-_ENRICH_SCHEMA = 'Output ONLY JSON: {"enriched":"<the elevated 1-3 sentences>"}'
+_ENRICH_SCHEMA = 'Output ONLY JSON: {"enriched":"<a developed paragraph, ~4-7 sentences>"}'
 
 
 async def retrieve_node(state: EnrichState) -> dict:
@@ -91,16 +96,19 @@ async def retrieve_node(state: EnrichState) -> dict:
 
 
 def _enrich_user(state: EnrichState) -> str:
-    return (f"Student's point: {state['answer']}\nSection: {state.get('section', '')}\n"
+    return (f"Student's point (the seed to develop): {state['answer']}\n"
+            f"Section: {state.get('section', '')}"
+            + (f" — {state['section_purpose']}" if state.get("section_purpose") else "") + "\n"
             f"Course terms to prefer where they fit: {', '.join(state.get('vocab', []))}\n"
-            f"Their paper so far:\n{(state.get('paper_text') or '(empty)')[:1200]}")
+            f"The paper so far (build on it, keep one through-line):\n"
+            f"{(state.get('paper_text') or '(empty)')[:1500]}")
 
 
 async def enrich_node(state: EnrichState) -> dict:
     res = await grounded_generate(
         system=_ENRICH_SYS + (state.get("style_dir") or ""), user=_enrich_user(state),
         grounding=state["grounding"], factual_keys=["enriched"], judge=True,
-        max_tokens=300, temperature=0.3, schema_hint=_ENRICH_SCHEMA)
+        max_tokens=650, temperature=0.35, schema_hint=_ENRICH_SCHEMA)
     return {"enriched": res.clean("enriched"), "faithful": res.verdict.ok(),
             "unsupported": res.verdict.unsupported,
             "trace": [f"enrich · faithful={res.verdict.ok()}"]}
@@ -109,9 +117,11 @@ async def enrich_node(state: EnrichState) -> dict:
 async def _fidelity(answer: str, enriched: str) -> bool:
     if not enriched:
         return False
-    system = ("/no_think\nDoes the REVISED text preserve the student's ORIGINAL "
-              "point — the same core claim/meaning — just in richer vocabulary? It "
-              "must NOT introduce or change to a different claim. Output ONLY JSON: "
+    system = ("/no_think\nThe REVISED text DEVELOPS the student's point into paper "
+              "prose. Is the student's original point still PRESENT and CENTRAL — "
+              "developed and supported, NOT replaced, contradicted, or buried under "
+              "a different claim? Added grounded development, analysis, or context "
+              "is FINE; only a changed/lost point fails. Output ONLY JSON: "
               "{\"preserved\":bool}.")
     try:
         b = await chat_json([{"role": "system", "content": system},
@@ -146,12 +156,12 @@ async def refine_node(state: EnrichState) -> dict:
         fixes.append("remove anything not in the student's words or the sources: "
                      + "; ".join(state.get("unsupported", [])[:2]))
     if not state.get("fidelity_ok"):
-        fixes.append("you drifted from the student's actual point — restate THEIR point, just elevated")
+        fixes.append("you drifted from the student's point — keep THEIR point central, developed")
     user = _enrich_user(state) + f"\n\nYour draft: {state.get('enriched')}\nFix: {' ; '.join(fixes)}"
     res = await grounded_generate(
-        system=_ENRICH_SYS + "\nThis is a REVISION — fix the issues, keep it their point.",
+        system=_ENRICH_SYS + "\nThis is a REVISION — fix the issues, keep their point central.",
         user=user, grounding=state["grounding"], factual_keys=["enriched"], judge=True,
-        max_tokens=300, temperature=0.35, schema_hint=_ENRICH_SCHEMA)
+        max_tokens=650, temperature=0.35, schema_hint=_ENRICH_SCHEMA)
     enriched = res.clean("enriched") or state.get("enriched")
     fid = await _fidelity(state["answer"], enriched)
     return {"enriched": enriched, "faithful": res.verdict.ok(),
@@ -200,7 +210,8 @@ def _graph():
 async def enrich_answer(*, email: str, section: str, answer: str, paper_text: str = "",
                         course_lms_id: str | None = None,
                         assignment_lms_id: str | None = None,
-                        samples: list[str] | None = None) -> dict:
+                        samples: list[str] | None = None,
+                        section_purpose: str = "") -> dict:
     """Enrich one raw answer into course-vocabulary-matched, faithful prose IN THE
     STUDENT'S VOICE (modelled from `samples` — their prior writing). Returns
     {blocks, enriched, sources, faithful, trace}. On a faithfulness/fidelity
@@ -208,7 +219,8 @@ async def enrich_answer(*, email: str, section: str, answer: str, paper_text: st
     if not (answer or "").strip():
         return {"blocks": [], "enriched": "", "sources": [], "faithful": True, "trace": []}
     out = await _graph().ainvoke({
-        "email": email, "section": section, "answer": answer, "paper_text": paper_text,
+        "email": email, "section": section, "section_purpose": section_purpose,
+        "answer": answer, "paper_text": paper_text,
         "course_lms_id": course_lms_id, "assignment_lms_id": assignment_lms_id,
         "samples": samples or [], "trace": [],
     })

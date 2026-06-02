@@ -156,10 +156,26 @@ async def _web(query, k) -> list[Source]:
     return out
 
 
+# Class-mechanics markers — concepts that describe how the course is RUN, not
+# what it teaches. They pollute paper vocabulary ("like a working session"), so
+# they're filtered out of the suggested terms.
+_LOGISTICS_MARKERS = (
+    "coaching", "session", "workshop", "pairing", "registration", "schedul",
+    "room", "coordinat", "meeting", "switching", "attendance", "roster",
+    "enrol", "instructional", "feedback loop", "recording", "working session",
+)
+
+
+def _is_logistics(name: str) -> bool:
+    n = (name or "").lower()
+    return any(m in n for m in _LOGISTICS_MARKERS)
+
+
 def course_vocabulary(email: str, course_lms_id: str | None, like: str, k: int = 15) -> list[str]:
     """The course's domain TERMS (LMSConcept via COVERS), ranked by overlap with
     the query so generators prefer RELEVANT vocabulary. This is how the paper is
-    matched to the course's language — it flows to every grounded node."""
+    matched to the course's language — it flows to every grounded node. Class
+    logistics are filtered out so they're never suggested as paper vocabulary."""
     if not course_lms_id:
         return []
     try:
@@ -170,7 +186,7 @@ def course_vocabulary(email: str, course_lms_id: str | None, like: str, k: int =
     except Exception as e:
         logger.debug("vocab fetch failed: %s", e)
         return []
-    names = [r[0] for r in rows if r and r[0]]
+    names = [r[0] for r in rows if r and r[0] and not _is_logistics(r[0])]
     toks = {w for w in _norm(like).split() if len(w) > 3}
     ranked = sorted(names, key=lambda n: (-len(toks & set(_norm(n).split())), len(n)))
     return ranked[:k]
