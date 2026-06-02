@@ -2052,30 +2052,31 @@
     flex: 0 0 auto; display: flex; gap: 8px;
     padding: 12px; border-top: 1px solid var(--line);
   }
-  .hwc-inputwrap{ position: relative; flex: 1; min-width: 0; display: flex; }
   .hwc-input input{
     flex: 1; min-width: 0; padding: 10px 12px; font-size: 14px;
     font-family: var(--body); color: var(--fg);
     background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
-    outline: none; position: relative; z-index: 1;
+    outline: none;
   }
   .hwc-input input:focus{ border-color: var(--accent); }
-  /* ghost-text: dio's predicted continuation of your answer, shown inline.
-     A transparent mirror of what you've typed pushes the greyed suggestion to
-     the caret; the overlay never receives input and is never sent. */
-  .hwc-ghost-overlay{
-    position: absolute; inset: 0; z-index: 2; pointer-events: none;
-    padding: 10px 12px; font-size: 14px; font-family: var(--body);
-    line-height: normal; white-space: pre; overflow: hidden;
-    border: 1px solid transparent; border-radius: 8px;
-    display: flex; align-items: center;
+  /* suggestion bar: a suggested reply shown ABOVE the input (no overlay/overlap).
+     Tab or click accepts it; the input stays clean for the student's own text. */
+  .hwc-suggest{
+    flex: 0 0 auto; margin: 0 12px; padding: 8px 10px; cursor: pointer;
+    display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
   }
-  .hwc-ghost-overlay .gm{ color: transparent; }
-  .hwc-ghost-overlay .gs{ color: var(--muted); opacity: .65; font-style: italic; }
-  .hwc-ghost-overlay .gk{
-    font-style: normal; font-size: 10px; letter-spacing: .04em; margin-left: 6px;
-    padding: 0 4px; border: 1px solid var(--line); border-radius: 3px;
-    color: var(--muted); opacity: .9; flex: 0 0 auto;
+  .hwc-suggest:hover{ border-color: var(--accent); }
+  .hwc-suggest .sg-spark{ flex: 0 0 auto; opacity: .8; }
+  .hwc-suggest .sg-text{
+    flex: 1; min-width: 0; font-size: 13px; color: var(--fg); opacity: .85;
+    line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .hwc-suggest .sg-text.sg-thinking{ font-style: italic; opacity: .55; }
+  .hwc-suggest .sg-key{
+    flex: 0 0 auto; font-size: 10px; letter-spacing: .04em; padding: 1px 5px;
+    border: 1px solid var(--line); border-radius: 3px; color: var(--muted);
   }
   .hwc-send{
     flex: 0 0 auto; padding: 0 16px; font-size: 13px; font-weight: 600;
@@ -4785,12 +4786,14 @@
                   <button type="button" class="hwc-clear" id="hwd-clear" title="clear the conversation and start over">&#8635; start over</button>
                 </div>
                 <div class="hwc-body" id="hwd-chat-body"></div>
+                <div class="hwc-suggest" id="hwd-chat-suggest" hidden>
+                  <span class="sg-spark">&#10024;</span>
+                  <span class="sg-text" id="hwd-chat-suggest-text"></span>
+                  <span class="sg-key">Tab</span>
+                </div>
                 <form class="hwc-input" id="hwd-chat-form">
-                  <span class="hwc-inputwrap">
-                    <div class="hwc-ghost-overlay" id="hwd-chat-ghost" aria-hidden="true"></div>
-                    <input id="hwd-chat-input" type="text" autocomplete="off"
-                           placeholder="type your answer — or press Tab for a suggestion" />
-                  </span>
+                  <input id="hwd-chat-input" type="text" autocomplete="off"
+                         placeholder="type your answer — or press Tab for a suggestion" />
                   <button type="submit" class="hwc-send">Send</button>
                 </form>
               </div>
@@ -7376,26 +7379,38 @@
   // it can never be sent or saved unless you accept it.
   function hwChatGhostEls(){
     return { input: document.getElementById('hwd-chat-input'),
-             overlay: document.getElementById('hwd-chat-ghost') };
+             bar: document.getElementById('hwd-chat-suggest'),
+             barText: document.getElementById('hwd-chat-suggest-text') };
   }
   function hwChatGhostClear(){
-    const { overlay } = hwChatGhostEls();
-    if (overlay) overlay.innerHTML = '';
-    if (window.dio.hw.ghost) window.dio.hw.ghost.text = '';
+    const { bar } = hwChatGhostEls();
+    if (bar) bar.hidden = true;
+    if (window.dio.hw.ghost){ window.dio.hw.ghost.text = ''; window.dio.hw.ghost.base = ''; }
   }
-  function hwChatGhostShow(suggestion){
-    const { input, overlay } = hwChatGhostEls();
-    if (!input || !overlay) return;
-    overlay.innerHTML = `<span class="gm">${esc(input.value)}</span>`
-      + `<span class="gs">${esc(suggestion)}</span><span class="gk">Tab</span>`;
-    overlay.scrollLeft = input.scrollLeft;
-    window.dio.hw.ghost.text = suggestion;
+  // Show a suggestion in the bar ABOVE the input (readable, no overlap). `toInsert`
+  // is exactly what gets appended on accept; `display` is the human-readable text.
+  function hwChatGhostShow(toInsert, display){
+    const { bar, barText } = hwChatGhostEls();
+    if (!bar || !barText) return;
+    barText.textContent = display != null ? display : toInsert;
+    barText.classList.remove('sg-thinking');
+    bar.hidden = false;
+    window.dio.hw.ghost.text = toInsert;
+  }
+  function hwChatGhostThinking(){
+    const { bar, barText } = hwChatGhostEls();
+    if (!bar || !barText) return;
+    barText.textContent = 'thinking…';
+    barText.classList.add('sg-thinking');
+    bar.hidden = false;
   }
   function hwChatGhostAccept(){
     const { input } = hwChatGhostEls();
-    const sug = window.dio.hw.ghost && window.dio.hw.ghost.text;
-    if (!input || !sug) return false;
-    input.value = input.value + sug;
+    const g = window.dio.hw.ghost;
+    if (!input || !g || !g.text) return false;
+    // append to the text the suggestion was computed from (cleared on edit, so
+    // this is still the current value)
+    input.value = (g.base || '') + g.text;
     hwChatGhostClear();
     input.focus();
     input.setSelectionRange(input.value.length, input.value.length);
@@ -7405,9 +7420,8 @@
     return input.selectionStart === input.value.length
         && input.selectionEnd === input.value.length;
   }
-  // The model sometimes restates what you've already typed before continuing.
-  // For an overlay that mirrors your text, the ghost must be ONLY the new tail —
-  // strip a leading ellipsis and the longest overlap with what you've typed.
+  // The model sometimes restates what's already typed before continuing — keep
+  // only the new tail (strip a leading ellipsis and the longest typed overlap).
   function hwDedupeContinuation(ctx, sug){
     sug = sug.replace(/^[\s.…]+/, '');
     const c = ctx.toLowerCase(), s = sug.toLowerCase();
@@ -7418,20 +7432,19 @@
     return (best > 0 ? sug.slice(best) : sug).replace(/^\s+/, '');
   }
   async function hwChatRequestGhost(force, insert){
-    const { input, overlay } = hwChatGhostEls();
+    const { input } = hwChatGhostEls();
     const docId = window.dio.hw.docId;
     if (!input || !docId || document.activeElement !== input) return;
     if (window.dio.hw.ghost.text) return;            // one suggestion at a time
-    if (!hwChatCaretAtEnd(input)) return;            // continuation only
+    if (!hwChatCaretAtEnd(input)) return;
     const ctx = input.value;
-    // While typing we only auto-suggest once there's something to continue; a
-    // forced Tab summons even on an empty box (→ a suggested reply to the question).
+    // typing only auto-suggests once there's something to continue; a forced Tab
+    // summons even on an empty box (→ a suggested reply to the coach's question).
     if (!force && ctx.replace(/\s/g, '').length < 8) return;
     const titleEl = document.getElementById('hwd-title');
     const reqId = ++window.dio.hw.ghost.reqId;
-    if (force && overlay){                            // visible "thinking" feedback
-      overlay.innerHTML = `<span class="gm">${esc(ctx)}</span><span class="gs">…</span>`;
-    }
+    if (force) hwChatGhostThinking();                // visible feedback while it fetches
+    const bail = () => { if (force && reqId === window.dio.hw.ghost.reqId) hwChatGhostClear(); };
     try {
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/suggest', {
         method: 'POST', credentials: 'same-origin',
@@ -7439,31 +7452,29 @@
         body: JSON.stringify({ context: ctx,
                                section: (titleEl && titleEl.textContent.trim()) || '' }),
       });
-      // clear a forced "thinking…" overlay if this request can't produce a ghost
-      const bail = () => { if (force && reqId === window.dio.hw.ghost.reqId) hwChatGhostClear(); };
       if (!r.ok) return bail();
       const d = await r.json();
-      // bail if the user kept typing, moved the caret, or left the field
-      if (reqId !== window.dio.hw.ghost.reqId) return;
+      if (reqId !== window.dio.hw.ghost.reqId) return;          // superseded
       if (document.activeElement !== input || input.value !== ctx || !hwChatCaretAtEnd(input)) return bail();
       let sug = (d.suggestion || '').trim();
       if (!sug || !d.faithful || (d.confidence || 0) < 0.45) return bail();
       sug = hwDedupeContinuation(ctx, sug);
       if (!sug) return bail();
-      const lead = (/\s$/.test(ctx) || /^[\s,.;:!?'")\]]/.test(sug)) ? '' : ' ';
+      const lead = (!ctx || /\s$/.test(ctx) || /^[\s,.;:!?'")\]]/.test(sug)) ? '' : ' ';
+      window.dio.hw.ghost.base = ctx;
       if (insert){
-        // Tab summon: drop it straight into the box, editable — no preview step.
         hwChatGhostClear();
         input.value = ctx + lead + sug;
         input.focus();
         input.setSelectionRange(input.value.length, input.value.length);
       } else {
-        hwChatGhostShow(lead + sug);
+        // show the whole resulting answer in the bar so it reads cleanly
+        hwChatGhostShow(lead + sug, (ctx + lead + sug).trim());
       }
     } catch (_){ if (force) hwChatGhostClear(); }
   }
   function hwChatGhostOnInput(){
-    hwChatGhostClear();                              // typing dismisses any ghost
+    hwChatGhostClear();                              // typing dismisses any suggestion
     window.dio.hw.ghost.reqId++;                     // invalidate in-flight request
     clearTimeout(window.dio.hw.ghost.timer);
     window.dio.hw.ghost.timer = setTimeout(() => hwChatRequestGhost(false), 650);
@@ -7880,30 +7891,25 @@
         input.value = '';
         sendHomeworkChat(q);
       });
-      // ── ghost-text: predict the continuation of the answer being typed ──
+      // ── suggestion bar: a suggested reply/continuation shown above the input ──
       input.addEventListener('input', hwChatGhostOnInput);
-      input.addEventListener('scroll', () => {
-        const ov = document.getElementById('hwd-chat-ghost');
-        if (ov) ov.scrollLeft = input.scrollLeft;
-      });
-      input.addEventListener('blur', hwChatGhostClear);
       input.addEventListener('keydown', (e) => {
         const g = window.dio.hw.ghost;
         if (g && g.text){
           if (e.key === 'Tab'){ e.preventDefault(); hwChatGhostAccept(); return; }
           if (e.key === 'Escape'){ e.preventDefault(); hwChatGhostClear(); return; }
-          // arrow/caret moves off the end → the mirror would misalign; drop it
-          if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') hwChatGhostClear();
           return;
         }
-        // no ghost yet → Tab summons AND inserts directly (reply if empty,
-        // continuation if mid-sentence) — one tap, no preview.
+        // no suggestion yet → Tab summons one and accepts it (reply if empty,
+        // continuation if mid-sentence).
         if (e.key === 'Tab'){ e.preventDefault(); hwChatRequestGhost(true, true); }
       });
-      // a caret move via click/selection also invalidates the trailing ghost
-      input.addEventListener('click', () => {
-        if (!hwChatCaretAtEnd(input)) hwChatGhostClear();
-      });
+      // click the bar to accept the suggestion (mousedown keeps input focus)
+      const sbar = document.getElementById('hwd-chat-suggest');
+      if (sbar){
+        sbar.addEventListener('mousedown', (e) => e.preventDefault());
+        sbar.addEventListener('click', () => hwChatGhostAccept());
+      }
     }
     if (docEl){
       docEl.addEventListener('input', hwScheduleSave);
