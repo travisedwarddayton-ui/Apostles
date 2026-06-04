@@ -2885,6 +2885,15 @@
   .pdf-page p, .pdf-page li, .pdf-page td{ font-family: var(--serif); font-weight: 400; color: #1a1410; }
   .pdf-page th{ font-family: var(--body); font-weight: 700; color: #6d6d6d; }
   /* readable syllabus copy (built from chunks): document-like structure */
+  .syl-readable-stage{
+    width: 100%; height: 100%; overflow-y: auto; overflow-x: hidden;
+    padding: 16px 12px; background: var(--bg-2);
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .syl-readable-stage .pdf-page{
+    width: 100%; max-width: 820px; padding: 40px 48px;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.16); border-radius: 3px;
+  }
   .syl-readable{ line-height: 1.6; }
   .syl-readable h2{ margin: 22px 0 8px; padding-bottom: 4px; }
   .syl-readable h3{ font-family: var(--body); font-weight: 700; color: #18120b; font-size: 15px; margin: 16px 0 6px; }
@@ -8596,7 +8605,11 @@
     }
 
     function renderReadableDoc(html){
-      return `<div class="syl-readable pdf-page">${html}<div class="pdf-pagenum">&mdash; readable copy &mdash;</div></div>`;
+      // wrap in a full-height SCROLL container — the syllabus .pdf-stage is
+      // overflow:hidden (it delegates scrolling to an inner stage), so the
+      // readable doc needs its own scroller or it gets clipped.
+      return `<div class="syl-readable-stage"><div class="syl-readable pdf-page">${html}`
+           + `<div class="pdf-pagenum">&mdash; readable copy &mdash;</div></div></div>`;
     }
 
     async function openSyllabus(c){
