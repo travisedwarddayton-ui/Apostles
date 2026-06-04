@@ -9,6 +9,7 @@
  */
 import type { Page, Browser } from 'puppeteer-core'
 import { BUDGETS } from './state.js'
+import { closeIsolated } from '../browser.js'
 
 interface Entry {
   page: Page
@@ -46,8 +47,9 @@ export async function closeSession(sessionId: string): Promise<void> {
   const e = sessions.get(sessionId)
   sessions.delete(sessionId)
   if (!e) return
-  try { if (!e.page.isClosed()) await e.page.close() } catch { /* swallow */ }
-  // browser is shared across sessions — caller owns its lifecycle
+  // Close the login's ISOLATED context (destroys its cookie jar), not just the
+  // page — the security/idempotency guarantee. The shared browser is untouched.
+  await closeIsolated(e.page)
 }
 
 export function sessionCount(): number {
@@ -61,7 +63,9 @@ function ensureGcStarted(): void {
     for (const [sid, e] of sessions) {
       if (e.lastTouched < cutoff || e.page.isClosed()) {
         sessions.delete(sid)
-        if (!e.page.isClosed()) e.page.close().catch(() => {})
+        // TTL backstop: force-close the isolated context of an abandoned MFA
+        // flow so no resident session leaks (no indefinite held contexts).
+        closeIsolated(e.page).catch(() => {})
       }
     }
   }, BUDGETS.PAGE_HANDLE_GC_INTERVAL_MS)

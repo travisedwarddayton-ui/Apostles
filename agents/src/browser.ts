@@ -19,7 +19,7 @@
  * We DNS-resolve the CDP hostname to an IP before connecting.
  */
 
-import puppeteer, { type Browser, type Page } from 'puppeteer-core'
+import puppeteer, { type Browser, type BrowserContext, type Page } from 'puppeteer-core'
 import * as dns from 'node:dns/promises'
 
 const CDP_URL_RAW = process.env.OPENCLAW_CDP_URL ?? ''
@@ -122,4 +122,40 @@ export async function getPage(): Promise<Page> {
 // than transport between forked browsers.
 export async function getLoginBrowser(): Promise<Browser> {
   return getBrowser()
+}
+
+// ---------------------------------------------------------------------------
+// Per-login ISOLATION — docs/engineering/login_session_isolation_spec.md, Phase 1
+// ---------------------------------------------------------------------------
+// Every login runs in its OWN ephemeral BrowserContext (separate cookie jar +
+// storage), so no account or session is ever shared/remembered across students.
+// closeIsolated() destroys ALL of that login's state. This is the root-cause fix
+// for cross-tenant cookie bleed (and the "Pick an account" symptom — a fresh
+// context has nothing remembered). Verified on the chromium CDP target
+// (2026-06-04 probe): createBrowserContext is supported and isolated.
+const _pageContext = new WeakMap<Page, BrowserContext>()
+
+/** Acquire a fresh isolated context + page for ONE login. Pair with
+ *  closeIsolated(page) to tear down the whole context. */
+export async function createIsolatedSession(
+  browser: Browser,
+): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.createBrowserContext()
+  const page = await context.newPage()
+  _pageContext.set(page, context)
+  return { context, page }
+}
+
+/** Tear down a login's isolated context (and its page). Idempotent. Falls back
+ *  to closing just the page if it was NOT created via createIsolatedSession
+ *  (e.g. a legacy default-context page), so it is safe to call on any page. */
+export async function closeIsolated(page: Page | null | undefined): Promise<void> {
+  if (!page) return
+  const ctx = _pageContext.get(page)
+  _pageContext.delete(page)
+  if (ctx) {
+    try { await ctx.close() } catch { /* already gone */ }   // also closes the page
+    return
+  }
+  try { if (!page.isClosed()) await page.close() } catch { /* already gone */ }
 }

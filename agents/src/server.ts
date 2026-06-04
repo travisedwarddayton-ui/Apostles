@@ -14,7 +14,7 @@ import { type Page } from 'puppeteer-core'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { invoke } from './orchestrator.js'
-import { getLoginBrowser } from './browser.js'
+import { getLoginBrowser, createIsolatedSession, closeIsolated } from './browser.js'
 import { runCourseGraph } from './course-graph/graph.js'
 import { getUniversityPortals, getStudentEmailDomain, type PortalDef } from './university-portals.js'
 import { runLoginGraph } from './login-graph/graph.js'
@@ -1129,7 +1129,11 @@ router.post('/session/login', async (req: Request, res: Response) => {
     let graphPage: Page
     try {
       browser = await getLoginBrowser()
-      graphPage = await browser.newPage()
+      // ISOLATION (Phase 1): each login gets its OWN ephemeral context — no
+      // shared cookies/account across students. Torn down via closeIsolated /
+      // closeLoginGraphSession on every terminal path.
+      const isolated = await createIsolatedSession(browser)
+      graphPage = isolated.page
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err)
       console.error('[session/login] browser launch failed:', msg)
@@ -1175,7 +1179,7 @@ router.post('/session/login', async (req: Request, res: Response) => {
         // the SAME page into the legacy mfaPendingPages map so existing
         // confirm/sms-code routes continue to work without modification.
         const prev = mfaPendingPages.get(studentEmail)
-        if (prev && !prev.isClosed() && prev !== graphPage) await prev.close().catch(() => {})
+        if (prev && !prev.isClosed() && prev !== graphPage) await closeIsolated(prev)
         mfaPendingPages.set(studentEmail, graphPage)
         // Default to sms_code (an input the student types) unless mfaKind is one
         // of the explicit push factors. authenticator_app is ambiguous — many
@@ -1516,7 +1520,7 @@ router.post('/session/confirm', async (req: Request, res: Response) => {
 
       const captured = await captureAndPersistPortals(pendingPage, portals, student_email)
       mfaPendingPages.delete(student_email)
-      await pendingPage.close().catch(() => {})
+      await closeIsolated(pendingPage)
 
       if (captured === 0) {
         res.json({
@@ -1540,7 +1544,7 @@ router.post('/session/confirm', async (req: Request, res: Response) => {
     // login browser (e.g. after a previous successful authenticate).
     // -----------------------------------------------------------------------
     const browser = await getLoginBrowser()
-    const page = await browser.newPage()
+    const { page } = await createIsolatedSession(browser)
     try {
       const captured = await captureAndPersistPortals(page, portals, student_email)
 
@@ -1558,7 +1562,7 @@ router.post('/session/confirm', async (req: Request, res: Response) => {
       console.log(`[session/confirm] success (SSO fallback) — ${student_email}, ${captured} portals captured`)
       res.json({ success: true, student_email, portals_captured: captured, ttl_minutes: 480 })
     } finally {
-      await page.close().catch(() => {})
+      await closeIsolated(page)
     }
 
   } catch (err: unknown) {
@@ -1648,7 +1652,7 @@ router.post('/session/sms-code', async (req: Request, res: Response) => {
     }
 
     mfaPendingPages.delete(student_email)
-    await pendingPage.close().catch(() => {})
+    await closeIsolated(pendingPage)
 
     if (captured === 0) {
       res.json({
