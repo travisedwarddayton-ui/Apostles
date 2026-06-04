@@ -49,34 +49,25 @@ def sanitize_html(s: str) -> str:
 
 
 # ── deterministic faithful formatter (fallback + faithful base) ───────────────
-_HEAD_CAPS = re.compile(r"^[A-Z0-9][A-Z0-9 \-:&'(),./]+$")
-_HEAD_WORD = re.compile(r"^(week|unit|module|session|lesson|part|chapter)\s+\d", re.I)
-_LIST_LINE = re.compile(r"^([-•*•]|\d+[.)])\s+")
-
-
+# PDF extractors emit one word per line and separate words with mixed whitespace
+# ("Intro\n \nto\n \nSong"), so structure can't be trusted. The faithful fallback
+# FLATTENS all whitespace into single spaces (guaranteeing we never render one
+# word per line) and re-paragraphs on sentence boundaries — readable, same words.
 def deterministic_html(text: str) -> str:
-    # collapse per-token newlines (pdf extractors emit one word per line); keep
-    # paragraph breaks after sentence punctuation.
-    t = re.sub(r"(\S)\n+(\S)",
-               lambda m: (m.group(1) + "\n\n" + m.group(2))
-               if m.group(1)[-1] in ".!?:;" else m.group(1) + " " + m.group(2),
-               text or "")
-    t = re.sub(r"\n{3,}", "\n\n", t)
-    t = "\n".join(l.strip() for l in t.split("\n"))
-    out: list[str] = []
-    for b in [b.strip() for b in re.split(r"\n{2,}", t) if b.strip()]:
-        one = "\n" not in b
-        if one and len(b) < 90 and _HEAD_CAPS.match(b):
-            out.append(f"<h2>{_H.escape(b)}</h2>")
-        elif one and len(b) < 90 and _HEAD_WORD.match(b):
-            out.append(f"<h3>{_H.escape(b)}</h3>")
-        else:
-            lines = b.split("\n")
-            if len(lines) > 1 and all(_LIST_LINE.match(l) for l in lines):
-                items = "".join(f"<li>{_H.escape(_LIST_LINE.sub('', l))}</li>" for l in lines)
-                out.append(f"<ul>{items}</ul>")
-            else:
-                out.append(f"<p>{_H.escape(' '.join(lines))}</p>")
+    flat = re.sub(r"\s+", " ", text or "").strip()
+    if not flat:
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(])", flat)
+    out, buf = [], []
+    for s in sentences:
+        if not s.strip():
+            continue
+        buf.append(s.strip())
+        if len(buf) >= 3:
+            out.append("<p>" + _H.escape(" ".join(buf)) + "</p>")
+            buf = []
+    if buf:
+        out.append("<p>" + _H.escape(" ".join(buf)) + "</p>")
     return "".join(out)
 
 
@@ -103,36 +94,63 @@ def _sig_tokens(s: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]{4,}", (s or "").lower()))
 
 
-async def reformat_to_html(text: str) -> str:
-    """Faithful readable HTML from raw chunk text. Falls back to the deterministic
-    formatter if the model errors or drops content."""
-    text = (text or "").strip()
-    if not text:
-        return ""
+# Reformat in windows so the WHOLE syllabus is structured (not truncated). A 27B
+# model handles ~7k chars/call comfortably; long syllabi span a few windows.
+_WINDOW = 7000
+_MAX_CHUNKS = 8
+
+
+def _split_windows(text: str, window: int) -> list[str]:
+    chunks, cur = [], ""
+    for ln in text.split("\n"):
+        if cur and len(cur) + len(ln) + 1 > window:
+            chunks.append(cur)
+            cur = ""
+        cur += ln + "\n"
+    if cur.strip():
+        chunks.append(cur)
+    return chunks
+
+
+async def _reformat_one(text: str) -> str:
+    """Reformat ONE window of raw text → faithful HTML, guarded, with fallback."""
     try:
         out = await chat(
             [{"role": "system", "content": _SYSTEM},
-             {"role": "user", "content": text[:9000]}],
-            max_tokens=4000, temperature=0.2)
+             {"role": "user", "content": text}],
+            max_tokens=5000, temperature=0.2)
     except QwenError as e:
         logger.warning("readable reformat failed, using deterministic: %s", e)
         return deterministic_html(text)
     html = sanitize_html(out)
     if not html:
         return deterministic_html(text)
-    # content-preservation guard: the formatted text must keep (almost) all of the
-    # source's significant tokens, and not collapse in length (= a summary).
+    # Guard against SUMMARIZATION, not legitimate normalization (joining token-split
+    # words, fixing typos, building tables is desirable). Compare to the FLATTENED
+    # source length so the extractor's whitespace doesn't skew the ratio.
     plain = re.sub(r"<[^>]+>", " ", html)
     src, got = _sig_tokens(text), _sig_tokens(plain)
     if not src:
         return deterministic_html(text)
-    # Guard against SUMMARIZATION, not legitimate normalization (the model fixes
-    # typos/abbreviations and restructures schedules into tables, which drops some
-    # filler tokens and is desirable). A real summary loses many tokens AND gets
-    # much shorter; a faithful reformat keeps ~most tokens and stays ≥ source length.
+    flat_src = re.sub(r"\s+", " ", text).strip()
+    flat_out = re.sub(r"\s+", " ", plain).strip()
     keep = len(src & got) / len(src)
-    if keep < 0.78 or len(plain) < 0.7 * len(text):
-        logger.info("readable guard tripped (keep=%.2f len=%d/%d) → deterministic",
-                    keep, len(plain), len(text))
+    if keep < 0.78 or len(flat_out) < 0.6 * len(flat_src):
+        logger.info("readable guard tripped (keep=%.2f) → deterministic", keep)
         return deterministic_html(text)
     return html
+
+
+async def reformat_to_html(text: str) -> str:
+    """Faithful readable HTML from raw chunk text — reformats the WHOLE syllabus,
+    window by window for long ones (no truncation)."""
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if len(text) <= _WINDOW:
+        return await _reformat_one(text)
+    chunks = _split_windows(text, _WINDOW)
+    parts = [await _reformat_one(c) for c in chunks[:_MAX_CHUNKS]]
+    if len(chunks) > _MAX_CHUNKS:   # rare overflow → faithful flattened tail
+        parts.append(deterministic_html("\n".join(chunks[_MAX_CHUNKS:])))
+    return "\n".join(p for p in parts if p)

@@ -8612,7 +8612,7 @@
       // Render a clean, READABLE copy built from the ingested chunks — no
       // dependency on the live LMS PDF. Cached in localStorage so reopening is
       // instant; refreshed from the server in the background when the hash changes.
-      const key = 'dio:syl-readable:' + c.resource_id;
+      const key = 'dio:syl-readable:v2:' + c.resource_id;
       let shown = false;
       try {
         const cached = JSON.parse(localStorage.getItem(key) || 'null');
