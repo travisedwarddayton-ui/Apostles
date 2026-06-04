@@ -20,7 +20,7 @@ import html as _H
 import logging
 import re
 
-from app.qwen import QwenError, chat
+from app.qwen import QwenError, chat, chat_json
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +139,34 @@ async def _reformat_one(text: str) -> str:
         logger.info("readable guard tripped (keep=%.2f) → deterministic", keep)
         return deterministic_html(text)
     return html
+
+
+_Q_SYSTEM = (
+    "/no_think\n"
+    "From this course syllabus, write 4 SHORT, SPECIFIC questions a student would "
+    "actually ask about it — about deadlines, grading weights, attendance/late "
+    "policies, the schedule, required materials, office hours, or exams — things "
+    "THIS syllabus answers. Each ≤ 12 words, concrete (name the real thing, not "
+    "'what are the policies'). Output ONLY JSON: {\"questions\": [\"...\", ...]}."
+)
+
+
+async def suggest_questions(text: str) -> list[str]:
+    """4 grounded starter questions about the syllabus the student can click."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    try:
+        b = await chat_json(
+            [{"role": "system", "content": _Q_SYSTEM},
+             {"role": "user", "content": re.sub(r"\s+", " ", text)[:6000]}],
+            max_tokens=300, temperature=0.4)
+        if isinstance(b, dict):
+            qs = [re.sub(r"\s+", " ", str(q)).strip() for q in (b.get("questions") or [])]
+            return [q for q in qs if q][:5]
+    except QwenError as e:
+        logger.debug("suggest_questions failed: %s", e)
+    return []
 
 
 async def reformat_to_html(text: str) -> str:

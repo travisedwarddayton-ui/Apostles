@@ -317,25 +317,28 @@ async def syllabus_readable(resource_id: str, request: Request):
     if not full_text.strip():
         return {"ok": True, "html": "", "hash": "", "empty": True}
 
-    from app.syllabus.readable import content_hash, reformat_to_html
+    from app.syllabus.readable import content_hash, reformat_to_html, suggest_questions
     h = content_hash(full_text)
     try:
         from app.mongo_driver import get_db
         coll = get_db()["syllabus_readable"]
         cached = await coll.find_one({"_id": resource_id})
-        if cached and cached.get("hash") == h and cached.get("html"):
-            return {"ok": True, "html": cached["html"], "hash": h, "cached": True}
+        if cached and cached.get("hash") == h and cached.get("html") and "questions" in cached:
+            return {"ok": True, "html": cached["html"], "questions": cached.get("questions") or [],
+                    "hash": h, "cached": True}
     except Exception as e:
         logger.debug("readable cache read failed: %s", e)
         coll = None
     html = await reformat_to_html(full_text)
+    questions = await suggest_questions(full_text)
     if coll is not None:
         try:
-            await coll.update_one({"_id": resource_id},
-                                  {"$set": {"hash": h, "html": html}}, upsert=True)
+            await coll.update_one(
+                {"_id": resource_id},
+                {"$set": {"hash": h, "html": html, "questions": questions}}, upsert=True)
         except Exception as e:
             logger.debug("readable cache write failed: %s", e)
-    return {"ok": True, "html": html, "hash": h}
+    return {"ok": True, "html": html, "questions": questions, "hash": h}
 
 
 @router.get("/syllabus/{resource_id}/file")

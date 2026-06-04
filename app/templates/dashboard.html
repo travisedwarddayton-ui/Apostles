@@ -2903,6 +2903,18 @@
   .syl-readable table{ width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 13.5px; }
   .syl-readable th, .syl-readable td{ border: 1px solid #d6d6d6; padding: 6px 9px; text-align: left; vertical-align: top; }
   .syl-readable th{ background: #f1ece0; }
+  /* grounded starter questions in the syllabus chat */
+  .syl-starters{ display: flex; flex-direction: column; gap: 7px; padding: 14px 12px; }
+  .syl-starters-h{
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.16em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: 3px;
+  }
+  .syl-starter{
+    text-align: left; cursor: pointer; font-family: var(--body); font-size: 13px;
+    color: var(--fg); background: var(--bg-2); border: 1px solid var(--line);
+    border-radius: 9px; padding: 8px 11px; line-height: 1.35; transition: border-color .12s;
+  }
+  .syl-starter:hover{ border-color: var(--accent); color: var(--accent); }
 
   /* MONO — small labels, status, codes, timestamps */
   .topbar, .botbar,
@@ -8612,6 +8624,24 @@
            + `<div class="pdf-pagenum">&mdash; readable copy &mdash;</div></div></div>`;
     }
 
+    // Grounded starter questions — clickable chips seeded into the (empty) chat
+    // so the student isn't staring at a blank "ask anything" box.
+    function renderSylStarters(questions){
+      if (!questions || !questions.length) return;
+      if (chatBody.querySelector('.chat-msg')) return;   // a real conversation started — don't intrude
+      const chips = questions.map(q =>
+        `<button type="button" class="syl-starter">${esc(q)}</button>`).join('');
+      chatBody.innerHTML =
+        `<div class="syl-starters"><div class="syl-starters-h">Ask about this syllabus</div>${chips}</div>`;
+      chatBody.querySelectorAll('.syl-starter').forEach(b =>
+        b.addEventListener('click', () => {
+          const q = b.textContent;
+          const wrap = chatBody.querySelector('.syl-starters');
+          if (wrap) wrap.remove();
+          sendChat(q);
+        }));
+    }
+
     async function openSyllabus(c){
       active = c;
       activeHistory = [];
@@ -8629,7 +8659,10 @@
       let shown = false;
       try {
         const cached = JSON.parse(localStorage.getItem(key) || 'null');
-        if (cached && cached.html){ stage.innerHTML = renderReadableDoc(cached.html); shown = true; }
+        if (cached && cached.html){
+          stage.innerHTML = renderReadableDoc(cached.html); shown = true;
+          renderSylStarters(cached.questions);          // instant starters from cache
+        }
       } catch (_){}
       if (!shown) stage.innerHTML = `<div class="em-loading">building a readable copy…</div>`;
       try {
@@ -8644,11 +8677,12 @@
           let cached = null;
           try { cached = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_){}
           if (!cached || cached.hash !== d.hash){
-            try { localStorage.setItem(key, JSON.stringify({hash: d.hash, html: d.html})); } catch (_){}
+            try { localStorage.setItem(key, JSON.stringify({hash: d.hash, html: d.html, questions: d.questions || []})); } catch (_){}
             stage.innerHTML = renderReadableDoc(d.html);
           } else if (!shown){
             stage.innerHTML = renderReadableDoc(d.html);
           }
+          renderSylStarters(d.questions);               // grounded starter questions
         } else if (!shown){
           stage.innerHTML = renderIngestionPending(c, d);
           const btn = stage.querySelector('#ingest-pending-resync');
