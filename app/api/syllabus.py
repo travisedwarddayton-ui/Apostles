@@ -17,6 +17,10 @@ from __future__ import annotations
 import os
 import logging
 logger = logging.getLogger(__name__)
+
+
+def _norm(s) -> str:
+    return " ".join(str(s or "").lower().split())
 from typing import Any
 
 import httpx
@@ -590,6 +594,7 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
                r.url AS url,
                coalesce(r.resource_type, r.type) AS file_type,
                coalesce(r.material_kind, r.kind) AS kind,
+               coalesce(r.course_lms_id, c.lms_id) AS course_lms_id,
                c.title AS course_title, c.code AS course_code
         LIMIT 1
         """,
@@ -605,6 +610,7 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
                    a.html_url AS url,
                    'assignment' AS file_type,
                    'assignment' AS kind,
+                   coalesce(a.course_lms_id, c.lms_id) AS course_lms_id,
                    c.title AS course_title, c.code AS course_code
             LIMIT 1
             """,
@@ -614,27 +620,62 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
     if not meta:
         raise HTTPException(404, "Material not found")
 
-    chunk_rows = graph.query(
-        """
-        MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
-        WHERE coalesce(r.resource_id, r.id) = $rid
-        RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding
-        """,
-        {"email": email, "rid": resource_id},
-    )
+    # Retrieve across the whole COURSE's syllabus family — the syllabus, the
+    # grading contract, policy/schedule/rubric docs — not just the open document.
+    # A question like "how is the grade calculated?" is often answered in a
+    # SIBLING doc (e.g. a separate "Grading Contract"), so scoping to one resource
+    # gives a dead end. Always includes the open resource itself.
+    course_lms_id = meta.get("course_lms_id")
+    chunk_rows = None
+    if course_lms_id:
+        chunk_rows = graph.query(
+            """
+            MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
+            WHERE r.course_lms_id = $cid AND (
+                  coalesce(r.resource_id, r.id) = $rid
+               OR toLower(coalesce(r.title,'')) CONTAINS 'syllab'
+               OR toLower(coalesce(r.title,'')) CONTAINS 'grading'
+               OR toLower(coalesce(r.title,'')) CONTAINS 'contract'
+               OR toLower(coalesce(r.title,'')) CONTAINS 'policy'
+               OR toLower(coalesce(r.title,'')) CONTAINS 'schedule'
+               OR toLower(coalesce(r.title,'')) CONTAINS 'rubric'
+               OR toLower(coalesce(r.material_kind, r.kind,'')) IN ['syllabus','grading','policy'])
+            RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding,
+                   coalesce(r.title,'document') AS doc
+            """,
+            {"email": email, "rid": resource_id, "cid": course_lms_id})
+    if not chunk_rows or not chunk_rows.result_set:
+        chunk_rows = graph.query(
+            """
+            MATCH (r:LMSResource {student_email: $email})-[:HAS_CHUNK]->(ch:LMSChunk)
+            WHERE coalesce(r.resource_id, r.id) = $rid
+            RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding,
+                   coalesce(r.title,'document') AS doc
+            """,
+            {"email": email, "rid": resource_id})
     if not chunk_rows.result_set:
         chunk_rows = graph.query(
             """
             MATCH (a:LMSAssignment {student_email: $email, lms_id: $rid})
                   -[:HAS_CHUNK]->(ch:LMSChunk)
-            RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding
+            RETURN ch.id AS id, ch.text AS text, ch.embedding AS embedding,
+                   coalesce(a.title,'document') AS doc
             """,
             {"email": email, "rid": resource_id},
         )
+    # Dedupe by normalised text (duplicate chunk nodes were surfacing the same
+    # citation 3×) — keep first occurrence.
+    _seen, _rows = set(), []
+    for row in chunk_rows.result_set:
+        k = _norm(row[1] or "")
+        if not k or k in _seen:
+            continue
+        _seen.add(k)
+        _rows.append(row)
 
     citations: list[dict] = []
     retrieval_mode: str
-    if chunk_rows.result_set:
+    if _rows:
         retrieval_mode = "chunks+rerank"
         # Conversation-aware retrieval: when history exists, compose the
         # embedded string from prior topic + question so follow-ups like
@@ -650,9 +691,9 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         # Stage 1 — cosine pool the top 50 candidates (cheap, ~1800 chunks
         # max so this is bounded). The reranker decides the final order.
         scored = [
-            {**dict(zip(["id", "text", "embedding"], row)),
+            {**dict(zip(["id", "text", "embedding", "doc"], row)),
              "score": _cosine(qvec, row[2] or [])}
-            for row in chunk_rows.result_set
+            for row in _rows
         ]
         scored.sort(key=lambda x: x["score"], reverse=True)
         pool = scored[:50]
@@ -680,13 +721,16 @@ async def syllabus_chat(resource_id: str, body: SyllabusChatRequest, request: Re
         citations = [
             {
                 "chunk_id": c["id"],
+                "source": c.get("doc") or "",
                 "score": round(c.get("rerank_score", c["score"]), 4),
                 "preview": (c["text"] or "")[:200],
             }
             for c in top
         ]
+        # Attribute each chunk to its source doc so the model can say WHERE the
+        # answer comes from (e.g. the Grading Contract vs the syllabus).
         context_blocks = "\n\n".join(
-            f"[Chunk {i+1}]\n{c['text']}" for i, c in enumerate(top)
+            f"[From \"{c.get('doc') or 'document'}\"]\n{c['text']}" for c in top
         )
     else:
         # On-the-fly path — pull the PDF / DOCX bytes and parse locally.

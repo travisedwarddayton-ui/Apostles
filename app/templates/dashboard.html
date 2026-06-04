@@ -8700,7 +8700,9 @@
       const cites = (citations || []).slice(0, 4).map(c => {
         const preview = (c.preview || '').slice(0, 240);
         const score = c.score != null ? ` · ${c.score}` : '';
-        const label = `chunk ${(c.chunk_id || '').slice(-6) || '?'}` + score;
+        // prefer the SOURCE document name (e.g. "Grading Contract") over a raw chunk id
+        const src = (c.source || '').replace(/\.(docx|pdf|pptx?)$/i, '').trim();
+        const label = (src || `chunk ${(c.chunk_id || '').slice(-6) || '?'}`) + score;
         return `<span class="cite" data-cite-preview="${esc(preview)}" title="${esc(preview)}">${esc(label)}</span>`;
       }).join('');
       const chartsHtml = (charts && charts.length)
