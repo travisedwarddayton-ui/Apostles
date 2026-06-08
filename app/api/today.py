@@ -429,7 +429,7 @@ async def chat_today(body: TodayChatRequest, request: Request):
     # follow-ups like "why" return chunks about the WORD "why" instead
     # of the prior topic.
     from app.chat.retrieval_query import compose_retrieval_query
-    qvec = embed_text(compose_retrieval_query(question, body.history))
+    qvec = embed_text(compose_retrieval_query(question, body.history), input_type="query")
     if candidates:
         for c in candidates:
             c["score"] = _cosine(qvec, c["embedding"])

@@ -671,7 +671,7 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
             # fall through to the standard RAG path below
 
     from app.chat.retrieval_query import compose_retrieval_query
-    qvec = embed_text(compose_retrieval_query(question, body.history))
+    qvec = embed_text(compose_retrieval_query(question, body.history), input_type="query")
 
     chunks_res = graph.query(
         """

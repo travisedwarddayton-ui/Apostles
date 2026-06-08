@@ -259,12 +259,13 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 
 async def _embed_question(text: str) -> list[float]:
-    async with httpx.AsyncClient(timeout=30) as c:
-        r = await c.post(JINA_EMBED_URL,
-                         json={"model": JINA_EMBED_MODEL, "input": [text]})
-        r.raise_for_status()
-        data = r.json()
-    return data["data"][0]["embedding"]
+    # Standardised on Voyage voyage-3-large (2048d) — the SAME model the chunks
+    # are embedded with at ingest. The old Jina path produced 768d query vectors
+    # that scored 0 against every 2048d chunk (len-mismatch guard in _cosine),
+    # so assignment + concept chat retrieved nothing and always fell back.
+    # input_type='query' applies Voyage's query-side normalisation.
+    from app.graph.embedder import embed_text
+    return embed_text(text, input_type="query")
 
 
 def _candidate_chunks(*, email: str, lms_id: str) -> list[dict]:

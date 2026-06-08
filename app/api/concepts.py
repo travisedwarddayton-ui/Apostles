@@ -486,7 +486,7 @@ async def chat_concept(name_key: str, body: ConceptChatRequest, request: Request
         }
 
     from app.chat.retrieval_query import compose_retrieval_query
-    qvec = embed_text(compose_retrieval_query(question, body.history))
+    qvec = embed_text(compose_retrieval_query(question, body.history), input_type="query")
     if candidates:
         for c in candidates:
             c["score"] = _cosine(qvec, c["embedding"])
