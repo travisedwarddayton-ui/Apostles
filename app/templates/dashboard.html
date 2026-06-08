@@ -8474,10 +8474,41 @@
         const pre = (window.dio && window.dio.preselectSyllabus);
         const target = (pre && cards.find(c => c.resource_id === pre)) || cards[0];
         await openSyllabus(target);
+        // Background pre-warm: build + cache the readable copy for the OTHER
+        // syllabi now, so switching to them is instant instead of showing
+        // "building a readable copy…". Sequential + best-effort so the single
+        // local LLM isn't swamped.
+        prefetchReadables(cards, target.resource_id);
       } catch (err){
         console.error('[syllabus] load failed:', err);
         pdfChat.hidden = true;
         emptyEl.hidden = false;
+      }
+    }
+
+    // Warm the readable-copy cache (Mongo server-side + localStorage client-side)
+    // for syllabi the student hasn't opened yet. Runs in the background after the
+    // first syllabus opens; one at a time with a small gap so the single local
+    // LLM (reformat + suggest_questions per build) isn't overwhelmed. Skips any
+    // already cached, swallows all errors — purely a head-start, never blocking.
+    async function prefetchReadables(cards, skipId){
+      for (const c of (cards || [])){
+        if (!c || !c.resource_id || c.resource_id === skipId) continue;
+        const k = 'dio:syl-readable:v2:' + c.resource_id;
+        try { const cached = JSON.parse(localStorage.getItem(k) || 'null');
+              if (cached && cached.html) continue; } catch (_){}
+        try {
+          const r = await fetch('/api/syllabus/' + encodeURIComponent(c.resource_id) + '/readable',
+                                {credentials:'same-origin'});
+          if (r.ok){
+            const d = await r.json();
+            if (d && d.html){
+              try { localStorage.setItem(k, JSON.stringify(
+                      {hash:d.hash, html:d.html, questions:d.questions||[]})); } catch (_){}
+            }
+          }
+        } catch (_){ /* best-effort warm */ }
+        await new Promise(res => setTimeout(res, 150));
       }
     }
 

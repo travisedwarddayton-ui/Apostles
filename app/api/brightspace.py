@@ -759,7 +759,7 @@ async def workbench_course_chat(lms_id: str, body: CourseChatRequest, request: R
         # Re-derive whatever counters we have so the synthesizer can
         # name them concretely.  Each query is guarded — same idempotency
         # contract as the upstream aux_blocks pulls.
-        email = _student_email(request)
+        email = student_email
         ann_n = grade_n = upcoming_n = 0
         try:
             g_ = get_student_graph(email)  # module-level import (see top of file)
