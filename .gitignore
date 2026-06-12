@@ -53,5 +53,7 @@ htmlcov/
 
 # Agents build artifacts
 agents/*.tgz
+# ...except this one — it's a required file: dependency that must be vendored
+!agents/open-multi-agent.tgz
 agents/dist/
 /.audit-snapshots/
