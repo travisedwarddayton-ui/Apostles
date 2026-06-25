@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dio — Your day, marked up</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+/* ════════════════ TOKENS ════════════════ */
+:root {
+  /* ink + paper */
+  --ink:        #16181D;   /* primary text, sidebar */
+  --ink-soft:   #3C4049;   /* secondary text */
+  --ink-faint:  #7C808C;   /* meta / tertiary */
+  --paper:      #FBFAF6;   /* canvas */
+  --surface:    #FFFFFF;   /* card */
+  --rule:       #E7E4DA;   /* hairline */
+  --rule-soft:  #F1EFE7;
+
+  /* expressive marks */
+  --marker:     #D8F23A;   /* highlighter citron — the signature */
+  --marker-ink: #2B3000;   /* readable text sitting on citron */
+  --inkblue:    #283C7A;   /* fountain-pen blue — Dio's voice + primary action */
+  --inkblue-dk: #1C2C5E;
+  --inkblue-bg: #ECEEF6;
+  --stamp:      #C0412B;   /* rubber-stamp red — overdue / late */
+  --stamp-bg:   #F8ECE8;
+  --quill:      #3F7A4E;   /* ink green — done */
+  --quill-bg:   #EAF3EC;
+
+  --radius-sm:  7px;
+  --radius-md:  11px;
+  --sidebar-w:  236px;
+  --t:          150ms cubic-bezier(.2,.6,.2,1);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  font-family: 'Archivo', system-ui, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  display: flex;
+  min-height: 100vh;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ── icon base ── */
+.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6;
+      stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.ic-sm { width: 15px; height: 15px; }
+
+/* ════════════════ SIGNATURE: HIGHLIGHTER SWIPE ════════════════ */
+mark.hl {
+  color: inherit;
+  background-image: linear-gradient(101deg,
+      rgba(216,242,58,0) 0.8%, rgba(216,242,58,.9) 2.2%,
+      rgba(216,242,58,.9) 97.8%, rgba(216,242,58,0) 99.2%);
+  background-repeat: no-repeat;
+  background-position: 0 84%;
+  background-size: 100% 52%;
+  mix-blend-mode: multiply;
+  padding: 0 .08em;
+  border-radius: .12em;
+  animation: draw .7s cubic-bezier(.4,0,.2,1) both;
+}
+mark.hl.stamp {
+  background-image: linear-gradient(101deg,
+      rgba(192,65,43,0) 0.8%, rgba(192,65,43,.24) 2.2%,
+      rgba(192,65,43,.24) 97.8%, rgba(192,65,43,0) 99.2%);
+  color: var(--stamp);
+  font-weight: 600;
+}
+@keyframes draw { from { background-size: 0% 52%; } to { background-size: 100% 52%; } }
+
+/* ════════════════ SIDEBAR ════════════════ */
+.sidebar {
+  width: var(--sidebar-w);
+  background: var(--ink);
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 100;
+  padding: 22px 0 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 0 22px 22px;
+  border-bottom: 1px solid rgba(255,255,255,.08);
+}
+.brand-name {
+  font-family: 'Fraunces', serif;
+  font-optical-sizing: 144;
+  font-size: 28px;
+  font-weight: 500;
+  color: #fff;
+  letter-spacing: -.5px;
+  line-height: 1;
+}
+.brand-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 2px;
+  color: var(--marker);
+  text-transform: uppercase;
+  align-self: center;
+}
+
+.nav-section { padding: 18px 12px 2px; }
+.nav-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 500;
+  letter-spacing: 1.6px; text-transform: uppercase;
+  color: rgba(255,255,255,.30);
+  padding: 0 11px 9px;
+}
+
+.nav-item {
+  display: flex; align-items: center; gap: 11px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  color: rgba(255,255,255,.62);
+  cursor: pointer;
+  font-size: 13.5px; font-weight: 400;
+  transition: background var(--t), color var(--t);
+  position: relative;
+  margin-bottom: 1px;
+  text-decoration: none;
+}
+.nav-item:hover { background: rgba(255,255,255,.06); color: rgba(255,255,255,.92); }
+.nav-item .ic { color: rgba(255,255,255,.5); transition: color var(--t); }
+.nav-item:hover .ic { color: rgba(255,255,255,.85); }
+.nav-item:focus-visible { outline: 2px solid var(--marker); outline-offset: 1px; }
+
+.nav-item.active { background: rgba(255,255,255,.05); color: #fff; font-weight: 500; }
+.nav-item.active .ic { color: var(--marker); }
+.nav-item.active::before {
+  content: ''; position: absolute; left: -12px; top: 6px; bottom: 6px;
+  width: 3px; border-radius: 0 3px 3px 0; background: var(--marker);
+}
+
+.nav-count {
+  margin-left: auto;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px; font-weight: 500;
+  color: rgba(255,255,255,.42);
+}
+.nav-count.alert { color: var(--stamp); }
+.nav-count.cite  { color: var(--marker); }
+
+.phase {
+  margin-left: auto;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 8.5px; letter-spacing: .5px;
+  color: rgba(255,255,255,.5);
+  border: 1px dashed rgba(255,255,255,.22);
+  border-radius: 20px; padding: 1px 7px;
+}
+
+.sidebar-foot { margin-top: auto; padding: 14px 12px 0; border-top: 1px solid rgba(255,255,255,.08); }
+.me { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: var(--radius-sm); cursor: pointer; transition: background var(--t); }
+.me:hover { background: rgba(255,255,255,.06); }
+.me-avatar {
+  width: 32px; height: 32px; border-radius: 8px;
+  background: var(--marker); color: var(--marker-ink);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 12px; flex-shrink: 0;
+  font-family: 'JetBrains Mono', monospace;
+}
+.me-info { flex: 1; min-width: 0; }
+.me-name { font-size: 13px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me-school { font-size: 11px; color: rgba(255,255,255,.4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.me .ic { color: rgba(255,255,255,.3); }
+
+/* ════════════════ MAIN ════════════════ */
+.main { margin-left: var(--sidebar-w); flex: 1; display: flex; flex-direction: column; min-height: 100vh; }
+
+/* ── topbar ── */
+.topbar {
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+  padding: 0 30px; height: 60px;
+  display: flex; align-items: center; gap: 14px;
+  position: sticky; top: 0; z-index: 50;
+}
+.greeting { font-size: 14px; color: var(--ink-faint); flex: 1; }
+.greeting strong { color: var(--ink); font-weight: 600; }
+.greeting .dot { color: var(--rule); margin: 0 6px; }
+.greeting .date { font-family: 'JetBrains Mono', monospace; font-size: 12px; }
+
+.search {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface); border: 1px solid var(--rule);
+  border-radius: var(--radius-sm); padding: 7px 12px; width: 252px;
+  font-size: 13px; color: var(--ink-faint); cursor: text;
+  transition: border-color var(--t);
+}
+.search:hover { border-color: var(--ink-faint); }
+.search .ic { color: var(--ink-faint); }
+
+.streak {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 500;
+  letter-spacing: .3px; color: var(--ink-soft);
+  border: 1px solid var(--rule); border-radius: 20px; padding: 5px 11px;
+  cursor: default;
+}
+.streak b { color: var(--ink); }
+.streak .pip { width: 7px; height: 7px; border-radius: 50%; background: var(--marker); box-shadow: 0 0 0 3px rgba(216,242,58,.3); }
+
+.iconbtn {
+  width: 34px; height: 34px; border-radius: var(--radius-sm);
+  border: 1px solid var(--rule); background: var(--surface);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; color: var(--ink-soft); position: relative;
+  transition: border-color var(--t), color var(--t);
+}
+.iconbtn:hover { border-color: var(--inkblue); color: var(--inkblue); }
+.iconbtn .dot { position: absolute; top: 6px; right: 7px; width: 6px; height: 6px; background: var(--stamp); border-radius: 50%; border: 1.5px solid var(--surface); }
+
+/* ── page tabs ── */
+.tabs { display: flex; gap: 2px; padding: 0 30px; background: var(--paper); border-bottom: 1px solid var(--rule); }
+.tab {
+  padding: 12px 14px; font-size: 13px; font-weight: 500; color: var(--ink-faint);
+  cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  transition: color var(--t), border-color var(--t); white-space: nowrap;
+}
+.tab:hover { color: var(--ink); }
+.tab.active { color: var(--ink); border-bottom-color: var(--ink); }
+
+/* ── page body ── */
+.body { padding: 26px 30px 48px; max-width: 1320px; }
+
+/* ════════════════ MASTHEAD / BRIEFING ════════════════ */
+.masthead {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  padding: 26px 30px 24px 34px;
+  margin-bottom: 22px;
+  position: relative;
+  overflow: hidden;
+}
+/* notebook margin rule */
+.masthead::before {
+  content: ''; position: absolute; left: 18px; top: 16px; bottom: 16px;
+  width: 1.5px; background: var(--stamp); opacity: .35;
+}
+.eyebrow {
+  display: flex; align-items: center; gap: 9px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 500; letter-spacing: 1.4px; text-transform: uppercase;
+  color: var(--inkblue); margin-bottom: 14px;
+}
+.eyebrow .nib { color: var(--inkblue); animation: nib 2.6s ease-in-out infinite; }
+.eyebrow .stamp-time { color: var(--ink-faint); letter-spacing: .8px; }
+@keyframes nib { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+.briefing {
+  font-family: 'Fraunces', serif;
+  font-optical-sizing: 60;
+  font-weight: 400;
+  font-size: 25px;
+  line-height: 1.5;
+  color: var(--ink);
+  max-width: 800px;
+  letter-spacing: -.2px;
+}
+
+.brief-actions { display: flex; gap: 9px; margin-top: 22px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 8px 15px; border-radius: var(--radius-sm);
+  font-family: 'Archivo', sans-serif; font-size: 13px; font-weight: 600;
+  cursor: pointer; border: 1px solid transparent; transition: all var(--t);
+}
+.btn:focus-visible { outline: 2px solid var(--inkblue); outline-offset: 2px; }
+.btn-primary { background: var(--inkblue); color: #fff; }
+.btn-primary:hover { background: var(--inkblue-dk); }
+.btn-ghost { background: transparent; color: var(--ink-soft); border-color: var(--rule); }
+.btn-ghost:hover { border-color: var(--ink-faint); color: var(--ink); }
+.btn .ic { width: 15px; height: 15px; }
+
+/* ════════════════ LEDGER STRIP ════════════════ */
+.ledger {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  background: var(--surface); border: 1px solid var(--rule);
+  border-radius: var(--radius-md); margin-bottom: 22px; overflow: hidden;
+}
+.ledger-cell { padding: 18px 22px; border-left: 1px solid var(--rule); }
+.ledger-cell:first-child { border-left: none; }
+.ledger-head { display: flex; align-items: center; gap: 8px; color: var(--ink-faint); margin-bottom: 12px; }
+.ledger-head .ic { width: 16px; height: 16px; }
+.ledger-name { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; }
+.ledger-num {
+  font-family: 'Fraunces', serif; font-optical-sizing: 144;
+  font-size: 38px; font-weight: 500; line-height: .9; letter-spacing: -1px;
+}
+.ledger-num.bad { color: var(--stamp); }
+.ledger-delta { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--ink-faint); margin-top: 10px; }
+.ledger-delta.good { color: var(--quill); }
+.ledger-delta.bad  { color: var(--stamp); }
+
+/* ════════════════ GRID + CARDS ════════════════ */
+.grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 22px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 22px; }
+
+.card { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; }
+.card-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 13px; border-bottom: 1px solid var(--rule); }
+.card-title { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; color: var(--ink); }
+.card-title .ic { color: var(--ink-soft); }
+.card-link {
+  font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 500;
+  color: var(--inkblue); cursor: pointer; text-decoration: none;
+  letter-spacing: .3px; border-bottom: 1px solid transparent; transition: border-color var(--t);
+}
+.card-link:hover { border-bottom-color: var(--inkblue); }
+
+/* ── work buckets ── */
+.bucket-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px; font-weight: 500; letter-spacing: 1.4px; text-transform: uppercase;
+  color: var(--ink-faint); padding: 13px 20px 5px;
+  display: flex; align-items: center; gap: 8px;
+}
+.bucket-label .tick { width: 6px; height: 6px; border-radius: 50%; }
+.bucket-label .tick.overdue { background: var(--stamp); }
+.bucket-label .tick.today   { background: var(--marker); }
+.bucket-label .tick.week    { background: var(--inkblue); }
+
+.work {
+  display: flex; align-items: flex-start; gap: 12px;
+  padding: 10px 20px 10px 17px; border-left: 3px solid transparent;
+  cursor: pointer; transition: background var(--t); position: relative;
+}
+.work:hover { background: var(--rule-soft); }
+.work.overdue { border-left-color: var(--stamp); }
+.work.today   { border-left-color: var(--marker); }
+.work.week    { border-left-color: var(--inkblue); }
+.work.done { opacity: .5; }
+
+.check {
+  width: 17px; height: 17px; border: 1.6px solid var(--rule); border-radius: 5px;
+  flex-shrink: 0; margin-top: 1px; display: flex; align-items: center; justify-content: center;
+  transition: border-color var(--t); color: transparent;
+}
+.work:hover .check { border-color: var(--inkblue); }
+.check.on { background: var(--quill); border-color: var(--quill); color: #fff; }
+.check .ic { width: 11px; height: 11px; stroke-width: 2.6; }
+
+.work-main { flex: 1; min-width: 0; }
+.work-title { font-size: 13.5px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.work-meta { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--ink-faint); margin-top: 3px; display: flex; gap: 9px; }
+.work-meta .course { color: var(--ink-soft); }
+.work-right { text-align: right; flex-shrink: 0; }
+.chip {
+  font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 500;
+  padding: 3px 9px; border-radius: 20px; display: inline-block; letter-spacing: .2px;
+}
+.chip.overdue { background: var(--stamp-bg); color: var(--stamp); }
+.chip.today   { background: var(--marker); color: var(--marker-ink); }
+.chip.week    { background: var(--inkblue-bg); color: var(--inkblue); }
+.work-pts { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--ink-faint); margin-top: 4px; }
+
+/* ── coach / concept gaps ── */
+.gap { display: flex; align-items: center; gap: 16px; padding: 13px 20px; border-bottom: 1px solid var(--rule-soft); cursor: pointer; transition: background var(--t); }
+.gap:hover { background: var(--rule-soft); }
+.gap:last-of-type { border-bottom: none; }
+.gap-main { flex: 1; min-width: 0; }
+.gap-name { font-size: 13.5px; font-weight: 500; color: var(--ink); margin-bottom: 4px; }
+.gap-courses { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--ink-faint); margin-bottom: 7px; }
+.track { background: var(--rule-soft); border-radius: 20px; height: 5px; overflow: hidden; }
+.fill { height: 100%; border-radius: 20px; }
+.fill.low  { background: var(--stamp); }
+.fill.mid  { background: var(--marker); }
+.fill.high { background: var(--quill); }
+.gap-pct { font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 700; min-width: 38px; text-align: right; }
+.gap-pct.low  { color: var(--stamp); }
+.gap-pct.mid  { color: var(--ink); }
+.gap-pct.high { color: var(--quill); }
+.card-foot { padding: 14px 20px; border-top: 1px solid var(--rule); }
+.btn-block { width: 100%; justify-content: center; }
+
+/* ── calendar ── */
+.cal { padding: 16px 20px; }
+.cal-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-bottom: 16px; }
+.cal-day { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 8px 2px 7px; border-radius: var(--radius-sm); cursor: pointer; transition: background var(--t); }
+.cal-day:hover { background: var(--rule-soft); }
+.cal-day.active { background: var(--ink); }
+.cal-dname { font-family: 'JetBrains Mono', monospace; font-size: 9px; font-weight: 500; text-transform: uppercase; color: var(--ink-faint); letter-spacing: .5px; }
+.cal-day.active .cal-dname { color: rgba(255,255,255,.6); }
+.cal-dnum { font-family: 'Fraunces', serif; font-size: 16px; font-weight: 500; color: var(--ink); }
+.cal-day.active .cal-dnum { color: #fff; }
+.cal-dots { display: flex; gap: 3px; height: 5px; }
+.cal-dot { width: 5px; height: 5px; border-radius: 50%; }
+
+.cal-events { display: flex; flex-direction: column; gap: 8px; }
+.event { display: flex; gap: 11px; padding: 10px 12px; border-radius: var(--radius-sm); cursor: pointer; transition: background var(--t); border-left: 3px solid; }
+.event.study    { background: var(--inkblue-bg); border-color: var(--inkblue); }
+.event.deadline { background: var(--stamp-bg);   border-color: var(--stamp); }
+.event.ai       { background: var(--quill-bg);   border-color: var(--quill); }
+.event:hover { filter: brightness(.98); }
+.event-time { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 500; color: var(--ink-soft); min-width: 44px; margin-top: 1px; }
+.event-title { font-size: 12.5px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.event-sub { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--ink-faint); margin-top: 3px; }
+.ai-tag {
+  font-family: 'JetBrains Mono', monospace; font-size: 8.5px; font-weight: 500; letter-spacing: .5px;
+  background: var(--marker); color: var(--marker-ink); border-radius: 4px; padding: 1px 5px;
+  display: inline-flex; align-items: center; gap: 3px;
+}
+.ai-tag .ic { width: 9px; height: 9px; stroke-width: 2; }
+
+/* ── goals & values ── */
+.why { margin: 14px 20px; padding: 15px 17px; background: var(--paper); border: 1px solid var(--rule); border-radius: var(--radius-sm); position: relative; }
+.why::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--marker); }
+.why-label { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 500; letter-spacing: 1.4px; text-transform: uppercase; color: var(--inkblue); margin-bottom: 7px; }
+.why-text { font-family: 'Fraunces', serif; font-style: italic; font-size: 16px; line-height: 1.45; color: var(--ink); }
+
+.goal { padding: 14px 20px; border-bottom: 1px solid var(--rule-soft); cursor: pointer; transition: background var(--t); }
+.goal:last-of-type { border-bottom: none; }
+.goal:hover { background: var(--rule-soft); }
+.goal-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
+.goal-text { font-size: 13px; font-weight: 500; color: var(--ink); line-height: 1.4; }
+.goal-idx { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 500; color: var(--ink-faint); flex-shrink: 0; }
+.goal-bar { background: var(--rule-soft); border-radius: 20px; height: 4px; overflow: hidden; }
+.goal-fill { height: 100%; border-radius: 20px; background: var(--inkblue); }
+.goal-meta { display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--ink-faint); margin-top: 6px; }
+
+/* ── inbox / triage ── */
+.mail { display: flex; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--rule-soft); cursor: pointer; transition: background var(--t); }
+.mail:last-of-type { border-bottom: none; }
+.mail:hover { background: var(--rule-soft); }
+.mail-av { width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; color: #fff; flex-shrink: 0; margin-top: 1px; }
+.mail-main { flex: 1; min-width: 0; }
+.mail-from { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.mail-subj { font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.mail-prev { font-size: 11.5px; color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.mail-right { text-align: right; flex-shrink: 0; }
+.mail-time { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--ink-faint); }
+.mail-unread { width: 7px; height: 7px; background: var(--inkblue); border-radius: 50%; margin: 6px 0 0 auto; }
+
+/* ── alerts ── */
+.alert { display: flex; gap: 12px; padding: 13px 20px; border-bottom: 1px solid var(--rule-soft); }
+.alert:last-of-type { border-bottom: none; }
+.alert-ic { width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.alert-ic.blue { background: var(--inkblue-bg); color: var(--inkblue); }
+.alert-ic.red  { background: var(--stamp-bg);   color: var(--stamp); }
+.alert-main { flex: 1; }
+.alert-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.alert-body { font-size: 12px; color: var(--ink-soft); margin-top: 3px; line-height: 1.45; }
+.alert-x { color: var(--ink-faint); cursor: pointer; flex-shrink: 0; transition: color var(--t); line-height: 1; }
+.alert-x:hover { color: var(--stamp); }
+
+/* ── skills ── */
+.skills { display: flex; flex-wrap: wrap; gap: 7px; padding: 16px 20px; }
+.skill {
+  font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 500;
+  padding: 5px 10px; border-radius: 6px; background: var(--paper);
+  border: 1px solid var(--rule); color: var(--ink-soft); cursor: pointer;
+  transition: all var(--t); display: inline-flex; align-items: center; gap: 5px;
+}
+.skill:hover { border-color: var(--inkblue); color: var(--inkblue); }
+.skill .ic { width: 12px; height: 12px; }
+.skill.strong { border-color: var(--quill); color: var(--quill); background: var(--quill-bg); }
+.skill.weak   { border-color: var(--stamp); color: var(--stamp); background: var(--stamp-bg); }
+
+/* ── scrollbar ── */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 10px; }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-faint); }
+
+/* ── responsive ── */
+@media (max-width: 1080px) { .grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .sidebar { display: none; }
+  .main { margin-left: 0; }
+  .ledger { grid-template-columns: 1fr; }
+  .ledger-cell { border-left: none; border-top: 1px solid var(--rule); }
+  .ledger-cell:first-child { border-top: none; }
+  .search { display: none; }
+  .body { padding: 20px 18px 40px; }
+  .topbar, .tabs { padding-inline: 18px; }
+  .briefing { font-size: 21px; }
+}
+
+/* ── a11y: respect reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  mark.hl { background-size: 100% 52%; }
+}
+</style>
+</head>
+<body>
+
+<!-- ═══════════════ SIDEBAR ═══════════════ -->
+<nav class="sidebar">
+  <div class="brand">
+    <span class="brand-name">Dio</span>
+    <span class="brand-tag">study&nbsp;OS</span>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Today</div>
+    <a class="nav-item active" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      Dashboard
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="16" y1="2" x2="16" y2="5"/></svg>
+      Calendar <span class="nav-count">3</span>
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+      Inbox <span class="nav-count">5</span>
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      Alerts <span class="nav-count alert">2</span>
+    </a>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Academics</div>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      Courses
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.1 14c.18-.98.65-1.74 1.4-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5.76.76 1.23 1.52 1.4 2.5"/></svg>
+      Coach <span class="nav-count cite">4 weak</span>
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14l2 2 4-4"/></svg>
+      Assignments
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="9"/><line x1="18" y1="20" x2="18" y2="4"/></svg>
+      Skills Map
+    </a>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Growth</div>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+      Goals &amp; Values
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><line x1="10" y1="12" x2="14" y2="12"/></svg>
+      Portfolio
+    </a>
+    <a class="nav-item" href="#">
+      <svg class="ic" viewBox="0 0 24 24"><line x1="3" y1="22" x2="21" y2="22"/><path d="M6 22V8l6-4 6 4v14"/><line x1="10" y1="22" x2="10" y2="15"/><line x1="14" y1="22" x2="14" y2="15"/></svg>
+      Campus <span class="phase">PHASE 2</span>
+    </a>
+  </div>
+
+  <div class="sidebar-foot">
+    <div class="me">
+      <div class="me-avatar">MK</div>
+      <div class="me-info">
+        <div class="me-name">Maya Krishnamurthy</div>
+        <div class="me-school">University of Tampa</div>
+      </div>
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+    </div>
+  </div>
+</nav>
+
+<!-- ═══════════════ MAIN ═══════════════ -->
+<div class="main">
+
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="greeting">
+      Good morning, <strong>Maya</strong><span class="dot">·</span><span class="date">Tue, Jun 16</span>
+    </div>
+    <label class="search">
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      Search assignments, emails, concepts
+    </label>
+    <div class="streak"><span class="pip"></span>14<b>-day</b>&nbsp;streak</div>
+    <button class="iconbtn" aria-label="Notifications">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      <span class="dot"></span>
+    </button>
+    <button class="iconbtn" aria-label="Settings">
+      <svg class="ic" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+    </button>
+  </header>
+
+  <!-- PAGE TABS -->
+  <nav class="tabs">
+    <div class="tab active">Overview</div>
+    <div class="tab">My Courses</div>
+    <div class="tab">Study Blocks</div>
+    <div class="tab">Skills &amp; Concepts</div>
+    <div class="tab">Syllabus</div>
+    <div class="tab">Portfolio</div>
+  </nav>
+
+  <!-- PAGE BODY -->
+  <div class="body">
+
+    <!-- ── MASTHEAD / BRIEFING ── -->
+    <section class="masthead">
+      <div class="eyebrow">
+        <svg class="ic ic-sm nib" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M12 3l1.8 5.4L19.5 10l-5.7 1.6L12 17l-1.8-5.4L4.5 10l5.7-1.6L12 3z"/></svg>
+        Dio read your day<span class="stamp-time">· 6:58 AM</span>
+      </div>
+      <p class="briefing">
+        You have <mark class="hl stamp" style="animation-delay:.15s">two assignments overdue</mark> — the Data Structures problem set carries the most points, so start there. Your weakest concept this week is <mark class="hl" style="animation-delay:.45s">Dynamic Programming</mark>, which shows up across three courses; I've prepped a focused Coach session. I also held <mark class="hl" style="animation-delay:.75s">7&nbsp;PM tonight</mark> for Linear Algebra exam review.
+      </p>
+      <div class="brief-actions">
+        <button class="btn btn-primary">Show me what to do first <span aria-hidden="true">→</span></button>
+        <button class="btn btn-ghost">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          Full briefing
+        </button>
+        <button class="btn btn-ghost">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
+          Refresh
+        </button>
+      </div>
+    </section>
+
+    <!-- ── LEDGER STRIP ── -->
+    <section class="ledger">
+      <div class="ledger-cell">
+        <div class="ledger-head">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 13l2 2 4-4"/></svg>
+          <span class="ledger-name">Open</span>
+        </div>
+        <div class="ledger-num">11</div>
+        <div class="ledger-delta bad">+3 added since yesterday</div>
+      </div>
+      <div class="ledger-cell">
+        <div class="ledger-head">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12" y2="17"/></svg>
+          <span class="ledger-name">Overdue</span>
+        </div>
+        <div class="ledger-num bad">2</div>
+        <div class="ledger-delta bad">Needs attention today</div>
+      </div>
+      <div class="ledger-cell">
+        <div class="ledger-head">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M22 11.1V12a10 10 0 1 1-5.9-9.1"/><path d="M22 4 12 14.01l-3-3"/></svg>
+          <span class="ledger-name">Done this week</span>
+        </div>
+        <div class="ledger-num">8</div>
+        <div class="ledger-delta good">Up from 5 last week</div>
+      </div>
+    </section>
+
+    <!-- ── MAIN GRID ── -->
+    <div class="grid">
+
+      <!-- LEFT -->
+      <div class="col">
+
+        <!-- WORK QUEUE -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M9 11H3v10h6V11z"/><path d="M21 3h-6v18h6V3z"/><path d="M15 7H9v14h6"/></svg>
+              This week's work
+            </div>
+            <a class="card-link">VIEW ALL →</a>
+          </div>
+
+          <div class="bucket-label"><span class="tick overdue"></span> Overdue</div>
+          <div class="work overdue">
+            <div class="check"></div>
+            <div class="work-main">
+              <div class="work-title">Problem Set 4 — Recurrence Relations</div>
+              <div class="work-meta"><span class="course">Data Structures</span><span>Canvas</span></div>
+            </div>
+            <div class="work-right"><span class="chip overdue">3 DAYS LATE</span><div class="work-pts">120 pts</div></div>
+          </div>
+          <div class="work overdue">
+            <div class="check"></div>
+            <div class="work-main">
+              <div class="work-title">Reading Response — Ch. 7 Market Structures</div>
+              <div class="work-meta"><span class="course">Microeconomics</span><span>Brightspace</span></div>
+            </div>
+            <div class="work-right"><span class="chip overdue">1 DAY LATE</span><div class="work-pts">30 pts</div></div>
+          </div>
+
+          <div class="bucket-label"><span class="tick today"></span> Due today</div>
+          <div class="work today">
+            <div class="check"></div>
+            <div class="work-main">
+              <div class="work-title">Linear Algebra — Review Quiz (Ch. 4–6)</div>
+              <div class="work-meta"><span class="course">Linear Algebra</span><span>Canvas</span></div>
+            </div>
+            <div class="work-right"><span class="chip today">11:59 PM</span><div class="work-pts">50 pts</div></div>
+          </div>
+          <div class="work today">
+            <div class="check"></div>
+            <div class="work-main">
+              <div class="work-title">Lab Report #3 — Spectrophotometry</div>
+              <div class="work-meta"><span class="course">Chemistry II</span><span>Webcourses</span></div>
+            </div>
+            <div class="work-right"><span class="chip today">5:00 PM</span><div class="work-pts">75 pts</div></div>
+          </div>
+
+          <div class="bucket-label"><span class="tick week"></span> This week</div>
+          <div class="work week">
+            <div class="check"></div>
+            <div class="work-main">
+              <div class="work-title">Essay Draft — Supply Chain Disruption</div>
+              <div class="work-meta"><span class="course">Microeconomics</span><span>Brightspace</span></div>
+            </div>
+            <div class="work-right"><span class="chip week">THU 11:59 PM</span><div class="work-pts">150 pts</div></div>
+          </div>
+          <div class="work week done">
+            <div class="check on"><svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
+            <div class="work-main">
+              <div class="work-title">Intro to DP — Programming Assignment 5</div>
+              <div class="work-meta"><span class="course">Data Structures</span><span>Canvas</span></div>
+            </div>
+            <div class="work-right"><span class="chip week">WED</span><div class="work-pts">100 pts</div></div>
+          </div>
+          <div class="work week">
+            <div class="check"></div>
+            <div class="work-main">
+              <div class="work-title">Midterm Study Prep — Eigenvalues Focus</div>
+              <div class="work-meta"><span class="course">Linear Algebra</span><span>Auto-scheduled</span></div>
+            </div>
+            <div class="work-right"><span class="chip week">FRI 9:00 AM</span><div class="work-pts">by Dio</div></div>
+          </div>
+        </section>
+
+        <!-- INBOX TRIAGE -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+              Inbox — triaged
+            </div>
+            <a class="card-link">VIEW ALL →</a>
+          </div>
+          <div class="mail">
+            <div class="mail-av" style="background:var(--inkblue);">RL</div>
+            <div class="mail-main">
+              <div class="mail-from">Dr. Rebecca Lin</div>
+              <div class="mail-subj">Extension request for Problem Set 4</div>
+              <div class="mail-prev">Hi Maya, given the circumstances I'm happy to grant a 48-hour…</div>
+            </div>
+            <div class="mail-right"><div class="mail-time">9:12 AM</div><div class="mail-unread"></div></div>
+          </div>
+          <div class="mail">
+            <div class="mail-av" style="background:var(--quill);">FA</div>
+            <div class="mail-main">
+              <div class="mail-from">Financial Aid Office</div>
+              <div class="mail-subj">Action required: Spring 2026 FAFSA verification</div>
+              <div class="mail-prev">Please upload your parents' 1040 by June 28 to avoid a hold…</div>
+            </div>
+            <div class="mail-right"><div class="mail-time">Yesterday</div><div class="mail-unread"></div></div>
+          </div>
+          <div class="mail">
+            <div class="mail-av" style="background:var(--stamp);">PT</div>
+            <div class="mail-main">
+              <div class="mail-from">Prof. Torres — Microecon</div>
+              <div class="mail-subj">Essay rubric updated — read before submitting</div>
+              <div class="mail-prev">I've clarified the citation format and added a sources rule…</div>
+            </div>
+            <div class="mail-right"><div class="mail-time">Mon</div></div>
+          </div>
+        </section>
+
+      </div>
+
+      <!-- RIGHT -->
+      <div class="col">
+
+        <!-- COACH -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.1 14c.18-.98.65-1.74 1.4-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5.76.76 1.23 1.52 1.4 2.5"/></svg>
+              Coach — concept gaps
+            </div>
+            <a class="card-link">FULL SESSION →</a>
+          </div>
+          <div class="gap">
+            <div class="gap-main">
+              <div class="gap-name">Dynamic Programming</div>
+              <div class="gap-courses">Data Structures · Algorithms · Discrete Math</div>
+              <div class="track"><div class="fill low" style="width:42%"></div></div>
+            </div>
+            <div class="gap-pct low">42%</div>
+          </div>
+          <div class="gap">
+            <div class="gap-main">
+              <div class="gap-name">Eigenvalues &amp; Eigenvectors</div>
+              <div class="gap-courses">Linear Algebra</div>
+              <div class="track"><div class="fill mid" style="width:58%"></div></div>
+            </div>
+            <div class="gap-pct mid">58%</div>
+          </div>
+          <div class="gap">
+            <div class="gap-main">
+              <div class="gap-name">Price Elasticity</div>
+              <div class="gap-courses">Microeconomics</div>
+              <div class="track"><div class="fill mid" style="width:63%"></div></div>
+            </div>
+            <div class="gap-pct mid">63%</div>
+          </div>
+          <div class="gap">
+            <div class="gap-main">
+              <div class="gap-name">Spectroscopy Principles</div>
+              <div class="gap-courses">Chemistry II</div>
+              <div class="track"><div class="fill high" style="width:71%"></div></div>
+            </div>
+            <div class="gap-pct high">71%</div>
+          </div>
+          <div class="card-foot">
+            <button class="btn btn-primary btn-block">Start a Coach session on Dynamic Programming</button>
+          </div>
+        </section>
+
+        <!-- CALENDAR -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="16" y1="2" x2="16" y2="5"/></svg>
+              This week
+            </div>
+            <a class="card-link">MONTH VIEW →</a>
+          </div>
+          <div class="cal">
+            <div class="cal-week">
+              <div class="cal-day"><span class="cal-dname">Sun</span><span class="cal-dnum">15</span><span class="cal-dots"></span></div>
+              <div class="cal-day active"><span class="cal-dname">Mon</span><span class="cal-dnum">16</span><span class="cal-dots"><span class="cal-dot" style="background:var(--stamp)"></span><span class="cal-dot" style="background:var(--inkblue)"></span></span></div>
+              <div class="cal-day"><span class="cal-dname">Tue</span><span class="cal-dnum">17</span><span class="cal-dots"><span class="cal-dot" style="background:var(--marker)"></span></span></div>
+              <div class="cal-day"><span class="cal-dname">Wed</span><span class="cal-dnum">18</span><span class="cal-dots"><span class="cal-dot" style="background:var(--inkblue)"></span></span></div>
+              <div class="cal-day"><span class="cal-dname">Thu</span><span class="cal-dnum">19</span><span class="cal-dots"><span class="cal-dot" style="background:var(--marker)"></span><span class="cal-dot" style="background:var(--quill)"></span></span></div>
+              <div class="cal-day"><span class="cal-dname">Fri</span><span class="cal-dnum">20</span><span class="cal-dots"><span class="cal-dot" style="background:var(--inkblue)"></span></span></div>
+              <div class="cal-day"><span class="cal-dname">Sat</span><span class="cal-dnum">21</span><span class="cal-dots"></span></div>
+            </div>
+            <div class="cal-events">
+              <div class="event study">
+                <div class="event-time">7:00 PM</div>
+                <div>
+                  <div class="event-title">Linear Algebra review <span class="ai-tag"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.8 5.4L19.5 10l-5.7 1.6L12 17l-1.8-5.4L4.5 10l5.7-1.6L12 3z"/></svg>HELD BY DIO</span></div>
+                  <div class="event-sub">90 min · exam prep · eigenvalues focus</div>
+                </div>
+              </div>
+              <div class="event deadline">
+                <div class="event-time">11:59 PM</div>
+                <div>
+                  <div class="event-title">Linear Algebra quiz due</div>
+                  <div class="event-sub">50 pts · Canvas</div>
+                </div>
+              </div>
+              <div class="event ai">
+                <div class="event-time">5:00 PM</div>
+                <div>
+                  <div class="event-title">Lab report deadline <span class="ai-tag"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.8 5.4L19.5 10l-5.7 1.6L12 17l-1.8-5.4L4.5 10l5.7-1.6L12 3z"/></svg>FOUND BY DIO</span></div>
+                  <div class="event-sub">Chem II · 75 pts · Webcourses</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- GOALS & VALUES -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+              Goals &amp; values
+            </div>
+            <a class="card-link">EDIT →</a>
+          </div>
+          <div class="why">
+            <div class="why-label">My why</div>
+            <div class="why-text">"To build technology that gives people agency over their own lives."</div>
+          </div>
+          <div class="goal">
+            <div class="goal-top"><div class="goal-text">Master foundational algorithms well enough to ace technical interviews</div><div class="goal-idx">01</div></div>
+            <div class="goal-bar"><div class="goal-fill" style="width:55%"></div></div>
+            <div class="goal-meta"><span>4 concepts aligned</span><span>55% coursework overlap</span></div>
+          </div>
+          <div class="goal">
+            <div class="goal-top"><div class="goal-text">Understand economics well enough to read policy with confidence</div><div class="goal-idx">02</div></div>
+            <div class="goal-bar"><div class="goal-fill" style="width:38%"></div></div>
+            <div class="goal-meta"><span>2 concepts aligned</span><span>38% coursework overlap</span></div>
+          </div>
+          <div class="goal">
+            <div class="goal-top"><div class="goal-text">Finish the semester with GPA ≥ 3.7</div><div class="goal-idx">03</div></div>
+            <div class="goal-bar"><div class="goal-fill" style="width:72%"></div></div>
+            <div class="goal-meta"><span>Current GPA: 3.6</span><span>Trend: improving</span></div>
+          </div>
+        </section>
+
+        <!-- ALERTS -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+              Alerts
+            </div>
+            <a class="card-link">DISMISS ALL</a>
+          </div>
+          <div class="alert">
+            <div class="alert-ic blue">
+              <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            </div>
+            <div class="alert-main">
+              <div class="alert-title">Extension granted — reply by tonight</div>
+              <div class="alert-body">Dr. Lin offered 48 hours on Problem Set 4. Reply to confirm before 9 PM.</div>
+            </div>
+            <div class="alert-x">×</div>
+          </div>
+          <div class="alert">
+            <div class="alert-ic red">
+              <svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            </div>
+            <div class="alert-main">
+              <div class="alert-title">Financial aid deadline in 12 days</div>
+              <div class="alert-body">FAFSA verification needs your parents' 1040 uploaded by June 28.</div>
+            </div>
+            <div class="alert-x">×</div>
+          </div>
+        </section>
+
+        <!-- SKILLS -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <svg class="ic" viewBox="0 0 24 24"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="9"/><line x1="18" y1="20" x2="18" y2="4"/></svg>
+              Skills snapshot
+            </div>
+            <a class="card-link">FULL MAP →</a>
+          </div>
+          <div class="skills">
+            <span class="skill strong">Graph Algorithms <svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <span class="skill strong">Big-O Analysis <svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <span class="skill">Linear Systems</span>
+            <span class="skill">Recursion</span>
+            <span class="skill weak">Dynamic Programming</span>
+            <span class="skill weak">Eigenvalues</span>
+            <span class="skill">Supply &amp; Demand</span>
+            <span class="skill weak">Price Elasticity</span>
+            <span class="skill strong">Molarity <svg class="ic" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
+            <span class="skill">Spectroscopy</span>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+  </div>
+</div>
+
+</body>
+</html>
