@@ -718,6 +718,91 @@ async def inbox_page(request: Request, tier: str = "all"):
     return response
 
 
+@app.get("/alerts", response_class=HTMLResponse)
+async def alerts_page(request: Request, level: str = "all"):
+    """Server-rendered alerts in the notebook design system (sibling of /overview,
+    /calendar, /inbox), built from the real :StudentAlert spine via
+    alerts.load_alerts(). Honest empty state when the alert engine hasn't fired.
+
+    ``level`` filters by priority: all | critical | high | normal | low."""
+    from datetime import datetime
+
+    ctx = await _notebook_page_context(request)
+    if isinstance(ctx, RedirectResponse):
+        return ctx
+
+    from app.api.alerts import load_alerts
+    try:
+        all_alerts = load_alerts(ctx["email"], status=None, limit=200)
+    except Exception:
+        all_alerts = []
+
+    PRIORITIES = ("critical", "high", "normal", "low")
+
+    def _prio(a):
+        p = (a.get("priority") or "normal").lower()
+        return p if p in PRIORITIES else "normal"
+
+    counts = {p: sum(1 for a in all_alerts if _prio(a) == p) for p in PRIORITIES}
+    level = level if level in ("all",) + PRIORITIES else "all"
+    shown = all_alerts if level == "all" else [a for a in all_alerts if _prio(a) == level]
+
+    def _when(iso):
+        if not iso:
+            return ""
+        try:
+            dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        except Exception:
+            return str(iso)[:16]
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        now = datetime.now()
+        delta = now - dt
+        if delta.days <= 0 and now.date() == dt.date():
+            mins = max(0, int(delta.total_seconds() // 60))
+            if mins < 60:
+                return "just now" if mins < 1 else f"{mins}m ago"
+            return f"{mins // 60}h ago"
+        if delta.days < 7:
+            return dt.strftime("%a")
+        return dt.strftime("%b %-d")
+
+    rows = []
+    for a in shown:
+        src = ""
+        if a.get("email_from") or a.get("email_subject"):
+            who = (a.get("email_from") or "").split("<")[0].strip().strip('"')
+            src = (who or a.get("email_subject") or "").strip()
+        rows.append({
+            "title": a.get("title") or "Alert",
+            "body": (a.get("body") or "").strip(),
+            "priority": _prio(a),
+            "type": (a.get("type") or a.get("entity_type") or "").replace("_", " ").strip(),
+            "when": _when(a.get("created_at")),
+            "is_new": (a.get("status") or "").lower() == "new",
+            "source": src,
+        })
+
+    response = templates.TemplateResponse(
+        "alerts.html",
+        {
+            **{k: v for k, v in ctx.items() if k != "email"},
+            "alerts": rows,
+            "level": level,
+            "total_count": len(all_alerts),
+            "new_count": sum(1 for a in all_alerts if (a.get("status") or "").lower() == "new"),
+            "critical_count": counts["critical"],
+            "high_count": counts["high"],
+            "normal_count": counts["normal"],
+            "low_count": counts["low"],
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
 @app.get("/calendar", response_class=HTMLResponse)
 async def calendar_page(request: Request, offset: int = 0):
     """Weekly calendar in the notebook design system (same look as /overview),

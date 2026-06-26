@@ -13,10 +13,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("/alerts")
-async def list_alerts(request: Request, status: str | None = None, limit: int = 20):
-    """Get alerts for the current student, newest first."""
-    email = get_session_email(request)
+def load_alerts(email: str, status: str | None = None, limit: int = 20) -> list[dict]:
+    """Alerts for a student, priority-then-recency ordered — the single source of
+    truth shared by the JSON ``/alerts`` endpoint and the server-rendered
+    ``/alerts`` page. ``status=None`` defaults to active (new+seen). Empty is a
+    valid, honest result (the alert engine populates :StudentAlert post-sync)."""
     graph = get_student_graph(email)
 
     where = "WHERE a.student_email = $email"
@@ -73,6 +74,12 @@ async def list_alerts(request: Request, status: str | None = None, limit: int = 
             alert["gmail_id"] = gmail_id
         alerts.append(alert)
     return alerts
+
+
+@router.get("/alerts")
+async def list_alerts(request: Request, status: str | None = None, limit: int = 20):
+    """Get alerts for the current student, newest first."""
+    return load_alerts(get_session_email(request), status=status, limit=limit)
 
 
 @router.get("/alerts/count")
