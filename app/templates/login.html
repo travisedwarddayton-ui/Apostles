@@ -1,16 +1,99 @@
-{% extends "base.html" %}
-{% block title %}Dio — Sign In{% endblock %}
-{% block body_class %}login-body{% endblock %}
-
-{% block chrome %}{% endblock %}
-{% block main_class %}login-main{% endblock %}
-
-{% block content %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#283C7A" />
+<title>Dio — Sign In</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+:root{
+  --ink:#16181D; --ink-soft:#3C4049; --ink-faint:#7C808C;
+  --paper:#FBFAF6; --surface:#FFFFFF; --rule:#E7E4DA; --rule-soft:#F1EFE7;
+  --inkblue:#283C7A; --inkblue-dk:#1C2C5E; --inkblue-bg:#ECEEF6;
+  --stamp:#C0412B; --stamp-bg:#F8ECE8; --quill:#3F7A4E; --quill-bg:#EAF3EC;
+  --radius-sm:7px; --radius-md:11px; --t:150ms cubic-bezier(.2,.6,.2,1);
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'Archivo',system-ui,sans-serif;background:var(--paper);color:var(--ink);min-height:100vh;
+  display:flex;align-items:center;justify-content:center;padding:24px;
+  background-image:linear-gradient(var(--rule-soft) 1px,transparent 1px);background-size:100% 30px;}
+.login-scene{width:100%;max-width:430px;}
+.login-card{background:var(--surface);border:1px solid var(--rule);border-radius:var(--radius-md);
+  padding:38px 34px 26px;box-shadow:0 1px 0 var(--rule),0 18px 40px -28px rgba(22,24,29,.4);position:relative;}
+.login-card::before{content:"DIO · STUDY OS";position:absolute;top:14px;left:34px;font-family:'JetBrains Mono',monospace;
+  font-size:8.5px;letter-spacing:2px;color:var(--ink-faint);}
+.login-brand{text-align:center;margin:14px 0 22px;}
+.brand-mark{font-family:'Fraunces',serif;font-optical-sizing:144;font-size:46px;font-weight:600;letter-spacing:-1px;
+  color:var(--ink);line-height:1;}
+.brand-tagline{font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.4px;color:var(--ink-faint);margin-top:9px;}
+/* step indicator */
+.steps{display:flex;align-items:center;justify-content:center;gap:0;margin-bottom:26px;}
+.step{width:26px;height:26px;border-radius:50%;border:1px solid var(--rule);background:var(--surface);
+  display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;
+  color:var(--ink-faint);transition:var(--t);flex:0 0 auto;}
+.step.active{border-color:var(--inkblue);background:var(--inkblue);color:#fff;}
+.step.done{border-color:var(--quill);background:var(--quill);color:#fff;}
+.step-line{width:34px;height:1px;background:var(--rule);}
+/* panels */
+.step-panel{display:none;}
+.step-panel.active{display:block;animation:fade .25s ease;}
+@keyframes fade{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:none;}}
+.step-panel h2{font-family:'Fraunces',serif;font-size:20px;font-weight:600;color:var(--ink);margin-bottom:6px;letter-spacing:-.2px;}
+.step-sub{font-size:12.5px;color:var(--ink-faint);margin-bottom:14px;line-height:1.4;}
+/* fields */
+.field{position:relative;margin-bottom:16px;}
+.input{width:100%;height:46px;padding:0 14px;border:1px solid var(--rule);border-radius:var(--radius-sm);background:var(--surface);
+  font-family:'Archivo',sans-serif;font-size:14px;color:var(--ink);transition:border-color var(--t),box-shadow var(--t);}
+.input::placeholder{color:var(--ink-faint);}
+.input:focus{outline:none;border-color:var(--inkblue);box-shadow:0 0 0 3px var(--inkblue-bg);}
+/* dropdown */
+.uni-dropdown{display:none;position:absolute;top:50px;left:0;right:0;z-index:30;max-height:248px;overflow-y:auto;
+  background:var(--surface);border:1px solid var(--rule);border-radius:var(--radius-sm);box-shadow:0 16px 36px -20px rgba(22,24,29,.45);}
+.uni-dropdown.open{display:block;}
+.uni-option{display:flex;flex-direction:column;gap:2px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--rule-soft);transition:background var(--t);}
+.uni-option:last-child{border-bottom:0;}
+.uni-option:hover{background:var(--paper);}
+.uni-option strong{font-size:13px;font-weight:600;color:var(--ink);}
+.uni-option span{font-family:'JetBrains Mono',monospace;font-size:10px;color:var(--ink-faint);}
+.uni-custom strong{color:var(--inkblue);}
+.uni-empty{color:var(--ink-faint);cursor:default;font-size:12.5px;}
+.uni-empty:hover{background:transparent;}
+/* buttons */
+.btn-next,.btn-back{height:46px;border-radius:var(--radius-sm);font-family:'Archivo',sans-serif;font-size:13.5px;font-weight:600;
+  cursor:pointer;transition:var(--t);display:inline-flex;align-items:center;justify-content:center;gap:8px;}
+.btn-next{width:100%;border:1px solid var(--inkblue);background:var(--inkblue);color:#fff;letter-spacing:.2px;}
+.btn-next:hover:not(:disabled){background:var(--inkblue-dk);border-color:var(--inkblue-dk);}
+.btn-next:disabled{opacity:.45;cursor:not-allowed;}
+.btn-back{flex:0 0 auto;padding:0 18px;border:1px solid var(--rule);background:var(--surface);color:var(--ink-soft);}
+.btn-back:hover{border-color:var(--ink-faint);}
+.step-nav{display:flex;gap:10px;}
+.step-nav .btn-next{flex:1;}
+/* spinner */
+.btn-spinner{width:16px;height:16px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;}
+@keyframes spin{to{transform:rotate(360deg);}}
+/* error */
+.login-error{color:var(--stamp);background:var(--stamp-bg);font-size:12px;line-height:1.4;border-radius:var(--radius-sm);
+  margin-bottom:12px;padding:0;min-height:0;transition:padding var(--t);}
+.login-error:not(:empty){padding:9px 12px;}
+/* mfa + done */
+.mfa-prompt{display:flex;justify-content:center;margin-bottom:16px;}
+.mfa-shield{width:46px;height:46px;border-radius:50%;border:2px solid var(--inkblue);background:var(--inkblue-bg);position:relative;}
+.mfa-shield::after{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;border-radius:50%;background:var(--inkblue);animation:pulse 1.6s ease-in-out infinite;}
+.done-anim{position:relative;width:56px;height:56px;margin:6px auto 18px;}
+.pulse-ring{position:absolute;inset:0;border-radius:50%;border:2px solid var(--quill);animation:ring 1.6s ease-out infinite;}
+.pulse-dot{position:absolute;inset:0;margin:auto;width:16px;height:16px;border-radius:50%;background:var(--quill);}
+@keyframes pulse{0%,100%{opacity:.35;transform:scale(.85);}50%{opacity:1;transform:scale(1);}}
+@keyframes ring{0%{opacity:.8;transform:scale(.6);}100%{opacity:0;transform:scale(1.25);}}
+/* footer */
+.login-footer{text-align:center;font-family:'JetBrains Mono',monospace;font-size:9.5px;line-height:1.7;color:var(--ink-faint);
+  margin-top:22px;padding-top:16px;border-top:1px solid var(--rule-soft);}
+</style>
+</head>
+<body class="login-body">
 <div class="login-scene">
-    <!-- Floating orbs (background decoration) -->
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
-    <div class="orb orb-3"></div>
 
     <div class="login-card">
         <div class="login-brand">
@@ -144,10 +227,8 @@
         </p>
     </div>
 </div>
-{% endblock %}
-
-{% block scripts %}
 <script>
+
 // --- University data ---
 const UNIVERSITIES = [
     { name: 'Heritage University', domain: 'heritage.edu', portal: 'https://portal.heritage.edu', credLabel: 'Username', credHint: 'Your Heritage portal username' },
@@ -469,5 +550,7 @@ async function doConfirm() {
 
 // Init
 renderUniList('');
+
 </script>
-{% endblock %}
+</body>
+</html>
