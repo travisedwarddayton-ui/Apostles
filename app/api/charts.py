@@ -78,8 +78,10 @@ async def create_chart(body: ChartRequest):
     x = body.x_field or df.columns[0]
     y = body.y_field or (df.columns[1] if len(df.columns) > 1 else df.columns[0])
 
-    colors = px.colors.qualitative.Set2
-    template = "plotly_dark"
+    # Dio Notebook palette — ink/stamp/quill/amber on paper (matches the app theme)
+    colors = ["#283C7A", "#C0412B", "#3F7A4E", "#B08A3E", "#7C808C",
+              "#1C2C5E", "#A9572B", "#5A6E2E"]
+    template = "plotly_white"
 
     try:
         if body.chart_type == "bar":
@@ -102,10 +104,10 @@ async def create_chart(body: ChartRequest):
                              color_discrete_sequence=colors, template=template)
         elif body.chart_type == "table":
             fig = go.Figure(data=[go.Table(
-                header=dict(values=list(df.columns), fill_color="#2a2a3d",
-                            font=dict(color="white", size=13), align="left"),
-                cells=dict(values=[df[c] for c in df.columns], fill_color="#1e1e2e",
-                           font=dict(color="#e0e0e0", size=12), align="left"),
+                header=dict(values=list(df.columns), fill_color="#F1EFE7",
+                            font=dict(color="#16181D", size=13), align="left"),
+                cells=dict(values=[df[c] for c in df.columns], fill_color="#FFFFFF",
+                           font=dict(color="#3C4049", size=12), align="left"),
             )])
             fig.update_layout(title=body.title, template=template)
         else:
@@ -116,9 +118,9 @@ async def create_chart(body: ChartRequest):
 
     # Style
     fig.update_layout(
-        paper_bgcolor="#1e1e2e",
-        plot_bgcolor="#2a2a3d",
-        font=dict(family="Inter, sans-serif", color="#e0e0e0"),
+        paper_bgcolor="#FBFAF6",
+        plot_bgcolor="#FFFFFF",
+        font=dict(family="Archivo, sans-serif", color="#16181D"),
         margin=dict(l=40, r=40, t=60, b=40),
         **(body.layout or {}),
     )

@@ -149,7 +149,7 @@ async def get_courses(request: Request):
         courses.append({
             "lms_id": row[0], "title": row[1], "code": row[2],
             "term": row[3], "instructor": row[4],
-            "color": row[6] or "#4A90D9", "lms_url": row[7],
+            "color": row[6] or "#283C7A", "lms_url": row[7],
             "credits": row[8], "description": row[9],
             "last_crawled_at": last_crawled,
             "crawl_status": row[10],
@@ -241,7 +241,7 @@ async def workbench_courses(request: Request):
             "code": row[2],
             "term": row[3],
             "instructor": row[4],
-            "color": row[5] or "#57068C",
+            "color": row[5] or "#283C7A",
             "lms_url": row[6],
             "credits": row[7],
             "current_pct": round(pct, 1) if pct is not None else None,
@@ -366,7 +366,7 @@ async def workbench_course_detail_legacy(lms_id: str, request: Request):
     r = cr.result_set[0]
     course = {
         "lms_id": r[0], "title": r[1], "code": r[2], "term": r[3],
-        "instructor": r[4], "color": r[5] or "#57068C",
+        "instructor": r[4], "color": r[5] or "#283C7A",
         "lms_url": r[6], "credits": r[7], "description": r[8],
     }
 
@@ -912,7 +912,7 @@ async def get_course_detail(lms_id: str, request: Request):
     r0 = r[0]
     course = {"lms_id": r0[0], "title": r0[1], "code": r0[2],
               "term": r0[3], "instructor": r0[4],
-              "color": r0[5] or "#4A90D9", "lms_url": r0[6],
+              "color": r0[5] or "#283C7A", "lms_url": r0[6],
               "credits": r0[7]}
 
     # Per-module roll-up. Writers (agents/src/course-graph/_persist.ts):

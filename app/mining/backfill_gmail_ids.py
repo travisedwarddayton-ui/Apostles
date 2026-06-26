@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 async def backfill_gmail_ids(student_email: str):
     """Fetch Gmail message IDs and write them to matching EmailThread nodes."""
-    student = get_student_by_email(student_email)
+    student = await get_student_by_email(student_email)
     if not student:
         logger.error(f"Student not found: {student_email}")
         return

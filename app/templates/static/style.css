@@ -12,64 +12,65 @@
     /* — Page surfaces — soft off-white page, all card surfaces (including
        inner sub-cards) stay pure white.  Differentiation comes from
        borders + shadows, not from grey tints stacked inside cards. — */
-    --bg-base:       #F4F5F8;
+    /* DIO NOTEBOOK — "The Marked-Up Planner" palette (matches the SPA + /overview) */
+    --bg-base:       #FBFAF6;   /* paper */
     --bg-base-grad:  none;
     --bg-panel:      #FFFFFF;
     --bg-elevated:   #FFFFFF;
     --bg-row:        #FFFFFF;
-    --bg-overlay:    rgba(11, 11, 11, 0.45);
+    --bg-overlay:    rgba(22, 24, 29, 0.45);
 
-    /* — Translucent overlay layers (still useful for hover states) — */
-    --surface-1:     rgba(11, 33, 90, 0.025);
-    --surface-2:     rgba(11, 33, 90, 0.045);
-    --surface-3:     rgba(11, 33, 90, 0.06);
-    --surface-4:     rgba(11, 33, 90, 0.10);
+    /* — Translucent overlay layers (ink-tinted hover states) — */
+    --surface-1:     rgba(22, 24, 29, 0.025);
+    --surface-2:     rgba(22, 24, 29, 0.045);
+    --surface-3:     rgba(22, 24, 29, 0.06);
+    --surface-4:     rgba(22, 24, 29, 0.10);
 
-    /* — Borders — soft greys — */
-    --border-subtle: #EEF0F4;
-    --border-mid:    #E2E5EB;
-    --border-strong: #D1D5DB;
+    /* — Borders — warm hairlines — */
+    --border-subtle: #F1EFE7;
+    --border-mid:    #E7E4DA;
+    --border-strong: #D9D5C8;
     --border:        var(--border-mid);
 
-    /* — Text — deep navy primary, falling off in steps. — */
-    --text-primary:   #11215A;
-    --text-secondary: #4B5563;
-    --text-tertiary:  #6B7280;
-    --text-muted:     #9CA3AF;
-    --text-faint:     #C5C9D2;
+    /* — Text — ink primary, falling off in steps. — */
+    --text-primary:   #16181D;
+    --text-secondary: #3C4049;
+    --text-tertiary:  #7C808C;
+    --text-muted:     #9A9DA6;
+    --text-faint:     #C9C6BC;
     --text-on-dark:   #FFFFFF;
 
-    /* — Brand accent — Udacity-blue. — */
-    --accent:         #175CFF;
-    --accent-hover:   #0A41EB;
-    --accent-strong:  #0033C9;
-    --accent-faint:   rgba(23, 92, 255, 0.06);
-    --accent-soft:    rgba(23, 92, 255, 0.14);
-    --accent-mid:     rgba(23, 92, 255, 0.28);
-    --accent-strong-bg: rgba(23, 92, 255, 0.55);
-    --accent-glow:    rgba(23, 92, 255, 0.35);
-    --accent-grad:    linear-gradient(145deg, #175CFF 0%, #0A41EB 100%);
-    --accent-grad-hover: linear-gradient(145deg, #0A41EB 0%, #002CB0 100%);
+    /* — Brand accent — fountain-pen blue (Dio's voice / primary). — */
+    --accent:         #283C7A;
+    --accent-hover:   #1C2C5E;
+    --accent-strong:  #16224A;
+    --accent-faint:   rgba(40, 60, 122, 0.06);
+    --accent-soft:    rgba(40, 60, 122, 0.14);
+    --accent-mid:     rgba(40, 60, 122, 0.28);
+    --accent-strong-bg: rgba(40, 60, 122, 0.55);
+    --accent-glow:    rgba(40, 60, 122, 0.30);
+    --accent-grad:    linear-gradient(145deg, #283C7A 0%, #1C2C5E 100%);
+    --accent-grad-hover: linear-gradient(145deg, #1C2C5E 0%, #16224A 100%);
 
-    /* — Supplementary purple (matches Udacity secondary). — */
-    --purple:         #9759FA;
-    --purple-soft:    rgba(151, 89, 250, 0.10);
-    --purple-mid:     rgba(151, 89, 250, 0.22);
+    /* — Secondary mark — highlighter citron (the signature). — */
+    --purple:         #D8F23A;
+    --purple-soft:    rgba(216, 242, 58, 0.18);
+    --purple-mid:     rgba(216, 242, 58, 0.34);
 
-    /* — Status semantics (Udacity-tuned for light bg). — */
-    --positive:       #16A34A;
-    --positive-soft:  rgba(22, 163, 74, 0.10);
-    --positive-mid:   rgba(22, 163, 74, 0.22);
-    --warning:        #F59E0B;
-    --warning-soft:   rgba(245, 158, 11, 0.10);
-    --warning-mid:    rgba(245, 158, 11, 0.22);
-    --risk:           #DC2626;
-    --risk-soft:      rgba(220, 38, 38, 0.10);
-    --risk-mid:       rgba(220, 38, 38, 0.22);
-    --info:           #2563EB;
+    /* — Status semantics (notebook ink / stamp / quill). — */
+    --positive:       #3F7A4E;
+    --positive-soft:  rgba(63, 122, 78, 0.10);
+    --positive-mid:   rgba(63, 122, 78, 0.22);
+    --warning:        #B08A3E;
+    --warning-soft:   rgba(176, 138, 62, 0.12);
+    --warning-mid:    rgba(176, 138, 62, 0.24);
+    --risk:           #C0412B;
+    --risk-soft:      rgba(192, 65, 43, 0.10);
+    --risk-mid:       rgba(192, 65, 43, 0.22);
+    --info:           #283C7A;
 
     /* — Course color fallback. — */
-    --course-fallback: #175CFF;
+    --course-fallback: #283C7A;
 
     /* — Geometry — Udacity uses 12px corners. — */
     --radius-sm:    0.5rem;
@@ -79,12 +80,12 @@
     --radius-pill:  999px;
 
     /* — Shadows — light, layered.  Mirrors Udacity's subtle elevation. — */
-    --shadow-sm: 0 1px 2px rgba(11, 33, 90, 0.05),
-                 0 1px 3px rgba(11, 33, 90, 0.04);
-    --shadow:    0 4px 6px -1px rgba(11, 33, 90, 0.07),
-                 0 2px 4px -2px rgba(11, 33, 90, 0.05);
-    --shadow-lg: 0 12px 16px -4px rgba(11, 33, 90, 0.10),
-                 0 4px 6px -2px rgba(11, 33, 90, 0.05);
+    --shadow-sm: 0 1px 2px rgba(22, 24, 29, 0.05),
+                 0 1px 3px rgba(22, 24, 29, 0.04);
+    --shadow:    0 4px 6px -1px rgba(22, 24, 29, 0.07),
+                 0 2px 4px -2px rgba(22, 24, 29, 0.05);
+    --shadow-lg: 0 12px 16px -4px rgba(22, 24, 29, 0.10),
+                 0 4px 6px -2px rgba(22, 24, 29, 0.05);
 
     /* — Lift treatments (replaces the old lacquer trio). — */
     --lacquer-top:        none;
@@ -94,9 +95,9 @@
 
     /* — Typography — Inter body, Plus Jakarta Sans display, Barlow Condensed
        for eyebrows + numerics. */
-    --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
-    --font-eyebrow: 'Barlow Condensed', 'Inter', sans-serif;
+    --font: 'Archivo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-display: 'Fraunces', 'Archivo', Georgia, serif;
+    --font-eyebrow: 'JetBrains Mono', 'Archivo', sans-serif;
     --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, monospace;
 
     /* — Legacy aliases (don't add new code that uses these) — */
@@ -171,7 +172,7 @@ body {
 }
 .orb-3 {
     width: 160px; height: 160px;
-    background: #00cec9;
+    background: #3F7A4E;
     top: 40%; left: 60%;
     animation: drift 14s ease-in-out infinite alternate;
 }
@@ -299,7 +300,7 @@ body {
     position: absolute;
     top: calc(100% + 4px);
     left: 0; right: 0;
-    background: #1e1837;
+    background: var(--bg-panel);
     border: 1px solid var(--glass-border);
     border-radius: var(--radius-sm);
     max-height: 240px;
@@ -951,7 +952,7 @@ body {
     padding: 0.15rem 0.5rem;
     border-radius: 10px;
 }
-.sync-complete { background: rgba(0,184,148,0.15); color: #00b894; }
+.sync-complete { background: rgba(0,184,148,0.15); color: #3F7A4E; }
 .sync-syncing { background: rgba(255,234,167,0.15); color: #fdcb6e; }
 .sync-error { background: rgba(255,107,107,0.15); color: #ff6b6b; }
 .sync-never_synced, .sync-pending { background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.4); }
@@ -1563,7 +1564,7 @@ body {
     padding: 0.25rem 0.6rem;
     border-radius: 4px;
 }
-.pl-stat-warn { color: #E8A838; }
+.pl-stat-warn { color: #B08A3E; }
 
 /* Day columns */
 .pl-days {
@@ -1629,7 +1630,7 @@ body {
 }
 .pl-day-free {
     font-size: 0.58rem;
-    color: #00b894;
+    color: #3F7A4E;
     margin-left: auto;
 }
 .pl-day-empty {
@@ -1711,7 +1712,7 @@ body {
 .pl-quick {
     font-weight: 600;
     background: rgba(0,184,148,0.15);
-    color: #00b894;
+    color: #3F7A4E;
     padding: 0 0.2rem;
     border-radius: 2px;
 }
@@ -1877,7 +1878,7 @@ body {
 .kb-c-amount {
     font-size: 0.58rem;
     font-weight: 600;
-    color: #00b894;
+    color: #3F7A4E;
 }
 .kb-c-open {
     font-size: 0.55rem;
@@ -2044,7 +2045,7 @@ body {
     font-size: 16px;
 }
 .alert-critical .alert-icon i { color: #ff6b6b; }
-.alert-high .alert-icon i { color: #E8A838; }
+.alert-high .alert-icon i { color: #B08A3E; }
 .alert-normal .alert-icon i { color: var(--course-fallback); }
 .alert-low .alert-icon i { color: rgba(255,255,255,0.4); }
 
@@ -2053,7 +2054,7 @@ body {
     font-size: 20px;
     color: var(--accent-light);
 }
-.res-mark_done .res-icon i { color: #00b894; }
+.res-mark_done .res-icon i { color: #3F7A4E; }
 .res-click_link .res-icon i { color: var(--course-fallback); }
 
 /* Planner type icon */
@@ -7921,52 +7922,53 @@ button:focus-visible {
  * Restores the pre-Atrium-Light "Era B" look: dark navy panels +
  * #6c5ce7 purple accent. Sits at the end so it wins specificity over
  * the Atrium Light tokens above. Remove this block to return to Atrium
- * Light. Era A (#1a1a2e + #4A90D9 clear blue) and Era B (this) are the
+ * Light. Era A (#1a1a2e + #283C7A clear blue) and Era B (this) are the
  * two prior dark eras — see commit dc12280 message for the history.
  * ───────────────────────────────────────────────────────────────────── */
 :root, html, body {
-    --bg-base:        #1e1837;
-    --bg-base-grad:   linear-gradient(160deg, #1e1837 0%, #221a3f 100%);
-    --bg-panel:       #2a2253;
-    --bg-elevated:    #332b66;
-    --bg-row:         #2a2253;
-    --bg-overlay:     rgba(0, 0, 0, 0.55);
+    /* DIO NOTEBOOK — active theme for the login/marketing chrome (paper + ink). */
+    --bg-base:        #FBFAF6;
+    --bg-base-grad:   linear-gradient(160deg, #FBFAF6 0%, #F4F2EA 100%);
+    --bg-panel:       #FFFFFF;
+    --bg-elevated:    #FFFFFF;
+    --bg-row:         #FFFFFF;
+    --bg-overlay:     rgba(22, 24, 29, 0.45);
 
-    --surface-1:      rgba(255, 255, 255, 0.03);
-    --surface-2:      rgba(255, 255, 255, 0.05);
-    --surface-3:      rgba(255, 255, 255, 0.08);
-    --surface-4:      rgba(255, 255, 255, 0.12);
+    --surface-1:      rgba(22, 24, 29, 0.025);
+    --surface-2:      rgba(22, 24, 29, 0.045);
+    --surface-3:      rgba(22, 24, 29, 0.06);
+    --surface-4:      rgba(22, 24, 29, 0.10);
 
-    --border-subtle:  rgba(255, 255, 255, 0.06);
-    --border-mid:     rgba(255, 255, 255, 0.10);
-    --border-strong:  rgba(255, 255, 255, 0.18);
+    --border-subtle:  #F1EFE7;
+    --border-mid:     #E7E4DA;
+    --border-strong:  #D9D5C8;
 
-    --text-primary:   #f5f6f8;
-    --text-secondary: #c5c0e0;
-    --text-tertiary:  #a29bfe;
-    --text-muted:     #8e87b8;
-    --text-faint:     #5b5294;
-    --text-on-dark:   #ffffff;
+    --text-primary:   #16181D;
+    --text-secondary: #3C4049;
+    --text-tertiary:  #7C808C;
+    --text-muted:     #9A9DA6;
+    --text-faint:     #C9C6BC;
+    --text-on-dark:   #FFFFFF;
 
-    --accent:         #6c5ce7;
-    --accent-hover:   #5849c4;
-    --accent-strong:  #4a3da3;
-    --accent-grad:    linear-gradient(145deg, #6c5ce7 0%, #5849c4 100%);
-    --accent-grad-hover: linear-gradient(145deg, #5849c4 0%, #3a2f7e 100%);
+    --accent:         #283C7A;
+    --accent-hover:   #1C2C5E;
+    --accent-strong:  #16224A;
+    --accent-grad:    linear-gradient(145deg, #283C7A 0%, #1C2C5E 100%);
+    --accent-grad-hover: linear-gradient(145deg, #1C2C5E 0%, #16224A 100%);
 
-    --purple:         #9759FA;
-    --positive:       #34d399;
-    --warning:        #fbbf24;
-    --risk:           #f87171;
-    --info:           #818cf8;
+    --purple:         #D8F23A;
+    --positive:       #3F7A4E;
+    --warning:        #B08A3E;
+    --risk:           #C0412B;
+    --info:           #283C7A;
 
     --bg-dark:        var(--bg-base);
     --bg-card:        var(--bg-panel);
     --bg-card-solid:  var(--bg-panel);
-    --glass:          rgba(42, 34, 83, 0.85);
-    --course-fallback: #6c5ce7;
+    --glass:          rgba(255, 255, 255, 0.85);
+    --course-fallback: #283C7A;
 
-    color-scheme: dark;
+    color-scheme: light;
 }
 
 body {

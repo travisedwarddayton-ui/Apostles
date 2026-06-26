@@ -415,4 +415,4 @@ def _add_minutes(time_str: str, minutes: int) -> str:
 
 
 def _type_color(task_type: str) -> str:
-    return {"deadline": "#E85D75", "action": "#E8A838", "financial": "#00b894", "event": "#4A90D9"}.get(task_type, "#888")
+    return {"deadline": "#C0412B", "action": "#B08A3E", "financial": "#3F7A4E", "event": "#283C7A"}.get(task_type, "#888")

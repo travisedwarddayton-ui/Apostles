@@ -41,7 +41,7 @@ async def _ensure_fresh_token(student: dict) -> str:
     from datetime import timedelta
     new_expires = (datetime.now(timezone.utc) + timedelta(seconds=expires_in)).isoformat()
 
-    upsert_student(
+    await upsert_student(
         email=student["email"],
         name=student.get("name", student["email"].split("@")[0]),
         domain=student["domain"],
@@ -55,7 +55,7 @@ async def _ensure_fresh_token(student: dict) -> str:
 
 async def run_sync_for_student(email: str):
     """Fetch email + calendar and build semantic graph."""
-    student = get_student_by_email(email)
+    student = await get_student_by_email(email)
     if not student or not student.get("access_token"):
         logger.error(f"No student or token for {email}")
         return
@@ -63,7 +63,7 @@ async def run_sync_for_student(email: str):
     provider = student["provider"]
     token = await _ensure_fresh_token(student)
 
-    update_sync_status(email, "syncing")
+    await update_sync_status(email, "syncing")
 
     try:
         # Fetch calendar
@@ -87,7 +87,7 @@ async def run_sync_for_student(email: str):
             calendar_events=cal_result["events"],
         )
 
-        update_sync_status(email, "complete")
+        await update_sync_status(email, "complete")
 
         # Run mining pipeline on new emails
         try:
@@ -99,5 +99,5 @@ async def run_sync_for_student(email: str):
 
     except Exception as e:
         logger.exception(f"Sync failed for {email}: {e}")
-        update_sync_status(email, f"error: {str(e)[:200]}")
+        await update_sync_status(email, f"error: {str(e)[:200]}")
         raise

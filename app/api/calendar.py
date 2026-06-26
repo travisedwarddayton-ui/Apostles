@@ -70,7 +70,7 @@ async def get_board(request: Request):
             continue
         seen_titles.add(title)
         item = _build_item("deadline", r[0], r[1], r[2],
-                           r[3], None, r[4], "#E85D75")
+                           r[3], None, r[4], "#C0412B")
         _place_item(item, lanes, today, now)
 
     # Financial events
@@ -91,7 +91,7 @@ async def get_board(request: Request):
             continue
         seen_titles.add(title)
         item = _build_item("financial", r[0], r[1], None,
-                           r[3], r[2], r[4], "#00b894")
+                           r[3], r[2], r[4], "#3F7A4E")
         _place_item(item, lanes, today, now)
 
     # Action items
@@ -112,7 +112,7 @@ async def get_board(request: Request):
             continue
         seen_titles.add(title)
         item = _build_item("action", r[0], r[1], None,
-                           r[3], None, r[4], "#E8A838")
+                           r[3], None, r[4], "#B08A3E")
         item["priority"] = r[2]
         _place_item(item, lanes, today, now)
 
@@ -135,7 +135,7 @@ async def get_board(request: Request):
         item = {
             "type": "event", "title": title, "due": due,
             "time": _extract_time(r[1]), "location": r[2],
-            "color": "#4A90D9",
+            "color": "#283C7A",
         }
         _place_item(item, lanes, today, now)
 
@@ -156,7 +156,7 @@ async def get_board(request: Request):
                 if title and title not in seen_titles:
                     seen_titles.add(title)
                     lanes["done"]["items"].append({
-                        "type": label.lower(), "title": title, "color": "#555",
+                        "type": label.lower(), "title": title, "color": "#7C808C",
                     })
         except Exception as e:
             logger.debug(f"Done query for {label} skipped: {e}")
@@ -497,7 +497,7 @@ async def get_week(request: Request, offset: int = 0):
                 "type": "event", "title": r[0],
                 "time": _extract_time(r[1]),
                 "location": r[3],
-                "color": "#4A90D9",
+                "color": "#283C7A",
             })
 
         # Deadlines — aggregate email sources to avoid one-row-per-email duplication
@@ -521,7 +521,7 @@ async def get_week(request: Request, offset: int = 0):
                 continue
             seen_deadlines.add(key)
             item = {"type": "deadline", "title": r[0], "course": r[1],
-                    "subtype": r[2], "color": "#E85D75"}
+                    "subtype": r[2], "color": "#C0412B"}
             if r[3]:
                 item["gmail_id"] = r[3]
             items.append(item)
@@ -548,7 +548,7 @@ async def get_week(request: Request, offset: int = 0):
             seen_financial.add(key)
             item = {"type": "financial", "title": r[0], "amount": r[1],
                     "subtype": r[2], "action_required": r[3],
-                    "color": "#00b894"}
+                    "color": "#3F7A4E"}
             if r[4]:
                 item["gmail_id"] = r[4]
             items.append(item)
@@ -574,7 +574,7 @@ async def get_week(request: Request, offset: int = 0):
                 continue
             seen_actions.add(key)
             item = {"type": "action", "title": r[0], "priority": r[1],
-                    "subtype": r[2], "color": "#E8A838"}
+                    "subtype": r[2], "color": "#B08A3E"}
             if r[3]:
                 item["gmail_id"] = r[3]
             items.append(item)
@@ -611,7 +611,7 @@ async def get_week(request: Request, offset: int = 0):
                 "duration_min": r[4],
                 "importance": r[5],
                 "concepts": r[6] or [],
-                "color": r[8] or "#7c5cff",
+                "color": r[8] or "#283C7A",
                 "source": r[9],
                 # Click-through targets — let the calendar UI route the
                 # student straight to the assignment drilldown so they
@@ -646,7 +646,7 @@ async def get_week(request: Request, offset: int = 0):
     )
     for r in result.result_set:
         item = {"type": "action", "title": r[0], "priority": r[1],
-                "subtype": r[2], "color": "#E8A838"}
+                "subtype": r[2], "color": "#B08A3E"}
         if r[3]:
             item["gmail_id"] = r[3]
         undated_actions.append(item)
@@ -707,7 +707,7 @@ async def get_month(request: Request, year: int = 0, month: int = 0):
                 "time": _extract_time(r[1]),
                 "end_time": _extract_time(r[2]),
                 "location": r[3],
-                "color": "#4A90D9",
+                "color": "#283C7A",
                 "source": "google_calendar",
             })
 
@@ -733,7 +733,7 @@ async def get_month(request: Request, year: int = 0, month: int = 0):
                 "title": r[0],
                 "subtype": r[2],
                 "course": r[3],
-                "color": "#E85D75",
+                "color": "#C0412B",
                 "source": "golden_record",
                 "confidence": r[4],
             }
@@ -768,7 +768,7 @@ async def get_month(request: Request, year: int = 0, month: int = 0):
                 "amount": r[3],
                 "currency": r[4],
                 "action_required": r[5],
-                "color": "#00b894",
+                "color": "#3F7A4E",
                 "source": "golden_record",
             }
             if r[6]:
@@ -796,7 +796,7 @@ async def get_month(request: Request, year: int = 0, month: int = 0):
                 "title": r[0],
                 "subtype": r[2],
                 "priority": r[3],
-                "color": "#E8A838",
+                "color": "#B08A3E",
                 "source": "golden_record",
             }
             if r[4]:

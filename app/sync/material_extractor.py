@@ -200,7 +200,7 @@ async def _fetch_google_workspace_if_applicable(url: str, student_email: str) ->
     try:
         from app.store import get_student_by_email
         from app.sync.run import _ensure_fresh_token
-        student = get_student_by_email(student_email)
+        student = await get_student_by_email(student_email)
         if not student or not student.get("access_token"):
             return None  # no Google OAuth → caller's httpx will 401
         if (student.get("provider") or "").lower() != "google":

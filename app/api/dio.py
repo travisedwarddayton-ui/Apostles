@@ -212,7 +212,7 @@ async def dio_overview(request: Request):
             "kind": r[4],  # kind
             "synthesized": r[5],  # synthesized
             "course_title": r[6],  # course_title
-            "course_color": r[7] or "#4A90D9",  # course_color
+            "course_color": r[7] or "#283C7A",  # course_color
             "course_lms_id": r[8],  # course_lms_id
         }
         if d == today_iso:
@@ -238,7 +238,7 @@ async def dio_overview(request: Request):
             "end": b[5],  # end
             "duration_min": b[6],  # duration_min
             "course_title": b[7],  # course_title
-            "color": b[8] or "#4A90D9",  # color
+            "color": b[8] or "#283C7A",  # color
             "theme": b[9],  # theme
             "importance": b[10],  # importance
             "kind": b[11].get("kind") if b[11] else "prep",  # kind
@@ -300,7 +300,7 @@ async def dio_overview(request: Request):
                 "title": r[1],  # title
                 "completed_at": r[2],  # completed_at
                 "course_title": r[3],  # course_title
-                "course_color": r[4] or "#4A90D9",  # course_color
+                "course_color": r[4] or "#283C7A",  # course_color
             }
             for r in completed
         ],
@@ -316,7 +316,7 @@ async def dio_overview(request: Request):
                 {
                     "lms_id": c[0],  # lms_id
                     "title": c[1],  # title
-                    "color": c[2] or "#4A90D9",  # color
+                    "color": c[2] or "#283C7A",  # color
                     "avg_pct": c[3],  # avg_pct
                     "n": c[4],  # n
                 }

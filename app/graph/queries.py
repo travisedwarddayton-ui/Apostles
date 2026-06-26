@@ -3,9 +3,13 @@
 Uses FalkorDB vector indexes for semantic similarity search.
 """
 
+import logging
+
 from app.neo4j_driver import get_student_graph
 from app.graph.embedder import embed_text
 from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
+
+logger = logging.getLogger(__name__)
 
 
 def semantic_search(email: str, query: str, limit: int = 10) -> list[dict]:
@@ -147,3 +151,148 @@ def get_upcoming_deadlines(email: str, days: int = 7) -> list[dict]:
         LIMIT 20
         """, {"email": email})
     return [dict(zip([h[1] for h in result.header], row)) for row in result.result_set]
+
+
+def get_calendar_events(email: str) -> list[dict]:
+    """All calendar events as FLAT dicts ({title, start, end, location}), ascending.
+
+    Unlike get_upcoming_deadlines() — which wraps each row under an 'event' key
+    (RETURN {...} AS event) and caps at the EARLIEST 20 events regardless of date —
+    this returns flat per-column rows so the caller can window/bucket by parsed date
+    (past-due vs today vs this-week) without an envelope or a stale 20-row cap.
+    """
+    graph = get_student_graph(email)
+    result = graph.query("""
+        MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
+        WHERE ev.start IS NOT NULL
+        RETURN ev.title AS title, ev.start AS start, ev.end AS end, ev.location AS location
+        ORDER BY ev.start ASC
+        """, {"email": email})
+    return [dict(zip([h[1] for h in result.header], row)) for row in result.result_set]
+
+
+# Words that mark a syllabus event / generic item as a hard deadline rather
+# than a routine class meeting. Kept here (not in the route) so every surface
+# classifies consistently.
+_DEADLINE_WORDS = (
+    "due", "deadline", "quiz", "exam", "midterm", "final", "test",
+    "submit", "assignment", "paper", "project", "presentation", "homework",
+)
+
+
+def get_calendar_week_items(email: str) -> list[dict]:
+    """Every DATED item a student calendar should show, as flat dicts:
+    {title, start, end, location, course, kind, amount}.
+
+    Unions the real academic spine — LMSAssignment.due_date and
+    SyllabusEvent.date — with Google CalendarEvent and any golden-record
+    Deadline / FinancialEvent / ActionItem. ``get_calendar_events`` alone only
+    returns CalendarEvent, which is empty for most students; this is the source
+    of truth for the weekly /calendar view, which windows/buckets by parsed date.
+
+    Each source is queried independently and defensively: a missing label or
+    property degrades that one source to nothing rather than breaking the page.
+    ``kind`` is one of "deadline" | "study" | "event".
+    """
+    graph = get_student_graph(email)
+    items: list[dict] = []
+
+    def _run(cypher: str, build):
+        try:
+            res = graph.query(cypher, {"email": email})
+        except Exception as e:
+            logger.debug(f"calendar week source skipped: {e}")
+            return
+        for row in res.result_set:
+            try:
+                it = build(dict(zip([h[1] for h in res.header], row)))
+            except Exception:
+                continue
+            if it and it.get("start"):
+                items.append(it)
+
+    def _kind(*texts) -> str:
+        blob = " ".join(t for t in texts if t).lower()
+        return "deadline" if any(w in blob for w in _DEADLINE_WORDS) else "study"
+
+    # Google Calendar events
+    _run(
+        """
+        MATCH (s:Student {email: $email})-[:HAS_EVENT]->(ev:CalendarEvent)
+        WHERE ev.start IS NOT NULL
+        RETURN ev.title AS title, ev.start AS start, ev.end AS end, ev.location AS location
+        """,
+        lambda r: {"title": (r.get("title") or "Untitled"), "start": r.get("start"),
+                   "end": r.get("end"), "location": r.get("location") or "",
+                   "course": "", "kind": "event", "amount": None},
+    )
+
+    # LMS assignments — the due date IS the deadline
+    _run(
+        """
+        MATCH (a:LMSAssignment {student_email: $email})
+        WHERE a.due_date IS NOT NULL AND a.due_date <> ''
+        RETURN a.title AS title, a.due_date AS start, a.course_name AS course
+        """,
+        lambda r: {"title": (r.get("title") or "Assignment"), "start": r.get("start"),
+                   "end": None, "location": "", "course": r.get("course") or "",
+                   "kind": "deadline", "amount": None},
+    )
+
+    # Syllabus events — class meetings, exams, due dates extracted from syllabi
+    _run(
+        """
+        MATCH (e:SyllabusEvent {student_email: $email})
+        WHERE e.date IS NOT NULL AND e.date <> ''
+        RETURN e.title AS title, e.date AS start, e.kind AS skind, e.course_code AS course
+        """,
+        lambda r: {"title": (r.get("title") or "Class"), "start": r.get("start"),
+                   "end": None, "location": "", "course": r.get("course") or "",
+                   "kind": _kind(r.get("title"), r.get("skind")), "amount": None},
+    )
+
+    # Golden-record deadlines / financial / action items (present once email
+    # mining has run; absent for portal-only students — hence defensive).
+    _run(
+        """
+        MATCH (d:Deadline {student_email: $email})
+        WHERE d.status = 'active' AND d.due_date IS NOT NULL AND d.due_date <> ''
+        RETURN DISTINCT d.title AS title, d.due_date AS start, d.course_code AS course
+        """,
+        lambda r: {"title": (r.get("title") or "Deadline"), "start": r.get("start"),
+                   "end": None, "location": "", "course": r.get("course") or "",
+                   "kind": "deadline", "amount": None},
+    )
+    _run(
+        """
+        MATCH (f:FinancialEvent {student_email: $email})
+        WHERE f.status = 'active' AND f.due_date IS NOT NULL AND f.due_date <> ''
+        RETURN DISTINCT f.title AS title, f.due_date AS start, f.amount AS amount
+        """,
+        lambda r: {"title": (r.get("title") or "Payment"), "start": r.get("start"),
+                   "end": None, "location": "", "course": "",
+                   "kind": "deadline", "amount": r.get("amount")},
+    )
+    _run(
+        """
+        MATCH (a:ActionItem {student_email: $email})
+        WHERE a.status = 'active' AND a.due_date IS NOT NULL AND a.due_date <> ''
+        RETURN DISTINCT a.description AS title, a.due_date AS start
+        """,
+        lambda r: {"title": (r.get("title") or "To do"), "start": r.get("start"),
+                   "end": None, "location": "", "course": "",
+                   "kind": "deadline", "amount": None},
+    )
+
+    # Collapse duplicates the same way the old week view did: the same titled
+    # item on the same day (across sources / repeated syllabus rows) is one item.
+    # A "deadline" wins over a "study" tag for the same key.
+    deduped: dict[tuple, dict] = {}
+    for it in items:
+        key = ((it.get("title") or "").strip().lower(), str(it.get("start"))[:10])
+        prev = deduped.get(key)
+        if prev is None:
+            deduped[key] = it
+        elif it["kind"] == "deadline" and prev["kind"] != "deadline":
+            deduped[key] = it
+    return list(deduped.values())

@@ -38,7 +38,7 @@ from app.api.initiative import router as initiative_router
 from app.neo4j_driver import get_student_graph
 from app.config import settings
 from app.store import get_student_by_email
-from app.graph.queries import get_courses, get_upcoming_deadlines
+from app.graph.queries import get_courses, get_upcoming_deadlines, get_calendar_events, get_calendar_week_items
 from app.nudges.engine import generate_nudges
 
 
@@ -272,8 +272,8 @@ async def index(request: Request):
     return templates.TemplateResponse("login.html", {"request": request})
 
 
-@app.get("/dashboard", response_class=HTMLResponse)
-async def dashboard(request: Request):
+@app.get("/study", response_class=HTMLResponse)
+async def study(request: Request):
     email = request.session.get("student_email")
     if not email:
         return RedirectResponse("/")
@@ -351,6 +351,373 @@ async def dashboard(request: Request):
     )
     # The dashboard inlines its JS, so any browser-cached copy will pin stale
     # behavior across deploys.  Tell the browser not to cache the HTML.
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+@app.get("/overview", response_class=HTMLResponse)
+async def overview(request: Request):
+    """Notebook-dashboard facelift (the dio-dashboard.html comp), server-rendered
+    against real student data. This is now the DEFAULT landing (/dashboard); /overview
+    is kept as an alias. All interactive surfaces live in the study-layer SPA at /study,
+    which this page links into. Sections without a live data source render honest empty
+    states rather than fabricated values."""
+    import html as _html
+    from datetime import datetime, date, timedelta
+
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+
+    student = await get_student_by_email(email)
+    if not student:
+        try:
+            g = get_student_graph(email)
+            r = g.query(
+                "MATCH (st:Student {email: $email}) RETURN st.email AS email, st.name AS name, st.university_domain AS domain",
+                {"email": email},
+            )
+            if r.result_set:
+                row = r.result_set[0]
+                student = {"email": email, "name": row[1] or email.split("@")[0],
+                           "domain": row[2] or "", "provider": "portal", "sync_status": "active"}
+        except Exception:
+            student = None
+    if not student:
+        request.session.clear()
+        return RedirectResponse("/")
+    # Name/school resolution — mirror the /dashboard route so the facelift shows the
+    # real LMS profile name (not the email prefix) and the university domain.
+    if not student.get("name") or student.get("name") == email.split("@")[0]:
+        try:
+            g = get_student_graph(email)
+            r = g.query(
+                """
+                MATCH (s:Student {email: $email})
+                RETURN coalesce(s.profile_full_name, '')      AS full,
+                       coalesce(s.profile_preferred_name, '') AS preferred,
+                       coalesce(s.profile_first_name, '')     AS first,
+                       coalesce(s.name, '')                   AS legacy,
+                       coalesce(s.university_domain, '')      AS domain
+                """,
+                {"email": email},
+            )
+            if r.result_set:
+                full, preferred, first, legacy, domain = r.result_set[0]
+                resolved = (full or preferred or first or legacy or "").strip()
+                if resolved:
+                    student["name"] = resolved
+                if domain and not student.get("domain"):
+                    student["domain"] = domain
+        except Exception:
+            pass
+    if not student.get("name"):
+        student["name"] = email.split("@")[0]
+
+    # ── data sources (each fail-closed to an honest empty state, never a 500) ──
+    try:
+        # get_courses() wraps each row under a 'course' key (RETURN {...} AS course) —
+        # unwrap to flat dicts so the template's c.name / c.code / c.assignments work.
+        courses = [c.get("course", c) for c in get_courses(email)]
+    except Exception:
+        courses = []
+    try:
+        events_raw = get_calendar_events(email)
+    except Exception:
+        events_raw = []
+    try:
+        nudges = generate_nudges(email)
+    except Exception:
+        nudges = []
+    try:
+        from app.graph.queries import get_graph_stats
+        emails_count = int(get_graph_stats(email).get("emails") or 0)
+    except Exception:
+        emails_count = 0
+
+    # ── derive presentation values from real data only ──
+    FUTURE_DAYS = 7
+    OVERDUE_WINDOW_DAYS = 30  # recent past only; ignore ancient events in the overdue bucket
+
+    def _parse(s):
+        """Parse an ISO event timestamp to a NAIVE datetime in the box's local tz, so
+        bucketing (vs date.today()) and display use one consistent reference frame."""
+        if not s:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        except Exception:
+            return None
+        if dt.tzinfo is not None:
+            try:
+                dt = dt.astimezone()      # → local tz
+            except Exception:
+                pass
+            dt = dt.replace(tzinfo=None)  # naive local
+        return dt
+
+    today = date.today()
+    overdue_floor = today - timedelta(days=OVERDUE_WINDOW_DAYS)
+    week_ceiling = today + timedelta(days=FUTURE_DAYS)
+    work_overdue, work_today, work_week, events = [], [], [], []
+    for ev in events_raw:
+        dt = _parse(ev.get("start"))
+        if dt is None:
+            continue
+        d = dt.date()
+        if d < overdue_floor or d > week_ceiling:
+            continue  # outside the [recent-overdue … this-week] window
+        title = (ev.get("title") or "Untitled").strip()
+        loc = (ev.get("location") or "").strip()
+        timed = bool(dt.hour or dt.minute)
+        if d < today:
+            days_late = (today - d).days
+            chip = f"{days_late}D LATE" if days_late > 1 else "1 DAY LATE"
+            work_overdue.append({"title": title, "location": loc, "chip": chip})
+        elif d == today:
+            chip = dt.strftime("%-I:%M %p") if timed else "TODAY"
+            work_today.append({"title": title, "location": loc, "chip": chip})
+        else:
+            chip = (dt.strftime("%a %-I:%M %p") if timed else dt.strftime("%a %b %-d")).upper()
+            work_week.append({"title": title, "location": loc, "chip": chip})
+
+        if d >= today:  # agenda card = today + this week only (no past)
+            when = dt.strftime("%a %-I:%M %p") if timed else dt.strftime("%a %b %-d")
+            low = title.lower()
+            kind = "deadline" if any(k in low for k in (
+                "due", "deadline", "quiz", "exam", "submit", "assignment", "test")) else "study"
+            events.append({"title": title, "when": when, "sub": loc, "kind": kind})
+    events = events[:6]
+    upcoming_count = len(work_today) + len(work_week)
+
+    # honest, data-grounded briefing (not fabricated prose) with the signature highlighter
+    parts = []
+    if work_overdue:
+        n = len(work_overdue)
+        parts.append(
+            f'You have <mark class="hl stamp" style="animation-delay:.15s">{n} '
+            f'{"items" if n != 1 else "item"} overdue</mark>.'
+        )
+    nearest = (work_today + work_week)
+    if nearest:
+        nt = _html.escape(nearest[0]["title"])
+        chip = _html.escape(nearest[0]["chip"])
+        parts.append(
+            f'Next up: <mark class="hl" style="animation-delay:.45s">{nt}</mark> ({chip}).'
+        )
+    if courses:
+        parts.append(
+            f'<mark class="hl" style="animation-delay:.75s">{len(courses)} '
+            f'{"courses" if len(courses) != 1 else "course"}</mark> synced from your LMS.'
+        )
+    if not parts:
+        parts.append(
+            "Nothing overdue and no deadlines in the next 7 days — open the study "
+            "layer to sync your courses and calendar."
+        )
+    briefing_html = " ".join(parts)
+
+    name = student["name"]
+    first_name = name.split()[0] if name.split() else name
+    initials = "".join(w[0] for w in name.split()[:2]).upper() or name[:2].upper()
+    school = student.get("domain") or student.get("university_domain") or ""
+
+    hour = datetime.now().hour
+    greeting = "Good morning" if hour < 12 else ("Good afternoon" if hour < 18 else "Good evening")
+    today_str = datetime.now().strftime("%a, %b %-d")
+
+    response = templates.TemplateResponse(
+        "overview.html",
+        {
+            "request": request,
+            "student": student,
+            "first_name": first_name,
+            "initials": initials,
+            "school": school,
+            "greeting": greeting,
+            "today_str": today_str,
+            "sync_status": student.get("sync_status", "") or "",
+            "courses": courses,
+            "upcoming_count": upcoming_count,
+            "nudges": nudges,
+            "emails_count": emails_count,
+            "ledger_open": upcoming_count,
+            "ledger_overdue": len(work_overdue),
+            "work_overdue": work_overdue,
+            "work_today": work_today,
+            "work_week": work_week,
+            "events": events,
+            "briefing_html": briefing_html,
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
+@app.get("/calendar", response_class=HTMLResponse)
+async def calendar_page(request: Request, offset: int = 0):
+    """Weekly calendar in the notebook design system (same look as /overview),
+    server-rendered from the real academic spine (LMS assignments + syllabus
+    events + calendar events + golden-record deadlines). Replaces the old
+    study-layer week view as the destination for the dashboard's "Calendar" link.
+
+    ``offset`` shifts the anchored week (0 = current, -1 = last week, +1 = next),
+    so the student can navigate to weeks that actually hold their data."""
+    from datetime import datetime, date, timedelta
+
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    student = await get_student_by_email(email)
+    if not student:
+        try:
+            g = get_student_graph(email)
+            r = g.query(
+                "MATCH (st:Student {email: $email}) RETURN st.email AS email, st.name AS name, st.university_domain AS domain",
+                {"email": email},
+            )
+            if r.result_set:
+                row = r.result_set[0]
+                student = {"email": email, "name": row[1] or email.split("@")[0],
+                           "domain": row[2] or "", "provider": "portal"}
+        except Exception:
+            student = None
+    if not student:
+        request.session.clear()
+        return RedirectResponse("/")
+    if not student.get("name") or student.get("name") == email.split("@")[0]:
+        try:
+            g = get_student_graph(email)
+            r = g.query(
+                """
+                MATCH (s:Student {email: $email})
+                RETURN coalesce(s.profile_full_name, '')      AS full,
+                       coalesce(s.profile_preferred_name, '') AS preferred,
+                       coalesce(s.profile_first_name, '')     AS first,
+                       coalesce(s.name, '')                   AS legacy,
+                       coalesce(s.university_domain, '')      AS domain
+                """,
+                {"email": email},
+            )
+            if r.result_set:
+                full, preferred, first, legacy, domain = r.result_set[0]
+                resolved = (full or preferred or first or legacy or "").strip()
+                if resolved:
+                    student["name"] = resolved
+                if domain and not student.get("domain"):
+                    student["domain"] = domain
+        except Exception:
+            pass
+    if not student.get("name"):
+        student["name"] = email.split("@")[0]
+
+    try:
+        courses = [c.get("course", c) for c in get_courses(email)]
+    except Exception:
+        courses = []
+    try:
+        events_raw = get_calendar_week_items(email)
+    except Exception:
+        events_raw = []
+    try:
+        nudges = generate_nudges(email)
+    except Exception:
+        nudges = []
+    try:
+        from app.graph.queries import get_graph_stats
+        emails_count = int(get_graph_stats(email).get("emails") or 0)
+    except Exception:
+        emails_count = 0
+
+    def _parse(s):
+        if not s:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        except Exception:
+            return None
+        if dt.tzinfo is not None:
+            try:
+                dt = dt.astimezone()
+            except Exception:
+                pass
+            dt = dt.replace(tzinfo=None)
+        return dt
+
+    today = date.today()
+    monday = today - timedelta(days=today.weekday()) + timedelta(weeks=offset)
+    week_days = [monday + timedelta(days=i) for i in range(7)]
+    sunday = week_days[-1]
+    by_day = {d: [] for d in week_days}
+    flat_week = []
+    for ev in events_raw:
+        dt = _parse(ev.get("start"))
+        if dt is None:
+            continue
+        d = dt.date()
+        if d < monday or d > sunday:
+            continue
+        title = (ev.get("title") or "Untitled").strip()
+        loc = (ev.get("location") or ev.get("course") or "").strip()
+        # Trust the source's classification (assignment/deadline vs class/event);
+        # fall back to keyword sniff only when the source didn't tag a kind.
+        kind = ev.get("kind")
+        if kind not in ("deadline", "study", "event"):
+            low = title.lower()
+            kind = "deadline" if any(k in low for k in (
+                "due", "deadline", "quiz", "exam", "submit", "assignment", "test")) else "study"
+        item = {"time": dt.strftime("%-I:%M %p") if (dt.hour or dt.minute) else "",
+                "title": title, "sub": loc, "kind": kind, "_dt": dt}
+        by_day[d].append(item)
+        flat_week.append(item)
+
+    DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    days = []
+    for i, d in enumerate(week_days):
+        days.append({
+            "name": DOW[i], "num": d.strftime("%-d"),
+            "is_today": d == today, "weekend": i >= 5,
+            "events": sorted(by_day[d], key=lambda x: x["_dt"]),
+        })
+
+    upcoming_count = sum(1 for it in flat_week if it["_dt"].date() >= today)
+    name = student["name"]
+    first_name = name.split()[0] if name.split() else name
+    initials = "".join(w[0] for w in name.split()[:2]).upper() or name[:2].upper()
+    school = student.get("domain") or ""
+    hour = datetime.now().hour
+    greeting = "Good morning" if hour < 12 else ("Good afternoon" if hour < 18 else "Good evening")
+    today_str = datetime.now().strftime("%a, %b %-d")
+    week_title = f"Week of {monday.strftime('%b %-d')} – {sunday.strftime('%b %-d, %Y')}"
+    if offset == 0:
+        week_rel = "This week"
+    elif offset == -1:
+        week_rel = "Last week"
+    elif offset == 1:
+        week_rel = "Next week"
+    elif offset < 0:
+        week_rel = f"{-offset} weeks ago"
+    else:
+        week_rel = f"In {offset} weeks"
+
+    response = templates.TemplateResponse(
+        "calendar.html",
+        {
+            "request": request, "student": student, "first_name": first_name,
+            "initials": initials, "school": school, "greeting": greeting,
+            "today_str": today_str, "courses": courses, "nudges": nudges,
+            "emails_count": emails_count, "upcoming_count": upcoming_count,
+            "events": flat_week, "days": days, "week_title": week_title,
+            "week_rel": week_rel, "offset": offset,
+            "prev_offset": offset - 1, "next_offset": offset + 1,
+            "is_current_week": offset == 0,
+        },
+    )
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"

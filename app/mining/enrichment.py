@@ -73,7 +73,7 @@ async def enrich_email_batch(emails: list[dict]) -> EmailEnrichmentResult:
         email_block += f"From: {e.get('from_addr', 'unknown')}\n"
         email_block += f"Date: {e.get('date', 'unknown')}\n"
         email_block += f"Category: {e.get('category', 'general')}\n"
-        email_block += f"Preview: {e.get('snippet', '')[:500]}\n"
+        email_block += f"Preview: {(e.get('snippet') or '')[:500]}\n"
 
     # Local-only call to vllm-coder via OpenAI-compatible /chat/completions.
     try:

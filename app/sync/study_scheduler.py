@@ -125,7 +125,7 @@ def _build_block(asg: dict, importance: float, today: date) -> dict | None:
         "assignment_lms_ids": [asg["lms_id"]],
         "course_lms_id": asg["course_lms_id"],
         "course_title": asg["course_title"],
-        "course_color": asg.get("course_color") or "#7c5cff",
+        "course_color": asg.get("course_color") or "#283C7A",
         "title": (asg.get("title") or "")[:120],
         "theme": theme,
         "concepts": concepts[:10],

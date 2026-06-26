@@ -4,78 +4,86 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Dio — Semantic Layer</title>
-<meta name="theme-color" content="#57068C">
+<meta name="theme-color" content="#283C7A">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20fill%3D%22%2357068C%22/%3E%3Ctext%20x%3D%2216%22%20y%3D%2222%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20font-weight%3D%22900%22%20fill%3D%22%23fff%22%3ED%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800;900&family=Frank+Ruhl+Libre:wght@300;400;500;700;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Frank+Ruhl+Libre:wght@300;400;500;700;900&display=swap" rel="stylesheet">
 <style>
   :root{
-    /* NYU LIGHT (default) — NYU brand-aligned: white + NYU greys + NYU Violet */
-    --bg: #fafaf9;
-    --bg-2: #f2f2f2;             /* NYU Light Grey */
-    --panel: #ffffff;
-    --panel-2: #f7f7f5;
-    --line: #d6d6d6;             /* NYU Medium Grey 3 */
-    --line-2: #b8b8b8;           /* NYU Medium Grey 2 */
-    --fg: #111111;
-    --fg-dim: #404040;           /* NYU Dark Grey */
-    --muted: #6d6d6d;            /* NYU Medium Grey 1 */
-    --muted-2: #919191;
-    --accent: #57068C;           /* NYU Violet · PMS 2597 */
-    --accent-ink: #ffffff;
-    --accent-dim: rgba(87, 6, 140, 0.22);
-    --accent-tint: rgba(87, 6, 140, 0.06);
-    --red: #c12d1c;
-    --red-dim: rgba(193, 45, 28, 0.12);
-    --amber: #b38422;
-    --ultra: #8900e1;            /* NYU Ultra Violet */
-    --violet-tint: #eee6f3;      /* NYU 10% Violet */
-    --deep-violet: #330662;      /* NYU PMS 2685 / Deep Violet */
-    --nyu-yellow: #f4ec51;       /* NYU signature yellow */
-    --gold: #b08a3e;
-    --vignette: rgba(250,250,249,0.4);
-    --noise-opacity: 0.10;
-    --grain-stripe: rgba(0,0,0,0.012);
+    /* DIO NOTEBOOK — "The Marked-Up Planner" (ported from the dio-dashboard comp).
+       Same token NAMES as before so every component restyles via these vars. */
+    --bg: #FBFAF6;              /* paper — warm off-white */
+    --bg-2: #F1EFE7;
+    --panel: #FFFFFF;           /* card surface */
+    --panel-2: #FBFAF6;
+    --line: #E7E4DA;            /* hairline rule */
+    --line-2: #D9D5C8;
+    --fg: #16181D;              /* ink */
+    --fg-dim: #3C4049;
+    --muted: #7C808C;
+    --muted-2: #9A9DA6;
+    --accent: #283C7A;          /* fountain-pen blue — Dio's voice / primary action */
+    --accent-ink: #FFFFFF;
+    --accent-dim: rgba(40, 60, 122, 0.22);
+    --accent-tint: rgba(40, 60, 122, 0.06);
+    --red: #C0412B;             /* rubber-stamp red — overdue / late */
+    --red-dim: rgba(192, 65, 43, 0.12);
+    --amber: #B08A3E;
+    --ultra: #283C7A;
+    --violet-tint: #ECEEF6;     /* inkblue tint (kept name; now blue) */
+    --deep-violet: #1C2C5E;
+    --nyu-yellow: #D8F23A;      /* highlighter citron — the SIGNATURE mark */
+    --gold: #B08A3E;
+    /* added notebook tokens (safe additions) */
+    --marker: #D8F23A;
+    --marker-ink: #2B3000;
+    --quill: #3F7A4E;           /* ink green — done */
+    --quill-bg: #EAF3EC;
+    --vignette: rgba(251,250,246,0.4);
+    --noise-opacity: 0.05;
+    --grain-stripe: rgba(0,0,0,0.010);
 
     --pad: 28px;
-    --r: 2px;
-    /* NYU recommends Montserrat as the free Gotham alternative (replacing NYU Perstare in non-NYU contexts);
-       Frank Ruhl Libre as the secondary serif */
-    --display: "Montserrat", -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
-    --body:    "Montserrat", -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
-    --serif:   "Frank Ruhl Libre", "Source Serif 4", Georgia, serif;
+    --r: 8px;                   /* notebook radius (was 2px sharp) */
+    --display: "Fraunces", Georgia, "Times New Roman", serif;
+    --body:    "Archivo", -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --serif:   "Fraunces", "Frank Ruhl Libre", Georgia, serif;
     --mono:    "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   }
   /* NYU DARK — deep aubergine ground, cream foreground, lighter violet accent */
   [data-theme="dark"]{
-    /* NYU DARK — deep violet ground (NYU's "deep violet" backgrounds in marketing) */
-    --bg: #160a26;
-    --bg-2: #21103a;
-    --panel: #2a164a;
-    --panel-2: #34205a;
-    --line: #432b70;
-    --line-2: #5a3d8e;
-    --fg: #f5f0fa;
-    --fg-dim: #ddd5e8;
-    --muted: #ab9fc0;
-    --muted-2: #7e7090;
-    --accent: #c69cf0;           /* lighter violet for dark, Ultra-flavored */
-    --accent-ink: #160a26;
-    --accent-dim: rgba(198, 156, 240, 0.25);
-    --accent-tint: rgba(198, 156, 240, 0.10);
-    --red: #ec8a7c;
-    --red-dim: rgba(236, 138, 124, 0.14);
-    --amber: #e8c374;
-    --ultra: #b14df4;
-    --violet-tint: #2a1442;
-    --deep-violet: #5f3da3;
-    --nyu-yellow: #f4ec51;
-    --gold: #d4b06a;
-    --vignette: rgba(22,10,38,0.8);
-    --noise-opacity: 0.22;
+    /* DIO NOTEBOOK — dark: ink ground, paper-ink text, citron signature */
+    --bg: #14161B;
+    --bg-2: #1B1E25;
+    --panel: #20232B;
+    --panel-2: #272A33;
+    --line: #2E323C;
+    --line-2: #3C4049;
+    --fg: #FBFAF6;
+    --fg-dim: #D7D4CC;
+    --muted: #9A9DA6;
+    --muted-2: #6E717A;
+    --accent: #D8F23A;           /* citron pops on ink */
+    --accent-ink: #2B3000;
+    --accent-dim: rgba(216, 242, 58, 0.22);
+    --accent-tint: rgba(216, 242, 58, 0.10);
+    --red: #D8745F;
+    --red-dim: rgba(216, 116, 95, 0.16);
+    --amber: #E0C36A;
+    --ultra: #D8F23A;
+    --violet-tint: #232A18;
+    --deep-violet: #C7E04A;
+    --nyu-yellow: #D8F23A;
+    --gold: #D4B06A;
+    --marker: #D8F23A;
+    --marker-ink: #2B3000;
+    --quill: #6FBF7E;
+    --quill-bg: #1E2A20;
+    --vignette: rgba(20,22,27,0.8);
+    --noise-opacity: 0.18;
     --grain-stripe: rgba(255,255,255,0.012);
   }
   *{ box-sizing: border-box; }
@@ -2434,7 +2442,7 @@
     font-size: 9.5px;
     font-weight: 600;
     margin: 22px 0 8px;
-    color: #57068C;
+    color: var(--accent);
     text-transform: uppercase;
     letter-spacing: 0.14em;
     border-bottom: 1px solid #d6cfb8;
@@ -2484,7 +2492,7 @@
     position: absolute;
     left: -14px;
     width: 24px; height: 24px;
-    background: #57068C;
+    background: var(--accent);
     color: #faf7ed;
     font-family: var(--mono);
     font-size: 10px;
@@ -2859,7 +2867,7 @@
   .pdf-page h1{ font-family: var(--body); font-weight: 700; font-size: 24px; letter-spacing: -0.005em; color: #18120b; }
   .pdf-page .pdf-subtitle{ font-family: var(--serif); font-style: italic; color: #6d6d6d; }
   .pdf-page h2{
-    font-family: var(--body); font-weight: 700; color: #57068C;
+    font-family: var(--body); font-weight: 700; color: var(--accent);
     font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
     border-bottom: 1px solid #d6d6d6;
   }
@@ -8148,7 +8156,15 @@
 
     // Load the dock and the default view in parallel
     loadThreads();
-    loadToday();
+    // Deep-link support: /study?view=<thread> lets the notebook dashboard (/overview)
+    // and other entry points open a specific surface (e.g. ?view=week for the calendar).
+    let _deepView = null;
+    try { _deepView = new URLSearchParams(location.search).get('view'); } catch(_){}
+    const _deepOk = _deepView && (
+      ['today','week','reports','syllabus','homework'].includes(_deepView)
+      || /^(course-|concept-|syllabus-)/.test(_deepView)
+    );
+    if (_deepOk) { select(_deepView); } else { loadToday(); }
 
     // Wire the static-markup chat panels (today + week) and the
     // bottom-of-dock "+ new thread" CTA. Idempotent — won't double-wire.
@@ -8166,7 +8182,8 @@
     wireNamePill();
 
     // Default landing — already active in markup; just ensure tag is right.
-    select('today');
+    // Honor a ?view= deep link (e.g. the /overview "Calendar" link → week).
+    if (_deepOk) { select(_deepView); } else { select('today'); }
   })();
   (function syllabusAgent(){
     const view = document.querySelector('.view[data-view="syllabus"]');

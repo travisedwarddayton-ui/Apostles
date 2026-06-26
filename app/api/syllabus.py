@@ -97,7 +97,7 @@ have no chunks yet."""
                 "lms_id": row[0],
                 "title": row[1],
                 "code": row[2] or "",
-                "color": row[3] or "#175CFF",
+                "color": row[3] or "#283C7A",
             },
         })
 
