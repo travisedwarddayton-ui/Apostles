@@ -43,6 +43,10 @@
 /* make room for the fixed sidebar */
 .app{ left:236px !important; }
 @media (max-width:760px){ .sidebar{ display:none; } .app{ left:0 !important; } }
+/* the old "// threads" rail is gone — the shared sidebar is the only nav.
+   (DOM kept but hidden: ~70 JS refs drive it; CSS removal is the safe delete.) */
+.threads{ display:none !important; }
+.stage{ grid-template-columns: 1fr !important; }
 
   :root{
     /* DIO NOTEBOOK — "The Marked-Up Planner" (ported from the dio-dashboard comp).
@@ -4465,10 +4469,6 @@
       <div class="pill hide-sm" id="dock-name-pill" title="click to set your name"
            style="cursor:pointer;">{{ (student.name or student.email).lower() }}</div>
       <a class="pill" href="/logout" style="text-decoration:none;color:inherit;">sign out</a>
-      <div class="theme-toggle" id="themeToggle" role="button" tabindex="0" aria-label="Toggle theme">
-        <span class="th-opt th-dark">DARK</span>
-        <span class="th-opt th-light">LIGHT</span>
-      </div>
     </div>
   </header>
 
@@ -4882,23 +4882,11 @@
 
 <script src="/static/pdfjs.min.js"></script>
 <script>
-  // theme toggle
+  // Notebook light is the only theme now — unified with every other page.
+  // Force it and overwrite any stale 'dark' preference from the old toggle.
   (function(){
-    const root = document.documentElement;
-    function set(t){
-      root.dataset.theme = t;
-      try { localStorage.setItem('dio-theme', t); } catch(_){}
-    }
-    let saved = null;
-    try { saved = localStorage.getItem('dio-theme'); } catch(_){}
-    set(saved || 'light');
-    const t = document.getElementById('themeToggle');
-    function toggle(){ set(root.dataset.theme === 'light' ? 'dark' : 'light'); }
-    t.addEventListener('click', toggle);
-    t.addEventListener('keydown', (e)=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); toggle(); } });
-    // also: clicking either label jumps directly to that theme
-    t.querySelector('.th-dark').addEventListener('click', (e)=>{ e.stopPropagation(); set('dark'); });
-    t.querySelector('.th-light').addEventListener('click', (e)=>{ e.stopPropagation(); set('light'); });
+    document.documentElement.dataset.theme = 'light';
+    try { localStorage.setItem('dio-theme', 'light'); } catch(_){}
   })();
 </script>
 <script>
