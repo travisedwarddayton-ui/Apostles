@@ -803,6 +803,65 @@ async def alerts_page(request: Request, level: str = "all"):
     return response
 
 
+@app.get("/courses", response_class=HTMLResponse)
+async def courses_page(request: Request):
+    """Server-rendered course list in the notebook design system (sibling of
+    /overview, /calendar, /inbox, /alerts), built from the real :LMSCourse spine
+    (via get_courses in the shared context). Honest empty state when no courses
+    have synced."""
+    import re
+
+    ctx = await _notebook_page_context(request)
+    if isinstance(ctx, RedirectResponse):
+        return ctx
+
+    _SEASONS = {"FA": "Fall", "FALL": "Fall", "SP": "Spring", "SPRING": "Spring",
+                "SU": "Summer", "SUMMER": "Summer", "WI": "Winter", "WINTER": "Winter"}
+
+    def _term(code: str, name: str) -> str:
+        blob = f"{code or ''} {name or ''}"
+        m = re.search(r"\b(FALL|SPRING|SUMMER|WINTER|FA|SP|SU|WI)\s?_?'?(\d{2,4})\b", blob, re.I)
+        if not m:
+            return ""
+        season = _SEASONS.get(m.group(1).upper(), "")
+        yr = m.group(2)
+        if len(yr) == 2:
+            yr = "20" + yr
+        return f"{season} {yr}".strip()
+
+    cards = []
+    for c in ctx.get("courses", []):
+        name = (c.get("name") or c.get("code") or "Untitled course").strip()
+        code = (c.get("code") or "").strip()
+        cards.append({
+            "name": name,
+            "code": code,
+            "term": _term(code, name),
+            "assignments": int(c.get("assignments") or 0),
+            "modules": int(c.get("modules") or 0),
+            "initial": (name[:1] or "?").upper(),
+        })
+    cards.sort(key=lambda x: x["name"].lower())
+
+    total_assignments = sum(c["assignments"] for c in cards)
+    total_modules = sum(c["modules"] for c in cards)
+
+    response = templates.TemplateResponse(
+        "courses.html",
+        {
+            **{k: v for k, v in ctx.items() if k != "email"},
+            "course_cards": cards,
+            "course_count": len(cards),
+            "total_assignments": total_assignments,
+            "total_modules": total_modules,
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
 @app.get("/calendar", response_class=HTMLResponse)
 async def calendar_page(request: Request, offset: int = 0):
     """Weekly calendar in the notebook design system (same look as /overview),
