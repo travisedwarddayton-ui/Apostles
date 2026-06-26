@@ -932,6 +932,97 @@ async def coach_page(request: Request):
     return response
 
 
+@app.get("/assignments", response_class=HTMLResponse)
+async def assignments_page(request: Request, show: str = "all"):
+    """Server-rendered assignments in the notebook design system (sibling of the
+    other notebook pages), built from the real :LMSAssignment spine grouped by
+    course. ``show`` filters: all | dated | undated. Honest empty state."""
+    from datetime import datetime, date
+
+    ctx = await _notebook_page_context(request)
+    if isinstance(ctx, RedirectResponse):
+        return ctx
+
+    from app.graph.queries import get_assignments
+    try:
+        raw = get_assignments(ctx["email"])
+    except Exception:
+        raw = []
+
+    today = date.today()
+
+    def _due(s):
+        if not s:
+            return None
+        try:
+            dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        except Exception:
+            return None
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        return dt
+
+    show = show if show in ("all", "dated", "undated") else "all"
+
+    dated_total = 0
+    undated_total = 0
+    by_course = {}
+    order = []
+    for a in raw:
+        title = (a.get("title") or "Untitled assignment").strip()
+        course = (a.get("course") or "Other").strip() or "Other"
+        dt = _due(a.get("due_date"))
+        if dt:
+            dated_total += 1
+        else:
+            undated_total += 1
+        if show == "dated" and not dt:
+            continue
+        if show == "undated" and dt:
+            continue
+        item = {
+            "title": title,
+            "due_label": dt.strftime("%a, %b %-d, %Y") if dt else "",
+            "overdue": bool(dt and dt.date() < today),
+            "upcoming": bool(dt and dt.date() >= today),
+            "_sort": (0, dt) if dt else (1, None),
+        }
+        if course not in by_course:
+            by_course[course] = []
+            order.append(course)
+        by_course[course].append(item)
+
+    groups = []
+    for course in sorted(order, key=lambda c: (c == "Other", c.lower())):
+        items = by_course[course]
+        items.sort(key=lambda x: (x["_sort"][0], x["_sort"][1] or datetime.max))
+        for it in items:
+            it.pop("_sort", None)
+        groups.append({
+            "course": course,
+            "count": len(items),
+            "overdue_count": sum(1 for it in items if it["overdue"]),
+            "rows": items,
+        })
+
+    response = templates.TemplateResponse(
+        "assignments.html",
+        {
+            **{k: v for k, v in ctx.items() if k != "email"},
+            "groups": groups,
+            "show": show,
+            "total_count": len(raw),
+            "dated_count": dated_total,
+            "undated_count": undated_total,
+            "shown_count": sum(g["count"] for g in groups),
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
 @app.get("/calendar", response_class=HTMLResponse)
 async def calendar_page(request: Request, offset: int = 0):
     """Weekly calendar in the notebook design system (same look as /overview),

@@ -140,6 +140,22 @@ def get_courses(email: str) -> list[dict]:
     return [dict(zip([h[1] for h in result.header], row)) for row in result.result_set]
 
 
+def get_assignments(email: str) -> list[dict]:
+    """Every LMS assignment for the student with its parent course, flat dicts
+    ({lms_id, title, due_date, course, course_code}). Assignments with no parent
+    course come back with course=None (grouped under "Other" by the caller).
+    Source of truth for the server-rendered /assignments page."""
+    graph = get_student_graph(email)
+    result = graph.query("""
+        MATCH (a:LMSAssignment {student_email: $email})
+        OPTIONAL MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a)
+        RETURN a.lms_id AS lms_id, a.title AS title, a.due_date AS due_date,
+               c.title AS course, c.code AS course_code
+        ORDER BY a.due_date ASC
+        """, {"email": email})
+    return [dict(zip([h[1] for h in result.header], row)) for row in result.result_set]
+
+
 def get_upcoming_deadlines(email: str, days: int = 7) -> list[dict]:
     """Get upcoming calendar events."""
     graph = get_student_graph(email)

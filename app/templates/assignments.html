@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dio — Assignments</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/static/notebook.css?v=20260626a" />
+<style>
+/* ── Assignments — notebook components ── */
+.asg-masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
+.asg-title { font-family: 'Fraunces', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
+.asg-sub { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
+.asg-filter { display: flex; gap: 8px; margin-bottom: 18px; flex-wrap: wrap; }
+.asg-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink-soft); text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; letter-spacing: .4px; transition: border-color .12s, color .12s; }
+.asg-chip:hover { border-color: var(--inkblue); color: var(--inkblue); }
+.asg-chip.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+.asg-chip .n { font-weight: 700; }
+.asg-group { margin-bottom: 22px; }
+.asg-grouphead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 9px; padding-bottom: 7px; border-bottom: 1px solid var(--rule); }
+.asg-coursename { font-family: 'Fraunces', serif; font-size: 16px; font-weight: 600; color: var(--ink); }
+.asg-coursemeta { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .3px; color: var(--ink-faint); }
+.asg-overdue-tag { font-family: 'JetBrains Mono', monospace; font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--stamp); background: var(--stamp-bg); padding: 2px 7px; border-radius: 4px; }
+.asg-list { display: flex; flex-direction: column; }
+.asg-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 14px; padding: 11px 4px; border-bottom: 1px solid var(--rule-soft, var(--rule)); text-decoration: none; }
+.asg-row:last-child { border-bottom: 0; }
+.asg-row:hover .asg-name { color: var(--inkblue); }
+.asg-name { font-size: 13px; font-weight: 600; color: var(--ink); line-height: 1.34; }
+.asg-due { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.asg-due-date { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--ink-faint); }
+.asg-due-date.overdue { color: var(--stamp); }
+.asg-due-date.upcoming { color: var(--quill); }
+.asg-pill { font-family: 'JetBrains Mono', monospace; font-size: 8.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }
+.asg-pill.overdue { color: var(--stamp); background: var(--stamp-bg); }
+.asg-pill.upcoming { color: var(--quill); background: var(--quill-bg); }
+.asg-pill.nodate { color: var(--ink-faint); background: var(--paper); border: 1px solid var(--rule); }
+.asg-blank { display: flex; align-items: center; gap: 12px; padding: 22px 20px; border: 1px dashed var(--rule); border-radius: var(--radius-md); background: var(--paper); color: var(--ink-soft); font-size: 13px; line-height: 1.5; }
+.asg-blank-mark { font-family: 'Fraunces', serif; font-size: 26px; color: var(--rule); line-height: 1; }
+.asg-blank a { color: var(--inkblue); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--inkblue) 35%, transparent); }
+.asg-blank a:hover { border-bottom-color: var(--inkblue); }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════ SIDEBAR ═══════════════ -->
+<nav class="sidebar">
+  <div class="brand">
+    <span class="brand-name">Dio</span>
+    <span class="brand-tag">study&nbsp;OS</span>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Today</div>
+    <a class="nav-item" href="/overview">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      Dashboard
+    </a>
+    <a class="nav-item" href="/calendar">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="16" y1="2" x2="16" y2="5"/></svg>
+      Calendar{% if upcoming_count %} <span class="nav-count">{{ upcoming_count }}</span>{% endif %}
+    </a>
+    <a class="nav-item" href="/inbox">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+      Inbox{% if emails_count %} <span class="nav-count">{{ emails_count }}</span>{% endif %}
+    </a>
+    <a class="nav-item" href="/alerts">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      Alerts{% if nudges %} <span class="nav-count alert">{{ nudges|length }}</span>{% endif %}
+    </a>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Academics</div>
+    <a class="nav-item" href="/courses">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      Courses{% if courses %} <span class="nav-count">{{ courses|length }}</span>{% endif %}
+    </a>
+    <a class="nav-item" href="/coach">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.1 14c.18-.98.65-1.74 1.4-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5.76.76 1.23 1.52 1.4 2.5"/></svg>
+      Coach
+    </a>
+    <a class="nav-item active" href="/assignments">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14l2 2 4-4"/></svg>
+      Assignments
+    </a>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Growth</div>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+      Goals &amp; Values
+    </a>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><line x1="3" y1="22" x2="21" y2="22"/><path d="M6 22V8l6-4 6 4v14"/><line x1="10" y1="22" x2="10" y2="15"/><line x1="14" y1="22" x2="14" y2="15"/></svg>
+      Campus <span class="phase">PHASE 2</span>
+    </a>
+  </div>
+
+  <div class="sidebar-foot">
+    <a class="me" href="/study">
+      <div class="me-avatar">{{ initials }}</div>
+      <div class="me-info">
+        <div class="me-name">{{ student.name }}</div>
+        <div class="me-school">{{ school }}</div>
+      </div>
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+    </a>
+  </div>
+</nav>
+
+<!-- ═══════════════ MAIN ═══════════════ -->
+<div class="main">
+  <header class="topbar">
+    <div class="greeting">
+      {{ greeting }}, <strong>{{ first_name }}</strong><span class="dot">·</span><span class="date">{{ today_str }}</span>
+    </div>
+    <a class="search" href="/study">
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      Search assignments, emails, concepts
+    </a>
+    <a class="iconbtn" href="/overview" aria-label="Back to dashboard">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </a>
+  </header>
+
+  <nav class="tabs">
+    <a class="tab" href="/overview">Overview</a>
+    <a class="tab" href="/courses">Courses</a>
+    <a class="tab active" href="/assignments">Assignments</a>
+    <a class="tab" href="/coach">Coach</a>
+  </nav>
+
+  <div class="body">
+    <div class="asg-masthead">
+      <div>
+        <div class="eyebrow">
+          <svg class="ic ic-sm nib" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M12 3l1.8 5.4L19.5 10l-5.7 1.6L12 17l-1.8-5.4L4.5 10l5.7-1.6L12 3z"/></svg>
+          Everything on your plate
+        </div>
+        <div class="asg-title">Assignments</div>
+        <div class="asg-sub">{{ total_count }} total · {{ dated_count }} with a due date · {{ undated_count }} undated</div>
+      </div>
+    </div>
+
+    <div class="asg-filter">
+      <a class="asg-chip{% if show == 'all' %} active{% endif %}" href="/assignments">All <span class="n">{{ total_count }}</span></a>
+      <a class="asg-chip{% if show == 'dated' %} active{% endif %}" href="/assignments?show=dated">With due date <span class="n">{{ dated_count }}</span></a>
+      <a class="asg-chip{% if show == 'undated' %} active{% endif %}" href="/assignments?show=undated">Undated <span class="n">{{ undated_count }}</span></a>
+    </div>
+
+    {% if groups %}
+    {% for g in groups %}
+    <div class="asg-group">
+      <div class="asg-grouphead">
+        <span class="asg-coursename">{{ g.course }}</span>
+        <span class="asg-coursemeta">{{ g.count }} item{{ '' if g.count == 1 else 's' }}</span>
+        {% if g.overdue_count %}<span class="asg-overdue-tag">{{ g.overdue_count }} overdue</span>{% endif %}
+      </div>
+      <div class="asg-list">
+        {% for a in g.rows %}
+        <a class="asg-row" href="/study">
+          <span class="asg-name">{{ a.title }}</span>
+          <span class="asg-due">
+            {% if a.due_label %}<span class="asg-due-date{% if a.overdue %} overdue{% elif a.upcoming %} upcoming{% endif %}">{{ a.due_label }}</span>{% endif %}
+            {% if a.overdue %}<span class="asg-pill overdue">Past due</span>{% elif a.upcoming %}<span class="asg-pill upcoming">Upcoming</span>{% else %}<span class="asg-pill nodate">No date</span>{% endif %}
+          </span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+    {% else %}
+    <div class="asg-blank">
+      <span class="asg-blank-mark">·</span>
+      <div>
+        {% if show != 'all' %}
+          No <strong>{{ show }}</strong> assignments. <a href="/assignments">See all assignments</a>.
+        {% else %}
+          No assignments synced yet. Once your courses sync from the portal, every
+          assignment lands here, grouped by course. <a href="/study">Open the study layer →</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+</body>
+</html>
