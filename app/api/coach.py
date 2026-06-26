@@ -63,23 +63,12 @@ def _agency_block(email: str) -> str:
     return "\n".join(parts) + "\n"
 
 
-@router.get("/coach/weaknesses")
-async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15,
-                     min_assignments: int = 2, min_points: float = 5.0):
-    """Concepts where the student's average grade is < threshold percent.
-
-    Filters applied to keep "weak spot" signals meaningful:
-      - Only past-due assignments (future ones can't be a knowledge weakness yet).
-      - Only assignments worth at least `min_points` (default 5) — tiny
-        2-point "current events" busywork shouldn't drive the dashboard.
-      - At least `min_assignments` (default 2) graded assignments must
-        mention the concept — single-zero hits are noise, often "didn't do
-        the survey" rather than "doesn't understand the material."
-    """
-    email = _student_email(request)
-    if not email:
-        raise HTTPException(401, "Not authenticated")
-
+def load_weaknesses(email: str, threshold: float = 75.0, limit: int = 15,
+                    min_assignments: int = 2, min_points: float = 5.0) -> list[dict]:
+    """Concepts where the student's average grade is < threshold percent — the
+    single source of truth shared by the JSON ``/coach/weaknesses`` endpoint and
+    the server-rendered ``/coach`` page. Requires graded (submission_score)
+    past-due assignments; returns [] honestly when no grades have synced."""
     graph = get_student_graph(email)
     rows = rows_to_dicts(graph.query("""
         MATCH (a:LMSAssignment {student_email: $email})-[:MENTIONS]->
@@ -103,11 +92,52 @@ async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15,
         ORDER BY avg_pct ASC, asg_count DESC
         LIMIT $limit
         """, {"email": email, "threshold": float(threshold), "limit": int(limit), "min_assignments": int(min_assignments), "min_points": float(min_points)}))
-    return {
-        "threshold": threshold,
-        "weaknesses": [dict(zip(['concept', 'avg_pct', 'asg_count', 'samples', 'course_count', 'mention_count'], r)) for r in rows],
-        "count": len(rows),
-    }
+    return rows  # rows_to_dicts already keys by RETURN alias
+
+
+def load_cross_course(email: str, min_courses: int = 2, limit: int = 25) -> list[dict]:
+    """Concepts spanning min_courses+ of the student's courses — shared by the
+    JSON ``/coach/cross-course`` endpoint and the ``/coach`` page."""
+    graph = get_student_graph(email)
+    rows = rows_to_dicts(graph.query("""
+        MATCH (g:Concept {student_email: $email})
+        WHERE g.course_count >= $min_courses
+        OPTIONAL MATCH (course:LMSCourse {student_email: $email})
+          -[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
+        WITH g, collect(DISTINCT course.title) AS courses
+        RETURN g.name AS concept, g.course_count AS course_count,
+               g.mention_count AS mentions, courses
+        ORDER BY g.course_count DESC, g.mention_count DESC
+        LIMIT $limit
+        """, {"email": email, "min_courses": int(min_courses), "limit": int(limit)}))
+    return rows
+
+
+def load_top_concepts(email: str, limit: int = 18) -> list[dict]:
+    """The most-mentioned concepts across the student's synced material — the
+    "what your term is built on" foundation list. Always populated once concept
+    extraction has run, independent of grades."""
+    graph = get_student_graph(email)
+    rows = rows_to_dicts(graph.query("""
+        MATCH (g:Concept {student_email: $email})
+        WHERE g.mention_count IS NOT NULL
+        RETURN g.name AS concept, g.course_count AS course_count,
+               g.mention_count AS mentions
+        ORDER BY g.mention_count DESC, g.course_count DESC
+        LIMIT $limit
+        """, {"email": email, "limit": int(limit)}))
+    return rows
+
+
+@router.get("/coach/weaknesses")
+async def weaknesses(request: Request, threshold: float = 75.0, limit: int = 15,
+                     min_assignments: int = 2, min_points: float = 5.0):
+    """Concepts where the student's average grade is < threshold percent."""
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    rows = load_weaknesses(email, threshold, limit, min_assignments, min_points)
+    return {"threshold": threshold, "weaknesses": rows, "count": len(rows)}
 
 
 @router.get("/coach/concept/{name}")
@@ -348,24 +378,8 @@ async def cross_course(request: Request, min_courses: int = 2, limit: int = 25):
     email = _student_email(request)
     if not email:
         raise HTTPException(401, "Not authenticated")
-
-    graph = get_student_graph(email)
-    rows = rows_to_dicts(graph.query("""
-        MATCH (g:Concept {student_email: $email})
-        WHERE g.course_count >= $min_courses
-        OPTIONAL MATCH (course:LMSCourse {student_email: $email})
-          -[:COVERS]->(:LMSConcept)-[:CANONICALIZES_AS]->(g)
-        WITH g, collect(DISTINCT course.title) AS courses
-        RETURN g.name AS concept, g.course_count AS course_count,
-               g.mention_count AS mentions, courses
-        ORDER BY g.course_count DESC, g.mention_count DESC
-        LIMIT $limit
-        """, {"email": email, "min_courses": int(min_courses), "limit": int(limit)}))
-    return {
-        "min_courses": min_courses,
-        "concepts": [dict(zip(['concept', 'course_count', 'mentions', 'courses'], r)) for r in rows],
-        "count": len(rows),
-    }
+    rows = load_cross_course(email, min_courses, limit)
+    return {"min_courses": min_courses, "concepts": rows, "count": len(rows)}
 
 
 @router.post("/coach/sync-grades")

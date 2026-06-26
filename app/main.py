@@ -862,6 +862,76 @@ async def courses_page(request: Request):
     return response
 
 
+@app.get("/coach", response_class=HTMLResponse)
+async def coach_page(request: Request):
+    """Server-rendered coaching dashboard in the notebook design system (sibling
+    of /overview, /calendar, /inbox, /alerts, /courses). Three grounded views from
+    the concept graph: grade-based weak spots, cross-course connections, and the
+    most-covered core concepts. Each section has an honest empty/locked state."""
+    ctx = await _notebook_page_context(request)
+    if isinstance(ctx, RedirectResponse):
+        return ctx
+    email = ctx["email"]
+
+    from app.api.coach import load_weaknesses, load_cross_course, load_top_concepts
+    try:
+        weaknesses = load_weaknesses(email, threshold=75.0, limit=12)
+    except Exception:
+        weaknesses = []
+    try:
+        connections = load_cross_course(email, min_courses=2, limit=18)
+    except Exception:
+        connections = []
+    try:
+        core = load_top_concepts(email, limit=18)
+    except Exception:
+        core = []
+
+    weak_spots = [{
+        "concept": w.get("concept") or "",
+        "avg_pct": int(round(w.get("avg_pct") or 0)),
+        "asg_count": int(w.get("asg_count") or 0),
+        "course_count": int(w.get("course_count") or 0),
+    } for w in weaknesses if w.get("concept")]
+
+    connection_cards = [{
+        "concept": c.get("concept") or "",
+        "course_count": int(c.get("course_count") or 0),
+        "courses": [t for t in (c.get("courses") or []) if t][:4],
+        "mentions": int(c.get("mentions") or 0),
+    } for c in connections if c.get("concept")]
+
+    core_concepts = [{
+        "concept": c.get("concept") or "",
+        "course_count": int(c.get("course_count") or 0),
+        "mentions": int(c.get("mentions") or 0),
+    } for c in core if c.get("concept")]
+
+    try:
+        g = get_student_graph(email)
+        cres = g.query("MATCH (c:Concept {student_email: $email}) RETURN count(c)", {"email": email})
+        concept_total = int(cres.result_set[0][0]) if cres.result_set else len(core_concepts)
+    except Exception:
+        concept_total = len(core_concepts)
+
+    response = templates.TemplateResponse(
+        "coach.html",
+        {
+            **{k: v for k, v in ctx.items() if k != "email"},
+            "weak_spots": weak_spots,
+            "connections": connection_cards,
+            "core_concepts": core_concepts,
+            "has_grades": bool(weak_spots),
+            "concept_total": concept_total,
+            "connection_count": len(connection_cards),
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
 @app.get("/calendar", response_class=HTMLResponse)
 async def calendar_page(request: Request, offset: int = 0):
     """Weekly calendar in the notebook design system (same look as /overview),
