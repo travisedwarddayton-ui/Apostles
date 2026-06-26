@@ -46,71 +46,7 @@
 <body>
 
 <!-- ═══════════════ SIDEBAR ═══════════════ -->
-<nav class="sidebar">
-  <div class="brand">
-    <span class="brand-name">Dio</span>
-    <span class="brand-tag">study&nbsp;OS</span>
-  </div>
-
-  <div class="nav-section">
-    <div class="nav-label">Today</div>
-    <a class="nav-item" href="/overview">
-      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-      Dashboard
-    </a>
-    <a class="nav-item" href="/calendar">
-      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="16" y1="2" x2="16" y2="5"/></svg>
-      Calendar{% if upcoming_count %} <span class="nav-count">{{ upcoming_count }}</span>{% endif %}
-    </a>
-    <a class="nav-item active" href="/inbox">
-      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
-      Inbox{% if unread_count %} <span class="nav-count">{{ unread_count }}</span>{% endif %}
-    </a>
-    <a class="nav-item" href="/alerts">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
-      Alerts{% if nudges %} <span class="nav-count alert">{{ nudges|length }}</span>{% endif %}
-    </a>
-  </div>
-
-  <div class="nav-section">
-    <div class="nav-label">Academics</div>
-    <a class="nav-item" href="/courses">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      Courses{% if courses %} <span class="nav-count">{{ courses|length }}</span>{% endif %}
-    </a>
-    <a class="nav-item" href="/coach">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.1 14c.18-.98.65-1.74 1.4-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5.76.76 1.23 1.52 1.4 2.5"/></svg>
-      Coach
-    </a>
-    <a class="nav-item" href="/assignments">
-      <svg class="ic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14l2 2 4-4"/></svg>
-      Assignments
-    </a>
-  </div>
-
-  <div class="nav-section">
-    <div class="nav-label">Growth</div>
-    <a class="nav-item" href="/study">
-      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
-      Goals &amp; Values
-    </a>
-    <a class="nav-item" href="/study">
-      <svg class="ic" viewBox="0 0 24 24"><line x1="3" y1="22" x2="21" y2="22"/><path d="M6 22V8l6-4 6 4v14"/><line x1="10" y1="22" x2="10" y2="15"/><line x1="14" y1="22" x2="14" y2="15"/></svg>
-      Campus <span class="phase">PHASE 2</span>
-    </a>
-  </div>
-
-  <div class="sidebar-foot">
-    <a class="me" href="/study">
-      <div class="me-avatar">{{ initials }}</div>
-      <div class="me-info">
-        <div class="me-name">{{ student.name }}</div>
-        <div class="me-school">{{ school }}</div>
-      </div>
-      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-    </a>
-  </div>
-</nav>
+{% set active = "inbox" %}{% include "_sidebar.html" %}
 
 <!-- ═══════════════ MAIN ═══════════════ -->
 <div class="main">
@@ -131,7 +67,7 @@
     <a class="tab" href="/overview">Overview</a>
     <a class="tab" href="/calendar">This Week</a>
     <a class="tab active" href="/inbox">Inbox</a>
-    <a class="tab" href="/study">Study Blocks</a>
+    <a class="tab" href="/calendar">Study Blocks</a>
   </nav>
 
   <div class="body">

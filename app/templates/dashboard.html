@@ -12,6 +12,38 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Frank+Ruhl+Libre:wght@300;400;500;700;900&display=swap" rel="stylesheet">
 <style>
+/* ════ Notebook sidebar — shared partial _sidebar.html, scoped & self-contained ════ */
+.sidebar{ --sb-marker:#D8F23A; --sb-marker-ink:#2B3000; --sb-stamp:#C0412B; --sb-r:7px; --sb-t:150ms cubic-bezier(.2,.6,.2,1);
+  width:236px; background:#16181D; display:flex; flex-direction:column; position:fixed; inset:0 auto 0 0; z-index:200; padding:22px 0 16px;
+  font-family:'Archivo',system-ui,sans-serif; }
+.sidebar .brand{ display:flex; align-items:baseline; gap:9px; padding:0 22px 22px; border-bottom:1px solid rgba(255,255,255,.08); }
+.sidebar .brand-name{ font-family:'Fraunces',serif; font-optical-sizing:144; font-size:28px; font-weight:500; color:#fff; letter-spacing:-.5px; line-height:1; }
+.sidebar .brand-tag{ font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:2px; color:var(--sb-marker); text-transform:uppercase; align-self:center; }
+.sidebar .nav-section{ padding:18px 12px 2px; }
+.sidebar .nav-label{ font-family:'JetBrains Mono',monospace; font-size:9.5px; font-weight:500; letter-spacing:1.6px; text-transform:uppercase; color:rgba(255,255,255,.30); padding:0 11px 9px; }
+.sidebar .nav-item{ display:flex; align-items:center; gap:11px; padding:8px 11px; border-radius:var(--sb-r); color:rgba(255,255,255,.62); cursor:pointer; font-size:13.5px; font-weight:400; transition:background var(--sb-t),color var(--sb-t); position:relative; margin-bottom:1px; text-decoration:none; }
+.sidebar .nav-item:hover{ background:rgba(255,255,255,.06); color:rgba(255,255,255,.92); }
+.sidebar .nav-item .ic{ width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:rgba(255,255,255,.5); transition:color var(--sb-t); flex:0 0 auto; }
+.sidebar .nav-item:hover .ic{ color:rgba(255,255,255,.85); }
+.sidebar .nav-item.active{ background:rgba(255,255,255,.05); color:#fff; font-weight:500; }
+.sidebar .nav-item.active .ic{ color:var(--sb-marker); }
+.sidebar .nav-item.active::before{ content:''; position:absolute; left:-12px; top:6px; bottom:6px; width:3px; border-radius:0 3px 3px 0; background:var(--sb-marker); }
+.sidebar .nav-count{ margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:500; color:rgba(255,255,255,.42); }
+.sidebar .nav-count.alert{ color:var(--sb-stamp); }
+.sidebar .phase{ margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:8.5px; letter-spacing:.5px; color:rgba(255,255,255,.5); border:1px dashed rgba(255,255,255,.22); border-radius:20px; padding:1px 7px; }
+.sidebar .sidebar-foot{ margin-top:auto; padding:14px 12px 0; border-top:1px solid rgba(255,255,255,.08); }
+.sidebar .me{ display:flex; align-items:center; gap:10px; padding:9px 11px; border-radius:var(--sb-r); cursor:pointer; transition:background var(--sb-t); text-decoration:none; }
+.sidebar .me:hover{ background:rgba(255,255,255,.06); }
+.sidebar .me-avatar{ width:32px; height:32px; border-radius:8px; background:var(--sb-marker); color:var(--sb-marker-ink); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; flex-shrink:0; font-family:'JetBrains Mono',monospace; }
+.sidebar .me-info{ flex:1; min-width:0; }
+.sidebar .me-name{ font-size:13px; font-weight:600; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sidebar .me-school{ font-size:11px; color:rgba(255,255,255,.4); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sidebar .me .ic{ width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; color:rgba(255,255,255,.3); }
+.sidebar .ic-sm{ width:15px; height:15px; }
+/* make room for the fixed sidebar */
+.app{ left:236px !important; }
+@media (max-width:760px){ .sidebar{ display:none; } .app{ left:0 !important; } }
+
   :root{
     /* DIO NOTEBOOK — "The Marked-Up Planner" (ported from the dio-dashboard comp).
        Same token NAMES as before so every component restyles via these vars. */
@@ -4421,6 +4453,8 @@
 </style>
 </head>
 <body>
+
+{% set active = active|default("") %}{% include "_sidebar.html" %}
 
 <div class="app">
 

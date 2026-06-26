@@ -274,79 +274,26 @@ async def index(request: Request):
 
 @app.get("/study", response_class=HTMLResponse)
 async def study(request: Request):
-    email = request.session.get("student_email")
-    if not email:
-        return RedirectResponse("/")
+    # Reuse the shared notebook context so the SPA carries the SAME sidebar
+    # (identity, counts) as every notebook page — one nav everywhere.
+    ctx = await _notebook_page_context(request)
+    if isinstance(ctx, RedirectResponse):
+        return ctx
+    email = ctx["email"]
+    student = ctx["student"]
 
-    # Look up student from Neo4j (single source of truth)
-    student = await get_student_by_email(email)
-    if not student:
-        # Portal-login students may not be in the OAuth store — check Neo4j directly
-        graph = get_student_graph(email)
-        result = graph.query(
-            "MATCH (st:Student {email: $email}) RETURN st.email AS email, st.name AS name, st.university_domain AS domain",
-            {"email": email},
-        )
-        if result.result_set:
-            r = result.result_set[0]
-            student = {
-                "email": email,
-                "name": r[1] or email.split("@")[0],
-                "domain": r[2] or "",
-                "provider": "portal",
-                "sync_status": "active",
-            }
-
-    if not student:
-        request.session.clear()
-        return RedirectResponse("/")
-
-    # Name resolution: prefer a real name from the LMS profile (when the
-    # CourseAgent's profile-fetch has landed it on the Student node) over
-    # the email-prefix fallback. Order of preference:
-    #   1. Mongo students.name           (set by OAuth flows that captured it)
-    #   2. Student.profile_full_name     (LMS profile, when ingested)
-    #   3. Student.profile_preferred_name
-    #   4. Student.profile_first_name
-    #   5. Student.name                  (legacy)
-    #   6. email.split('@')[0]           (final, ugly but truthful)
-    if not student.get("name"):
-        try:
-            g = get_student_graph(email)
-            r = g.query(
-                """
-                MATCH (s:Student {email: $email})
-                RETURN coalesce(s.profile_full_name, '')      AS full,
-                       coalesce(s.profile_preferred_name, '') AS preferred,
-                       coalesce(s.profile_first_name, '')     AS first,
-                       coalesce(s.name, '')                   AS legacy
-                """,
-                {"email": email},
-            )
-            if r.result_set:
-                full, preferred, first, legacy = r.result_set[0]
-                resolved = (full or preferred or first or legacy or "").strip()
-                if resolved:
-                    student["name"] = resolved
-        except Exception:
-            # Non-fatal: fall through to email-prefix fallback below.
-            pass
-    if not student.get("name"):
-        student["name"] = email.split("@")[0]
-
-    courses = get_courses(email)
-    upcoming = get_upcoming_deadlines(email, days=7)
-    nudges = generate_nudges(email)
+    try:
+        upcoming = get_upcoming_deadlines(email, days=7)
+    except Exception:
+        upcoming = []
 
     response = templates.TemplateResponse(
         "dashboard.html",
         {
-            "request": request,
-            "student": student,
+            **{k: v for k, v in ctx.items() if k != "email"},
             "sync_status": student.get("sync_status", "never_synced") or "never_synced",
-            "courses": courses,
             "upcoming": upcoming,
-            "nudges": nudges,
+            "active": "",  # no notebook nav-item maps to the study SPA
         },
     )
     # The dashboard inlines its JS, so any browser-cached copy will pin stale
