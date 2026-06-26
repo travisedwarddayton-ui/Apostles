@@ -451,22 +451,15 @@ def _row(rec: dict) -> dict:
     }
 
 
-@router.get("/email/inbox")
-async def email_inbox(request: Request, refresh: bool = False, limit: int = 100):
-    """
-    Triaged inbox for the dashboard's email-agent briefing.
-    Reads :PortalEmail nodes for the current student, classifies each by
-    urgency heuristics, and returns urgent/high/normal tiers plus counts.
+def load_inbox(email: str, limit: int = 100) -> dict:
+    """Triaged inbox payload for a student — the single source of truth shared by
+    the JSON ``/email/inbox`` endpoint and the server-rendered ``/inbox`` page.
 
-    Response:
-        {
-          fetchedAt, totalUnread, urgentCount, highCount, normalCount,
-          urgent: [...], high: [...], normal: [...],
-          byAccount: { "<portal_domain>": <count>, ... },
-          reauthRequired: []   # Phase 5 will populate this
-        }
+    Reads non-dismissed :PortalEmail nodes, shapes each via ``_row`` (urgency +
+    action-needed heuristics), and buckets into urgent/high/normal tiers with
+    counts. Empty (no PortalEmail) is a valid, honest result — the page renders
+    a "no mail synced yet" state rather than anything fabricated.
     """
-    email = _get_student_email(request)
     rows: list[dict] = []
     by_account: dict[str, int] = {}
 
@@ -490,19 +483,19 @@ async def email_inbox(request: Request, refresh: bool = False, limit: int = 100)
         """,
         {"email": email, "limit": limit},
     )
-    
+
     for r in result.result_set:
         row = _row({
-            "id": r[0],  # id column
-            "message_id": r[1],  # message_id column
-            "subject": r[2],  # subject column
-            "from_addr": r[3],  # from_addr column
-            "from_name": r[4],  # from_name column
-            "snippet": r[5],  # snippet column
-            "body": r[6],  # body column
-            "date": r[7],  # date column
-            "is_read": r[8],  # is_read column
-            "portal_domain": r[9],  # portal_domain column
+            "id": r[0],
+            "message_id": r[1],
+            "subject": r[2],
+            "from_addr": r[3],
+            "from_name": r[4],
+            "snippet": r[5],
+            "body": r[6],
+            "date": r[7],
+            "is_read": r[8],
+            "portal_domain": r[9],
         })
         rows.append(row)
         by_account[row["accountId"]] = by_account.get(row["accountId"], 0) + 1
@@ -516,6 +509,7 @@ async def email_inbox(request: Request, refresh: bool = False, limit: int = 100)
     return {
         "fetchedAt": datetime.now(timezone.utc).isoformat(),
         "totalUnread": total_unread,
+        "totalCount": len(rows),
         "urgentCount": len(urgent),
         "highCount": len(high),
         "normalCount": len(normal),
@@ -525,6 +519,25 @@ async def email_inbox(request: Request, refresh: bool = False, limit: int = 100)
         "byAccount": by_account,
         "reauthRequired": [],   # Phase 5 will populate
     }
+
+
+@router.get("/email/inbox")
+async def email_inbox(request: Request, refresh: bool = False, limit: int = 100):
+    """
+    Triaged inbox for the dashboard's email-agent briefing.
+    Reads :PortalEmail nodes for the current student, classifies each by
+    urgency heuristics, and returns urgent/high/normal tiers plus counts.
+
+    Response:
+        {
+          fetchedAt, totalUnread, urgentCount, highCount, normalCount,
+          urgent: [...], high: [...], normal: [...],
+          byAccount: { "<portal_domain>": <count>, ... },
+          reauthRequired: []   # Phase 5 will populate this
+        }
+    """
+    email = _get_student_email(request)
+    return load_inbox(email, limit=limit)
 
 
 @router.get("/email/inbox/stream")

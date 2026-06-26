@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Dio — Inbox</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/static/notebook.css?v=20260626a" />
+<style>
+/* ── Inbox — notebook components ── */
+.ibx-masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
+.ibx-title { font-family: 'Fraunces', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
+.ibx-sub { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
+.ibx-filter { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+.ibx-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink-soft); text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; letter-spacing: .4px; transition: border-color .12s, color .12s; }
+.ibx-chip:hover { border-color: var(--inkblue); color: var(--inkblue); }
+.ibx-chip.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+.ibx-chip .n { font-weight: 700; }
+.ibx-chip .dot { width: 7px; height: 7px; border-radius: 50%; }
+.ibx-list { display: flex; flex-direction: column; border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
+.mail { display: grid; grid-template-columns: 4px 1fr auto; gap: 0; border-bottom: 1px solid var(--rule); }
+.mail:last-child { border-bottom: 0; }
+.mail-rail { background: var(--ink-faint); }
+.mail.urgent  .mail-rail { background: var(--stamp); }
+.mail.high    .mail-rail { background: #B08A3E; }
+.mail.normal  .mail-rail { background: var(--inkblue); }
+.mail-body { padding: 13px 16px; min-width: 0; }
+.mail-top { display: flex; align-items: baseline; gap: 10px; }
+.mail-from { font-size: 12.5px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.mail.unread .mail-from::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--inkblue); margin-right: 7px; vertical-align: middle; }
+.mail-subject { font-size: 13px; font-weight: 600; color: var(--ink); margin-top: 3px; line-height: 1.34; }
+.mail.unread .mail-subject { font-weight: 700; }
+.mail-snippet { font-size: 12px; color: var(--ink-faint); margin-top: 3px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.mail-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; padding: 13px 16px; white-space: nowrap; }
+.mail-when { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--ink-faint); }
+.mail-action { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .5px; text-transform: uppercase; padding: 3px 7px; border-radius: 5px; background: var(--stamp-bg); color: var(--stamp); border: 1px solid color-mix(in srgb, var(--stamp) 25%, transparent); }
+.ibx-blank { display: flex; align-items: center; gap: 12px; padding: 22px 20px; border: 1px dashed var(--rule); border-radius: var(--radius-md); background: var(--paper); color: var(--ink-soft); font-size: 13px; line-height: 1.5; }
+.ibx-blank-mark { font-family: 'Fraunces', serif; font-size: 26px; color: var(--rule); line-height: 1; }
+.ibx-blank a { color: var(--inkblue); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--inkblue) 35%, transparent); }
+.ibx-blank a:hover { border-bottom-color: var(--inkblue); }
+@media (max-width: 720px) { .mail-from { max-width: 150px; } .mail { grid-template-columns: 4px 1fr; } .mail-meta { grid-column: 2; flex-direction: row; padding: 0 16px 13px; } }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════ SIDEBAR ═══════════════ -->
+<nav class="sidebar">
+  <div class="brand">
+    <span class="brand-name">Dio</span>
+    <span class="brand-tag">study&nbsp;OS</span>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Today</div>
+    <a class="nav-item" href="/overview">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      Dashboard
+    </a>
+    <a class="nav-item" href="/calendar">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="16" y1="2" x2="16" y2="5"/></svg>
+      Calendar{% if upcoming_count %} <span class="nav-count">{{ upcoming_count }}</span>{% endif %}
+    </a>
+    <a class="nav-item active" href="/inbox">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+      Inbox{% if unread_count %} <span class="nav-count">{{ unread_count }}</span>{% endif %}
+    </a>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      Alerts{% if nudges %} <span class="nav-count alert">{{ nudges|length }}</span>{% endif %}
+    </a>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Academics</div>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      Courses{% if courses %} <span class="nav-count">{{ courses|length }}</span>{% endif %}
+    </a>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.1 14c.18-.98.65-1.74 1.4-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5.76.76 1.23 1.52 1.4 2.5"/></svg>
+      Coach
+    </a>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 14l2 2 4-4"/></svg>
+      Assignments
+    </a>
+  </div>
+
+  <div class="nav-section">
+    <div class="nav-label">Growth</div>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+      Goals &amp; Values
+    </a>
+    <a class="nav-item" href="/study">
+      <svg class="ic" viewBox="0 0 24 24"><line x1="3" y1="22" x2="21" y2="22"/><path d="M6 22V8l6-4 6 4v14"/><line x1="10" y1="22" x2="10" y2="15"/><line x1="14" y1="22" x2="14" y2="15"/></svg>
+      Campus <span class="phase">PHASE 2</span>
+    </a>
+  </div>
+
+  <div class="sidebar-foot">
+    <a class="me" href="/study">
+      <div class="me-avatar">{{ initials }}</div>
+      <div class="me-info">
+        <div class="me-name">{{ student.name }}</div>
+        <div class="me-school">{{ school }}</div>
+      </div>
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+    </a>
+  </div>
+</nav>
+
+<!-- ═══════════════ MAIN ═══════════════ -->
+<div class="main">
+  <header class="topbar">
+    <div class="greeting">
+      {{ greeting }}, <strong>{{ first_name }}</strong><span class="dot">·</span><span class="date">{{ today_str }}</span>
+    </div>
+    <a class="search" href="/study">
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      Search assignments, emails, concepts
+    </a>
+    <a class="iconbtn" href="/overview" aria-label="Back to dashboard">
+      <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </a>
+  </header>
+
+  <nav class="tabs">
+    <a class="tab" href="/overview">Overview</a>
+    <a class="tab" href="/calendar">This Week</a>
+    <a class="tab active" href="/inbox">Inbox</a>
+    <a class="tab" href="/study">Study Blocks</a>
+  </nav>
+
+  <div class="body">
+    <div class="ibx-masthead">
+      <div>
+        <div class="eyebrow">
+          <svg class="ic ic-sm nib" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M12 3l1.8 5.4L19.5 10l-5.7 1.6L12 17l-1.8-5.4L4.5 10l5.7-1.6L12 3z"/></svg>
+          Your mail, triaged
+        </div>
+        <div class="ibx-title">Inbox</div>
+        <div class="ibx-sub">{{ total_count }} message{{ '' if total_count == 1 else 's' }} · {{ unread_count }} unread</div>
+      </div>
+    </div>
+
+    <div class="ibx-filter">
+      <a class="ibx-chip{% if tier == 'all' %} active{% endif %}" href="/inbox">All <span class="n">{{ total_count }}</span></a>
+      <a class="ibx-chip{% if tier == 'urgent' %} active{% endif %}" href="/inbox?tier=urgent"><span class="dot" style="background:var(--stamp)"></span> Urgent <span class="n">{{ urgent_count }}</span></a>
+      <a class="ibx-chip{% if tier == 'high' %} active{% endif %}" href="/inbox?tier=high"><span class="dot" style="background:#B08A3E"></span> High <span class="n">{{ high_count }}</span></a>
+      <a class="ibx-chip{% if tier == 'normal' %} active{% endif %}" href="/inbox?tier=normal"><span class="dot" style="background:var(--inkblue)"></span> Normal <span class="n">{{ normal_count }}</span></a>
+    </div>
+
+    {% if messages %}
+    <div class="ibx-list">
+      {% for m in messages %}
+      <div class="mail {{ m.urgency }}{% if not m.is_read %} unread{% endif %}">
+        <div class="mail-rail"></div>
+        <div class="mail-body">
+          <div class="mail-top">
+            <span class="mail-from">{{ m.from_name }}</span>
+          </div>
+          <div class="mail-subject">{{ m.subject }}</div>
+          {% if m.snippet %}<div class="mail-snippet">{{ m.snippet }}</div>{% endif %}
+        </div>
+        <div class="mail-meta">
+          <span class="mail-when">{{ m.when }}</span>
+          {% if m.action %}<span class="mail-action">{{ m.action }}</span>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="ibx-blank">
+      <span class="ibx-blank-mark">·</span>
+      <div>
+        {% if tier != 'all' %}
+          No <strong>{{ tier }}</strong> mail right now. <a href="/inbox">See the whole inbox</a>.
+        {% else %}
+          No mail synced yet. Once your school email is connected and Dio finishes
+          its first sync, triaged messages land here automatically.
+          <a href="/study">Open the study layer to connect →</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+</body>
+</html>

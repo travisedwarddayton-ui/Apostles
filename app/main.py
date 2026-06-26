@@ -559,6 +559,165 @@ async def overview(request: Request):
     return response
 
 
+async def _notebook_page_context(request: Request):
+    """Shared sidebar/identity context for the server-rendered notebook pages
+    (/overview, /calendar, /inbox). Returns a context dict, or a RedirectResponse
+    when the session is missing/invalid (caller must return it as-is).
+
+    Resolves the student (session → store → graph fallbacks), their display name,
+    and the sidebar counters (courses, nudges, emails). Pure read; no mutation."""
+    from datetime import datetime
+
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    student = await get_student_by_email(email)
+    if not student:
+        try:
+            g = get_student_graph(email)
+            r = g.query(
+                "MATCH (st:Student {email: $email}) RETURN st.email AS email, st.name AS name, st.university_domain AS domain",
+                {"email": email},
+            )
+            if r.result_set:
+                row = r.result_set[0]
+                student = {"email": email, "name": row[1] or email.split("@")[0],
+                           "domain": row[2] or "", "provider": "portal"}
+        except Exception:
+            student = None
+    if not student:
+        request.session.clear()
+        return RedirectResponse("/")
+    if not student.get("name") or student.get("name") == email.split("@")[0]:
+        try:
+            g = get_student_graph(email)
+            r = g.query(
+                """
+                MATCH (s:Student {email: $email})
+                RETURN coalesce(s.profile_full_name, '')      AS full,
+                       coalesce(s.profile_preferred_name, '') AS preferred,
+                       coalesce(s.profile_first_name, '')     AS first,
+                       coalesce(s.name, '')                   AS legacy,
+                       coalesce(s.university_domain, '')      AS domain
+                """,
+                {"email": email},
+            )
+            if r.result_set:
+                full, preferred, first, legacy, domain = r.result_set[0]
+                resolved = (full or preferred or first or legacy or "").strip()
+                if resolved:
+                    student["name"] = resolved
+                if domain and not student.get("domain"):
+                    student["domain"] = domain
+        except Exception:
+            pass
+    if not student.get("name"):
+        student["name"] = email.split("@")[0]
+
+    try:
+        courses = [c.get("course", c) for c in get_courses(email)]
+    except Exception:
+        courses = []
+    try:
+        nudges = generate_nudges(email)
+    except Exception:
+        nudges = []
+    try:
+        from app.graph.queries import get_graph_stats
+        emails_count = int(get_graph_stats(email).get("emails") or 0)
+    except Exception:
+        emails_count = 0
+
+    name = student["name"]
+    first_name = name.split()[0] if name.split() else name
+    initials = "".join(w[0] for w in name.split()[:2]).upper() or name[:2].upper()
+    school = student.get("domain") or ""
+    hour = datetime.now().hour
+    greeting = "Good morning" if hour < 12 else ("Good afternoon" if hour < 18 else "Good evening")
+    today_str = datetime.now().strftime("%a, %b %-d")
+    return {
+        "email": email, "request": request, "student": student,
+        "first_name": first_name, "initials": initials, "school": school,
+        "greeting": greeting, "today_str": today_str, "courses": courses,
+        "nudges": nudges, "emails_count": emails_count,
+    }
+
+
+@app.get("/inbox", response_class=HTMLResponse)
+async def inbox_page(request: Request, tier: str = "all"):
+    """Server-rendered inbox in the notebook design system (sibling of /overview
+    and /calendar), built from the real triaged :PortalEmail spine via
+    emails.load_inbox(). Honest empty state when no mail has been synced yet.
+
+    ``tier`` filters the list: all | urgent | high | normal."""
+    from datetime import datetime, timezone
+
+    ctx = await _notebook_page_context(request)
+    if isinstance(ctx, RedirectResponse):
+        return ctx
+
+    from app.api.emails import load_inbox
+    try:
+        inbox = load_inbox(ctx["email"], limit=200)
+    except Exception:
+        inbox = {"urgent": [], "high": [], "normal": [], "totalCount": 0,
+                 "totalUnread": 0, "urgentCount": 0, "highCount": 0,
+                 "normalCount": 0, "byAccount": {}}
+
+    tier = tier if tier in ("all", "urgent", "high", "normal") else "all"
+    if tier == "all":
+        messages = inbox["urgent"] + inbox["high"] + inbox["normal"]
+    else:
+        messages = inbox.get(tier, [])
+
+    def _when(iso):
+        if not iso:
+            return ""
+        try:
+            dt = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        except Exception:
+            return str(iso)[:16]
+        if dt.tzinfo is not None:
+            dt = dt.astimezone().replace(tzinfo=None)
+        now = datetime.now()
+        delta = now - dt
+        if delta.days == 0 and now.date() == dt.date():
+            return dt.strftime("%-I:%M %p")
+        if delta.days < 7:
+            return dt.strftime("%a")
+        return dt.strftime("%b %-d")
+
+    rows = []
+    for m in messages:
+        rows.append({
+            "subject": m.get("subject") or "(no subject)",
+            "from_name": m.get("fromName") or m.get("from") or "Unknown sender",
+            "snippet": (m.get("summary") or m.get("snippet") or "").strip(),
+            "when": _when(m.get("receivedAt")),
+            "urgency": m.get("urgency") or "normal",
+            "action": m.get("actionNeeded"),
+            "is_read": bool(m.get("isRead")),
+        })
+
+    response = templates.TemplateResponse(
+        "inbox.html",
+        {
+            **{k: v for k, v in ctx.items() if k != "email"},
+            "messages": rows,
+            "tier": tier,
+            "total_count": inbox.get("totalCount", len(messages)),
+            "unread_count": inbox.get("totalUnread", 0),
+            "urgent_count": inbox.get("urgentCount", 0),
+            "high_count": inbox.get("highCount", 0),
+            "normal_count": inbox.get("normalCount", 0),
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+
+
 @app.get("/calendar", response_class=HTMLResponse)
 async def calendar_page(request: Request, offset: int = 0):
     """Weekly calendar in the notebook design system (same look as /overview),
