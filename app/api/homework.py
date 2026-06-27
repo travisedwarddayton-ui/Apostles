@@ -246,6 +246,7 @@ def _load_doc(email: str, doc_id: str) -> dict | None:
         """
         MATCH (s:Student {email: $e})-[:HAS_DOC]->(d:HomeworkDoc {doc_id: $id})
         OPTIONAL MATCH (d)-[:FOR_ASSIGNMENT]->(a:LMSAssignment)
+        OPTIONAL MATCH (c:LMSCourse) WHERE c.lms_id = d.course_lms_id
         RETURN d.doc_id AS doc_id, d.title AS title,
                d.blocks_json AS blocks_json, d.chat_json AS chat_json,
                d.framework_json AS framework_json,
@@ -253,10 +254,11 @@ def _load_doc(email: str, doc_id: str) -> dict | None:
                d.citation_style AS citation_style,
                d.commits_json AS commits_json,
                d.coach_json AS coach_json,
+               d.title_meta_json AS title_meta_json,
                d.assignment_lms_id AS assignment_lms_id,
                d.course_lms_id AS course_lms_id,
                d.created_at AS created_at, d.updated_at AS updated_at,
-               a.title AS assignment_title
+               a.title AS assignment_title, c.title AS course_title
         """,
         {"e": email, "id": doc_id},
     ))
@@ -279,9 +281,11 @@ def _load_doc(email: str, doc_id: str) -> dict | None:
         "commits": commits,
         "coach": coach,
         "citations": build_payload(sources, style),
+        "title_meta": json.loads(row["title_meta_json"]) if row.get("title_meta_json") else {},
         "assignment_lms_id": row["assignment_lms_id"],
         "assignment_title": row["assignment_title"],
         "course_lms_id": row["course_lms_id"],
+        "course_title": row.get("course_title") or "",
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -557,6 +561,7 @@ async def mold_doc(doc_id: str, request: Request):
 class SaveDocRequest(BaseModel):
     title: str | None = None
     blocks: list[dict] | None = None
+    title_meta: dict | None = None   # title-page fields (institution, instructor, course, date)
 
 
 @router.put("/homework/doc/{doc_id}")
@@ -591,6 +596,11 @@ async def save_doc(doc_id: str, body: SaveDocRequest, request: Request,
         {"e": email, "id": doc_id, "title": title,
          "blocks": json.dumps(blocks), "now": _now()},
     )
+    if body.title_meta is not None:
+        graph.query(
+            "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+            "SET d.title_meta_json = $m, d.updated_at = $now",
+            {"e": email, "id": doc_id, "m": json.dumps(body.title_meta), "now": _now()})
     return {"ok": True, "doc_id": doc_id, "title": title, "blocks": blocks}
 
 

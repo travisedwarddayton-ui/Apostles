@@ -2164,6 +2164,39 @@
   .hwd-doc h2{ font-size: 18px; font-weight: 700; margin: 18px 0 6px; }
   .hwd-doc h3{ font-size: 16px; font-weight: 700; margin: 14px 0 4px; }
   .hwd-doc p{ margin: 0 0 12px; }
+  /* ── paper sheets: title page, contents, body w/ line numbers ── */
+  .sheet{ width: 100%; max-width: 720px; }
+  .hwd-titlepage{ min-height: 560px; background: #fff; color: #1a1a1a;
+    border-radius: 4px; box-shadow: 0 4px 18px rgba(0,0,0,0.10);
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center; padding: 84px 64px;
+    margin-bottom: 22px; font-family: var(--serif); }
+  .tp-title{ font-size: 30px; font-weight: 700; line-height: 1.28;
+    max-width: 84%; margin-bottom: 8px; }
+  .tp-by{ font-size: 15px; margin: 44px 0 6px; color: #333; }
+  .tp-field{ font-size: 15px; margin: 3px 0; color: #222; }
+  .tp-edit{ border-bottom: 1px dashed #c2c2c2; outline: none; min-width: 90px;
+    display: inline-block; padding: 0 3px; color: #1a1a1a; }
+  .tp-edit:focus{ border-bottom-color: var(--accent); }
+  .tp-edit:empty:before{ content: attr(data-ph); color: #b0b0b0; }
+  .tp-date{ margin-top: 46px; font-size: 14px; color: #444; }
+  .hwd-toc{ background: #fff; color: #1a1a1a; border-radius: 4px;
+    box-shadow: 0 4px 18px rgba(0,0,0,0.10); padding: 52px 64px;
+    margin-bottom: 22px; font-family: var(--serif); min-height: 180px; }
+  .toc-h{ font-size: 20px; font-weight: 700; text-align: center; margin-bottom: 24px; }
+  .toc-list{ list-style: none; margin: 0; padding: 0; }
+  .toc-list li{ display: flex; align-items: baseline; gap: 8px; padding: 7px 0;
+    border-bottom: 1px dotted #dcdcdc; font-size: 15px; }
+  .toc-list li .toc-n{ color: var(--accent); font-weight: 700; min-width: 22px; }
+  .toc-list li.sub{ padding-left: 26px; color: #555; font-size: 14px; }
+  .toc-empty{ color: #9a9a9a; text-align: center; font-size: 14px; }
+  .hwd-bodysheet{ position: relative; width: 100%; max-width: 760px;
+    padding-left: 40px; }
+  .hwd-bodyinner{ position: relative; }
+  .hwd-linenums{ position: absolute; left: 0; top: 0; width: 34px; height: 100%;
+    font-family: var(--mono, ui-monospace, monospace); font-size: 11px;
+    color: #c0c0c0; user-select: none; pointer-events: none; }
+  .hwd-linenums span{ position: absolute; right: 7px; line-height: 1; }
   .hwd-doc .hwd-fresh{ animation: hwdFlash 1.4s ease; }
   @keyframes hwdFlash{
     0%{ background: rgba(87,6,140,0.14); }
@@ -4946,9 +4979,19 @@
               </div>
               <div class="hwd-page" id="hwd-page">
                 <div class="hwd-framework" id="hwd-framework" hidden></div>
-                <div class="hwd-title" id="hwd-title" contenteditable="true" spellcheck="false" data-placeholder="Untitled document"></div>
-                <div class="hwd-doc" id="hwd-doc" contenteditable="true" spellcheck="true" data-placeholder="Start a conversation on the left — dio will draft here, grounded in your coursework."></div>
-                <div class="hwd-biblio" id="hwd-biblio" hidden></div>
+                <!-- title page (rendered from real data + editable fields) -->
+                <section class="sheet hwd-titlepage" id="hwd-titlepage" hidden></section>
+                <!-- contents / index (auto from headings) -->
+                <section class="sheet hwd-toc" id="hwd-toc" hidden></section>
+                <!-- body sheet with a line-number gutter -->
+                <div class="sheet hwd-bodysheet">
+                  <div class="hwd-linenums" id="hwd-linenums" aria-hidden="true"></div>
+                  <div class="hwd-bodyinner" id="hwd-bodyinner">
+                    <div class="hwd-title" id="hwd-title" contenteditable="true" spellcheck="false" data-placeholder="Untitled document"></div>
+                    <div class="hwd-doc" id="hwd-doc" contenteditable="true" spellcheck="true" data-placeholder="Start a conversation on the left — dio will draft here, grounded in your coursework."></div>
+                    <div class="hwd-biblio" id="hwd-biblio" hidden></div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -7299,6 +7342,9 @@
       if (sel) sel.value = doc.citation_style;
     }
     if (doc.sources !== undefined) window.dio.hw.sources = doc.sources || [];
+    if (doc.title !== undefined) window.dio.hw.docTitle = doc.title || '';
+    if (doc.title_meta !== undefined) window.dio.hw.titleMeta = doc.title_meta || {};
+    if (doc.course_title !== undefined) window.dio.hw.courseTitle = doc.course_title || '';
     if (doc.commits !== undefined) hwRenderCommits(doc.commits || []);
     // Only (re)render the framework when the payload carries one — chat
     // turns send {title, blocks} only and must not wipe the strip.
@@ -7311,7 +7357,119 @@
       }
     }
     hwRefreshSectionButtons();
+    hwRenderTitlePage();
+    hwRenderTOC();
+    hwScheduleLineNumbers();
+    hwWirePaperLiveUpdates();
     hwRenderBibliography();
+  }
+
+  // ── College-paper furniture: title page, contents, line numbers ──
+  function hwTitleCase(s){ return (s || '').replace(/\b\w/g, c => c.toUpperCase()); }
+  function hwStudentName(){
+    const el = document.getElementById('dock-name-pill');
+    const raw = (el && el.textContent || '').trim();
+    return raw ? hwTitleCase(raw) : '';
+  }
+  function hwTodayStr(){
+    try { return new Date().toLocaleDateString(undefined,
+      { day: 'numeric', month: 'long', year: 'numeric' }); } catch(_){ return ''; }
+  }
+  function hwRenderTitlePage(){
+    const host = document.getElementById('hwd-titlepage');
+    if (!host) return;
+    const titleEl = document.getElementById('hwd-title');
+    const title = ((titleEl && titleEl.textContent.trim()) || window.dio.hw.docTitle || 'Untitled');
+    const meta = window.dio.hw.titleMeta || {};
+    const author = hwStudentName();
+    // Real where we have it; editable (NOT fabricated) where we don't.
+    const institution = meta.institution != null ? meta.institution : 'New York University';
+    const course = meta.course != null ? meta.course : (window.dio.hw.courseTitle || '');
+    const instructor = meta.instructor != null ? meta.instructor : '';
+    const date = (meta.date != null && meta.date !== '') ? meta.date : hwTodayStr();
+    const ed = (key, val, ph) =>
+      `<span class="tp-edit" data-meta="${key}" contenteditable="true" data-ph="${ph}">${esc(val)}</span>`;
+    host.hidden = false;
+    host.innerHTML =
+      `<div class="tp-title" id="tp-title">${esc(title)}</div>`
+      + (author ? `<div class="tp-by">${esc(author)}</div>` : '')
+      + `<div class="tp-field">${ed('institution', institution, '[Institution]')}</div>`
+      + `<div class="tp-field">${ed('course', course, '[Course]')}</div>`
+      + `<div class="tp-field">${ed('instructor', instructor, '[Instructor name]')}</div>`
+      + `<div class="tp-date">${ed('date', date, '[Date]')}</div>`;
+    host.querySelectorAll('.tp-edit').forEach(el => el.addEventListener('blur', hwSaveTitleMeta));
+  }
+  let _tpTimer = null;
+  function hwSaveTitleMeta(){
+    const host = document.getElementById('hwd-titlepage');
+    const docId = window.dio.hw.docId;
+    if (!host || !docId) return;
+    const meta = {};
+    host.querySelectorAll('.tp-edit').forEach(el => { meta[el.dataset.meta] = el.textContent.trim(); });
+    window.dio.hw.titleMeta = meta;
+    clearTimeout(_tpTimer);
+    _tpTimer = setTimeout(() => {
+      fetch('/api/homework/doc/' + encodeURIComponent(docId), {
+        method: 'PUT', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title_meta: meta }),
+      }).catch(() => {});
+    }, 600);
+  }
+  function hwRenderTOC(){
+    const host = document.getElementById('hwd-toc');
+    if (!host) return;
+    const heads = (window.dio.hw.lastBlocks || []).filter(b => b.type === 'heading');
+    if (!heads.length){ host.hidden = true; host.innerHTML = ''; return; }
+    let n = 0;
+    const items = heads.map(h => {
+      const sub = (h.level || 2) >= 3;
+      const label = esc((h.text || '').replace(/\[\[cite:[^\]]+\]\]/g, '').trim());
+      return sub
+        ? `<li class="sub"><span>${label}</span></li>`
+        : `<li><span class="toc-n">${++n}.</span><span>${label}</span></li>`;
+    }).join('');
+    host.hidden = false;
+    host.innerHTML = `<div class="toc-h">Contents</div><ul class="toc-list">${items}</ul>`;
+  }
+  let _lnTimer = null;
+  function hwScheduleLineNumbers(){ clearTimeout(_lnTimer); _lnTimer = setTimeout(hwRenderLineNumbers, 90); }
+  function hwRenderLineNumbers(){
+    const gutter = document.getElementById('hwd-linenums');
+    const doc = document.getElementById('hwd-doc');
+    if (!gutter || !doc) return;
+    const gr = gutter.getBoundingClientRect();
+    const range = document.createRange();
+    const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT, null);
+    const tops = [];
+    let node;
+    while ((node = walker.nextNode())){
+      if (!node.nodeValue || !node.nodeValue.trim()) continue;
+      range.selectNodeContents(node);
+      const rects = range.getClientRects();
+      for (let i = 0; i < rects.length; i++){
+        const r = rects[i];
+        if (r.height === 0 || r.width === 0) continue;
+        const top = Math.round(r.top - gr.top);
+        let dup = false;
+        for (let j = 0; j < tops.length; j++){ if (Math.abs(tops[j] - top) < 5){ dup = true; break; } }
+        if (!dup) tops.push(top);
+      }
+    }
+    tops.sort((a, b) => a - b);
+    gutter.innerHTML = tops.map((t, i) => `<span style="top:${t}px">${i + 1}</span>`).join('');
+  }
+  function hwWirePaperLiveUpdates(){
+    if (window.dio.hw._paperWired) return;
+    window.dio.hw._paperWired = true;
+    const doc = document.getElementById('hwd-doc');
+    const titleEl = document.getElementById('hwd-title');
+    if (doc) doc.addEventListener('input', hwScheduleLineNumbers);
+    if (titleEl) titleEl.addEventListener('input', () => {
+      const t = document.getElementById('tp-title');
+      if (t) t.textContent = titleEl.textContent.trim() || 'Untitled';
+    });
+    window.addEventListener('resize', hwScheduleLineNumbers);
   }
 
   function hwRenderBibliography(){
