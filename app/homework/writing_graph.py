@@ -53,6 +53,7 @@ except ImportError:                   # older
 
 from app.homework.doc_graph import _coursework_sources, _normalise_blocks
 from app.homework.retrieval import ground
+from app.homework.voice import render_voice_block, voice_context
 from app.qwen import QwenError, chat, chat_json
 
 logger = logging.getLogger(__name__)
@@ -216,6 +217,13 @@ async def draft_node(state: SectionState) -> dict:
         "\"title\":string,\"container\":string,\"publisher\":string,\"place\":string,"
         "\"year\":string,\"url\":string}]}. No section heading. No code fences."
     )
+    # Condition on the student's own writing voice (soft objective; empty block
+    # on cold start ⇒ prompt unchanged). Never relaxes the citation rules above.
+    try:
+        _topic = sec.get("goal") or sec.get("title") or state.get("query") or ""
+        system += render_voice_block(await voice_context(state["email"], _topic))
+    except Exception as _e:  # voice must never break a draft
+        logger.warning("voice inject (draft) skipped: %s", _e)
     revise = ""
     if crit:
         revise = (f"\nThis is a REVISION. Address the critique while staying faithful "
@@ -247,6 +255,73 @@ async def draft_node(state: SectionState) -> dict:
     return {"draft_blocks": blocks, "new_sources": new_sources,
             "revisions": state.get("revisions", 0) + 1,
             "trace": [f"[{sec['id']}] draft: {len(blocks)} blocks"]}
+
+
+async def _faithfulness_notes(blocks: list, sources: list) -> str:
+    """HARD gate: return revise feedback if any cited claim isn't actually
+    supported by its source excerpt, else "".  Only checks course-material
+    citations that carry excerpt text (the ones we can verify)."""
+    src_by_id = {s.get("id"): (s.get("excerpt") or "")
+                 for s in (sources or []) if s.get("id") and s.get("excerpt")}
+    if not src_by_id:
+        return ""
+    full = "\n".join(b.get("text", "") for b in blocks)
+    pairs = []
+    for sent in re.split(r"(?<=[.!?])\s+", full):
+        for cid in re.findall(r"\[\[cite:([^\|\]]+)", sent):
+            exc = src_by_id.get(cid)
+            if exc:
+                claim = re.sub(r"\[\[cite:[^\]]+\]\]", "", sent).strip()
+                if len(claim) > 15:
+                    pairs.append({"id": cid, "claim": claim, "source": exc[:600]})
+    if not pairs:
+        return ""
+    system = (
+        "/no_think\nYou verify FAITHFULNESS. For each numbered pair decide whether "
+        "the CLAIM is actually supported by the SOURCE excerpt. A claim is "
+        "unsupported if the source neither states nor clearly implies it. Be strict "
+        "about fabricated specifics (numbers, names, quotes). Output ONLY JSON "
+        '{"unsupported":[{"i":int,"why":"<=12 words"}]} listing ONLY the failures.')
+    listing = "\n\n".join(
+        f'{i}. CLAIM: {p["claim"]}\n   SOURCE[{p["id"]}]: {p["source"]}'
+        for i, p in enumerate(pairs))
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content": listing + "\n\nReturn ONLY the JSON."}],
+                            max_tokens=400, temperature=0.1)
+        bad = (b or {}).get("unsupported") or []
+    except QwenError:
+        return ""
+    notes = []
+    for item in bad[:5]:
+        i = item.get("i")
+        if isinstance(i, int) and 0 <= i < len(pairs):
+            notes.append(
+                f'[[cite:{pairs[i]["id"]}]] does not support "{pairs[i]["claim"][:70]}" '
+                f'({item.get("why", "")}) — rewrite to match the source or drop the citation')
+    return ("UNFAITHFUL CITATION(S): " + "; ".join(notes)) if notes else ""
+
+
+async def _voice_score(text: str, email: str, topic: str) -> tuple[float, str]:
+    """SOFT signal: 0..1 how well the draft matches the student's voice, plus a
+    one-line fix.  Returns (1.0, "") when there's no voice to match (no pressure)."""
+    vc = await voice_context(email, topic)
+    if not vc.get("has_voice"):
+        return 1.0, ""
+    exemplars = "\n".join(f'- "{e[:200]}"' for e in (vc.get("exemplars") or [])[:3])
+    system = (
+        "/no_think\nScore 0..1 how closely the DRAFT matches the described student "
+        "VOICE — sentence rhythm, vocabulary, formality, tone — NOT the topic or "
+        "correctness. Output ONLY {\"score\":number,\"fix\":\"<=15 words\"}.")
+    user = (f"VOICE: {vc['descriptor']}\nExamples of the student's writing:\n{exemplars}\n\n"
+            f"DRAFT:\n{text[:1600]}\n\nReturn ONLY the JSON.")
+    try:
+        b = await chat_json([{"role": "system", "content": system},
+                             {"role": "user", "content": user}],
+                            max_tokens=120, temperature=0.2)
+        return float((b or {}).get("score", 1.0)), str((b or {}).get("fix", ""))
+    except (QwenError, TypeError, ValueError):
+        return 1.0, ""
 
 
 async def critique_node(state: SectionState) -> dict:
@@ -281,7 +356,29 @@ async def critique_node(state: SectionState) -> dict:
                              "materials across " + str(paragraphs) + " paragraphs. "
                              "Cite the course materials by their exact ids, at "
                              "least once per paragraph, quoting where it helps.").strip()
-    return {"critique": crit, "trace": [f"[{state['section']['id']}] critique: {crit['verdict']}"]}
+    # HARD faithfulness gate: a cited claim the source doesn't support forces a
+    # revision (same mechanism as the density floor). Closes the fabrication hole.
+    faith = await _faithfulness_notes(blocks, state.get("sources") or [])
+    if faith:
+        crit["verdict"] = "revise"
+        crit["under_supported"] = True
+        crit["notes"] = (crit.get("notes", "") + " " + faith).strip()
+    # SOFT voice critic: spend at most the single remaining revision on voice;
+    # never blocks commit (after one revision the loop routes to done regardless).
+    try:
+        topic = state["section"].get("goal") or state["section"].get("title") or ""
+        vscore, vfix = await _voice_score(text, state["email"], topic)
+        crit["voice_score"] = round(vscore, 2)
+        if vscore < 0.6 and state.get("revisions", 0) < state.get("max_revisions", 2):
+            if crit["verdict"] != "revise":
+                crit["verdict"] = "revise"
+            crit["notes"] = (crit.get("notes", "")
+                             + f" VOICE: bring this into the student's register — {vfix}").strip()
+    except Exception as _e:
+        logger.warning("voice critic skipped: %s", _e)
+    return {"critique": crit,
+            "trace": [f"[{state['section']['id']}] critique: {crit['verdict']} "
+                      f"(voice={crit.get('voice_score', 'n/a')})"]}
 
 
 def finalize_node(state: SectionState) -> dict:
@@ -507,14 +604,22 @@ def _sections_from_framework(framework: dict) -> list[Section]:
 async def run_draft(*, email: str, title: str, framework: dict,
                     assignment_lms_id: str | None, course_lms_id: str | None,
                     existing_sources: list[dict], citation_style: str = "mla",
+                    section_ids: list[str] | None = None,
                     progress_cb=None) -> dict:
-    """Autonomously draft the whole paper from its molded framework.
+    """Autonomously draft a paper from its molded framework.
 
     Streams progress (the growing trace) to `progress_cb(list[str])` as the
     graph advances.  Returns {sections, new_sources, coursework_sources,
     document, global_critique, trace} — each section package is shaped to be
-    staged as a reviewable commit by the caller."""
+    staged as a reviewable commit by the caller.
+
+    `section_ids` (optional) restricts the run to those framework sections —
+    used by the concept-button builder to draft ONE section on demand through
+    the same grounded + faithfulness-gated + voice-conditioned pipeline."""
     sections = _sections_from_framework(framework)
+    if section_ids:
+        wanted = set(section_ids)
+        sections = [s for s in sections if s.get("id") in wanted]
     if not sections:
         return {"sections": [], "new_sources": [], "coursework_sources": [],
                 "document": [], "global_critique": {}, "trace": ["no framework sections"]}

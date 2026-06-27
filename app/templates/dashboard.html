@@ -1995,6 +1995,15 @@
 
   /* ============== Homework: tiles landing ============== */
   .view[data-view="homework"] > .view-body{ padding: 18px; overflow-y: auto; }
+  .hw-voice{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-top: 6px; font-size: 12px; line-height: 1.4; }
+  .hw-voice-on{ color: var(--accent); font-weight: 600; }
+  .hw-voice-off{ color: var(--muted); }
+  .hw-voice-off em{ color: var(--ink, inherit); font-style: italic; }
+  .hw-voice-add{ border: 1px solid var(--accent); color: var(--accent);
+    background: transparent; border-radius: 999px; padding: 3px 11px;
+    font-size: 11.5px; font-weight: 600; cursor: pointer; transition: filter .12s; }
+  .hw-voice-add:hover{ filter: brightness(1.12); }
   .hw-grid{
     display: grid; gap: 14px;
     grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
@@ -2163,6 +2172,30 @@
   [data-placeholder]:empty:before{
     content: attr(data-placeholder); color: #9a9a9a; pointer-events: none;
   }
+
+  /* ---- section builder (concept buttons) ---- */
+  .hb-head{ margin-bottom: 10px; }
+  .hb-objective{ font-family: var(--serif); font-size: 14.5px; color: var(--fg);
+    line-height: 1.35; margin-bottom: 4px; }
+  .hb-hint{ font-size: 12px; color: var(--muted); }
+  .hb-grid{ display: grid; gap: 10px;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  .hb-card{ display: flex; flex-direction: column; gap: 6px; text-align: left;
+    border: 1px solid var(--line); border-radius: 9px; background: var(--panel);
+    padding: 11px 12px; cursor: pointer; transition: border-color .12s, background .12s;
+    color: var(--fg); font: inherit; }
+  .hb-card:hover{ border-color: var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+  .hb-card.building{ opacity: .7; cursor: default; }
+  .hb-card.built{ border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+  .hb-top{ display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .hb-title{ font-weight: 700; font-size: 13.5px; }
+  .hb-act{ font-size: 11px; font-weight: 700; color: var(--accent); white-space: nowrap; }
+  .hb-card.built .hb-act{ color: var(--muted); }
+  .hb-purpose{ font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .hb-chips{ display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+  .hb-chip{ font-size: 10.5px; font-weight: 600; color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-radius: 999px; padding: 2px 8px; }
 
   /* ---- paper-molding framework strip ---- */
   .hwd-framework{
@@ -4845,6 +4878,8 @@
             <div class="engage-name">homework</div>
             <div class="engage-action" id="hw-engage-action"></div>
           </div>
+          <div class="hw-voice" id="hw-voice"></div>
+          <input type="file" id="hw-voice-file" accept=".txt,.md,.docx,.pdf" style="display:none;" />
         </div>
         <div class="view-body" id="hw-body">
           <div class="em-loading">loading assignments…</div>
@@ -7172,10 +7207,43 @@
                                      citations: {}, style: 'mla', sources: [],
                                      savedRange: null, drafting: false, draftTimer: null };
 
+  async function renderVoiceNudge(){
+    const el = document.getElementById('hw-voice');
+    const fileInput = document.getElementById('hw-voice-file');
+    if (!el || !fileInput) return;
+    let st = {};
+    try { st = await (await fetch('/api/homework/voice/status', {credentials:'same-origin'})).json(); }
+    catch(_){ return; }
+    if (st.has_voice){
+      el.innerHTML = `<span class="hw-voice-on">&#10003; dio is writing in your voice</span>
+        <button type="button" class="hw-voice-add" id="hw-voice-btn">add another paper</button>`;
+    } else {
+      el.innerHTML = `<span class="hw-voice-off">dio writes in <em>your</em> voice once it learns how you write &mdash;</span>
+        <button type="button" class="hw-voice-add" id="hw-voice-btn">&#8593; upload a past paper</button>`;
+    }
+    const btn = document.getElementById('hw-voice-btn');
+    if (btn) btn.addEventListener('click', () => fileInput.click());
+    fileInput.onchange = async () => {
+      const f = fileInput.files && fileInput.files[0];
+      if (!f) return;
+      el.innerHTML = `<span class="hw-voice-off">learning your voice from &ldquo;${esc(f.name)}&rdquo;&hellip;</span>`;
+      const fd = new FormData(); fd.append('file', f);
+      try {
+        const r = await fetch('/api/homework/voice/upload', {method:'POST', credentials:'same-origin', body: fd});
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+        el.innerHTML = `<span class="hw-voice-on">&#10003; learned your voice from ${d.samples_added} passage${d.samples_added===1?'':'s'}</span>`;
+      } catch(err){
+        el.innerHTML = `<span class="hw-voice-off" style="color:var(--red);">couldn't read that file — ${esc(err.message||err)}</span>`;
+      } finally { fileInput.value = ''; }
+    };
+  }
+
   async function loadHomework(){
     const body = document.getElementById('hw-body');
     const action = document.getElementById('hw-engage-action');
     if (!body) return;
+    renderVoiceNudge();
     body.innerHTML = `<div class="em-loading">loading assignments…</div>`;
     try {
       const r = await fetch('/api/homework/tiles', {credentials: 'same-origin'});
@@ -7234,13 +7302,15 @@
     if (doc.commits !== undefined) hwRenderCommits(doc.commits || []);
     // Only (re)render the framework when the payload carries one — chat
     // turns send {title, blocks} only and must not wipe the strip.
-    if (doc.framework !== undefined) hwRenderFramework(doc.framework);
+    if (doc.framework !== undefined){ window.dio.hw.framework = doc.framework; hwRenderFramework(doc.framework); }
     if (docEl && doc.blocks !== undefined){
       docEl.innerHTML = hwDocToBlocks_safe(doc.blocks);
+      window.dio.hw.lastBlocks = doc.blocks;
       if (opts && opts.flash){
         docEl.querySelectorAll('[data-bid]').forEach(n => n.classList.add('hwd-fresh'));
       }
     }
+    hwRefreshSectionButtons();
     hwRenderBibliography();
   }
 
@@ -7257,13 +7327,109 @@
   }
 
   function hwRenderFramework(fw){
-    // The framework strip is intentionally hidden from the document view.
-    // The plan still drives molding + the toolbar "draft" button, which we
-    // show only when a framework exists.
+    // The framework drives the concept buttons dio presents in the CHAT
+    // (hwLeadWithSections) — the document panel is for the paper, not for dio's
+    // suggestions. Keep the doc-side strip hidden; keep the toolbar "draft
+    // whole paper" power option.
     const host = document.getElementById('hwd-framework');
     if (host){ host.hidden = true; host.innerHTML = ''; }
     const dab = document.getElementById('hwd-draftall');
     if (dab) dab.style.display = (fw && fw.sections && fw.sections.length) ? '' : 'none';
+  }
+
+  // Which framework sections already have prose (a heading followed by ≥1
+  // non-heading block) — drives the build/rewrite state of each button.
+  function hwBuiltSections(blocks){
+    const built = new Set(); let cur = null, has = false;
+    (blocks || []).forEach(b => {
+      if (b.type === 'heading'){
+        if (cur && has) built.add(cur);
+        cur = (b.text || '').trim().toLowerCase(); has = false;
+      } else if (cur && (b.text || '').trim()) { has = true; }
+    });
+    if (cur && has) built.add(cur);
+    return built;
+  }
+
+  // dio presents the section ideas IN THE CHAT (its own side) as concept
+  // buttons. Pushing one drafts that section (grounded + voiced +
+  // faithfulness-gated) straight into the paper. Replaces the passive opener.
+  function hwSectionButtonsHTML(){
+    const fw = (window.dio.hw && window.dio.hw.framework) || null;
+    const secs = (fw && fw.sections) || [];
+    const builtSet = hwBuiltSections((window.dio.hw && window.dio.hw.lastBlocks) || []);
+    return secs.map(s => {
+      const isBuilt = builtSet.has((s.title || '').trim().toLowerCase());
+      const concepts = (s.grounding || [])
+        .map(g => typeof g === 'string' ? g : (g && (g.name || g.concept || g.title) || ''))
+        .filter(Boolean).slice(0, 4);
+      const chips = concepts.map(c => `<span class="hb-chip">${esc(c)}</span>`).join('');
+      return `<button type="button" class="hb-card${isBuilt ? ' built' : ''}"
+            data-sec="${esc(s.id || '')}" data-sectitle="${esc(s.title || '')}">
+          <span class="hb-top"><span class="hb-title">${esc(s.title || 'section')}</span>
+            <span class="hb-act">${isBuilt ? '&#10003; built · rewrite' : '&#9889; build'}</span></span>
+          ${s.purpose ? `<span class="hb-purpose">${esc(s.purpose)}</span>` : ''}
+          ${chips ? `<span class="hb-chips">${chips}</span>` : ''}
+        </button>`;
+    }).join('');
+  }
+
+  function hwWireSectionButtons(){
+    document.querySelectorAll('#hwd-section-grid .hb-card').forEach(btn =>
+      btn.addEventListener('click', () => hwBuildSection(btn)));
+  }
+
+  // Re-render the in-chat buttons in place so built/rewrite state stays current
+  // after each build (and after any chat turn that changes the paper).
+  function hwRefreshSectionButtons(){
+    const grid = document.getElementById('hwd-section-grid');
+    if (!grid) return;
+    grid.innerHTML = hwSectionButtonsHTML();
+    hwWireSectionButtons();
+  }
+
+  // dio's lead: present the concept buttons as a dio chat message.
+  function hwLeadWithSections(){
+    const body = document.getElementById('hwd-chat-body');
+    if (!body) return;
+    const fw = (window.dio.hw && window.dio.hw.framework) || null;
+    if (!fw || !((fw.sections) || []).length) return;
+    if (document.getElementById('hwd-section-grid')) return;   // already presented
+    // Prefer dio's already-synthesized opener; only add a minimal lead if none.
+    const hasOpener = !!body.querySelector('.hwc-msg--dio');
+    const lead = hasOpener ? ''
+      : 'Here’s how this paper can come together — each piece grounds in your course concepts. Pick one and I’ll write it:';
+    const inner = (lead ? `<p>${esc(lead)}</p>` : '')
+      + `<div class="hb-grid" id="hwd-section-grid">${hwSectionButtonsHTML()}</div>`;
+    body.insertAdjacentHTML('beforeend', hwMsg('dio', 'dio', inner));
+    hwWireSectionButtons();
+    requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+  }
+
+  async function hwBuildSection(btn){
+    const docId = window.dio.hw && window.dio.hw.docId;
+    if (!docId || btn.classList.contains('building')) return;
+    const act = btn.querySelector('.hb-act');
+    const prev = act ? act.innerHTML : '';
+    btn.classList.add('building');
+    if (act) act.innerHTML = 'building…';
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/section', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section_id: btn.dataset.sec || null,
+                               section_title: btn.dataset.sectitle || null })
+      });
+      if (!r.ok){ const e = await r.json().catch(() => ({})); throw new Error(e.detail || ('HTTP ' + r.status)); }
+      const doc = await r.json();
+      hwRenderDoc(doc, { flash: true });   // paper updates; refreshes the in-chat buttons too
+      hwCiteToast('built “' + esc(doc.built_section_title || 'section') + '”', '');
+    } catch (err){
+      if (act) act.innerHTML = prev || '&#9889; build';
+      hwCiteToast('couldn’t build that section — ' + esc(err.message || err), 'err');
+    } finally {
+      btn.classList.remove('building');
+    }
   }
 
   async function hwMold(docId){
@@ -7313,6 +7479,13 @@
     const body = document.getElementById('hwd-chat-body');
     if (!body || !docId) return;
     if (body.querySelector('.hwc-msg--user')) return;   // real conversation — don't intrude
+    // dio leads with the concept buttons IN THE CHAT when a framework exists —
+    // present the section ideas instead of the passive "tell me the angle".
+    if (window.dio.hw && window.dio.hw.framework
+        && ((window.dio.hw.framework.sections) || []).length){
+      hwLeadWithSections();
+      return;
+    }
     // The molding graph may already have led with a "framework" message.
     const hasFramework = !!body.querySelector('.hwc-msg--dio');
     let d;

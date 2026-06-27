@@ -26,7 +26,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -41,6 +41,7 @@ from app.homework.deliverable_spec import coaching_spec_for
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
 from app.homework.writing_graph import run_draft
+from app.homework import voice
 from app.neo4j_driver import get_student_graph
 
 logger = logging.getLogger(__name__)
@@ -558,7 +559,8 @@ class SaveDocRequest(BaseModel):
 
 
 @router.put("/homework/doc/{doc_id}")
-async def save_doc(doc_id: str, body: SaveDocRequest, request: Request):
+async def save_doc(doc_id: str, body: SaveDocRequest, request: Request,
+                   background: BackgroundTasks):
     """Persist student edits from the in-browser editor.  The student's
     blocks become the base the agent edits on the next turn."""
     email = _student_email(request)
@@ -569,6 +571,17 @@ async def save_doc(doc_id: str, body: SaveDocRequest, request: Request):
 
     title = (body.title or existing["title"]).strip() or existing["title"]
     blocks = body.blocks if body.blocks is not None else existing["blocks"]
+
+    # Voice capture: prose the student typed/changed in this manual save (text
+    # present now that wasn't before) is their own academic voice, in context.
+    old_texts = {(b.get("text") or "").strip()
+                 for b in (existing.get("blocks") or [])}
+    added = "\n\n".join((b.get("text") or "").strip() for b in (blocks or [])
+                        if (b.get("text") or "").strip()
+                        and (b.get("text") or "").strip() not in old_texts)
+    if added:
+        background.add_task(voice.capture, email, added, "edit")
+
     graph.query(
         """
         MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e})
@@ -578,6 +591,35 @@ async def save_doc(doc_id: str, body: SaveDocRequest, request: Request):
          "blocks": json.dumps(blocks), "now": _now()},
     )
     return {"ok": True, "doc_id": doc_id, "title": title, "blocks": blocks}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Voice — learn how the student writes so drafts sound like them.
+# ─────────────────────────────────────────────────────────────────────────
+
+@router.get("/homework/voice/status")
+async def voice_status(request: Request):
+    """Whether dio has learned this student's writing voice yet."""
+    return await voice.voice_status(_student_email(request))
+
+
+@router.post("/homework/voice/upload")
+async def voice_upload(request: Request, file: UploadFile = File(...)):
+    """Ingest a past paper as primary voice signal: extract text → store
+    samples → (re)build the descriptor.  Returns the updated voice status."""
+    email = _student_email(request)
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "Empty file")
+    text = voice.extract_text(file.filename or "", data)
+    if not text.strip():
+        raise HTTPException(422, "Could not read text from that file "
+                                 "(supported: .txt, .md, .docx, .pdf)")
+    stored = await voice.add_document(email, text, "upload")
+    if stored:
+        await voice.build_profile(email, force=True)
+    status = await voice.voice_status(email)
+    return {"ok": True, "samples_added": stored, **status}
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -591,7 +633,8 @@ class DocChatRequest(BaseModel):
 
 
 @router.post("/homework/doc/{doc_id}/chat")
-async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
+async def doc_chat(doc_id: str, body: DocChatRequest, request: Request,
+                   background: BackgroundTasks):
     """Run one CONVERSATIONAL turn: interpret → (retrieve) → converse.
 
     The document is NOT changed here — the turn returns a chat reply and,
@@ -605,6 +648,10 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     message = (body.message or "").strip()
     if not message:
         raise HTTPException(400, "Empty message")
+
+    # Voice capture: substantial student-authored prose in chat is their own
+    # voice (short commands fall below the length floor and are ignored).
+    background.add_task(voice.capture, email, message, "chat")
 
     doc = _load_doc(email, doc_id)
     if not doc:
@@ -898,6 +945,66 @@ async def draft_status(doc_id: str, request: Request):
     email = _student_email(request)
     run = _read_draft_run(email, doc_id)
     return run or {"status": "idle"}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Concept-button builder — draft ONE framework section on demand and insert
+# it straight into the paper (reversible via the immutable doc history).
+# ─────────────────────────────────────────────────────────────────────────
+
+class SectionDraftRequest(BaseModel):
+    section_id: str | None = None
+    section_title: str | None = None
+
+
+@router.post("/homework/doc/{doc_id}/section")
+async def draft_section(doc_id: str, body: SectionDraftRequest, request: Request):
+    """Build a single framework section through the writing graph (grounded,
+    faithfulness-gated, voice-conditioned) and insert/replace it in the paper.
+    Returns the updated doc plus which section was built."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+    fw = doc.get("framework") or {}
+    sections = fw.get("sections") or []
+    if not sections:
+        raise HTTPException(400, "Mold the assignment into a framework first")
+
+    target = next(
+        (s for s in sections
+         if (body.section_id and s.get("id") == body.section_id)
+         or (body.section_title
+             and (s.get("title") or "").strip().lower() == body.section_title.strip().lower())),
+        None)
+    if not target:
+        raise HTTPException(404, "Section not found in this framework")
+
+    # Course-scope retrieval (without it, retrieval spans every course's chunks).
+    course_lms_id = doc.get("course_lms_id")
+    if not course_lms_id and doc.get("assignment_lms_id"):
+        crow = first_dict(get_student_graph(email).query(
+            "MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid}) "
+            "RETURN c.lms_id AS cid LIMIT 1", {"aid": doc["assignment_lms_id"]}))
+        course_lms_id = (crow or {}).get("cid")
+
+    run = await run_draft(
+        email=email, title=doc["title"], framework=fw,
+        assignment_lms_id=doc["assignment_lms_id"], course_lms_id=course_lms_id,
+        existing_sources=doc.get("sources") or [],
+        citation_style=doc.get("citation_style") or "mla",
+        section_ids=[target.get("id")] if target.get("id") else None)
+    commits = _resolve_draft_commits(doc.get("sources") or [], run)
+    if not commits:
+        raise HTTPException(502, "That section came back empty — try again")
+    c = commits[0]
+    result = _commit_to_doc(
+        email, doc_id, doc, message=c["message"],
+        section_title=c["section_title"] or target.get("title", ""),
+        blocks=c["blocks"], ops=[], sources_to_add=c["sources_to_add"])
+    result["built_section_id"] = target.get("id")
+    result["built_section_title"] = target.get("title", "")
+    return result
 
 
 # ─────────────────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ from typing import Optional, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.homework.retrieval import ground
+from app.homework.voice import render_voice_block, voice_context
 from app.qwen import QwenError, chat_json
 
 logger = logging.getLogger(__name__)
@@ -439,6 +440,13 @@ async def converse_node(state: DocState) -> dict:
         "  } | null }\n"
         "No reasoning, no code fences — just the JSON object."
     )
+    # Condition committed prose on the student's own writing voice (soft; empty
+    # on cold start ⇒ unchanged). Grounding/citation rules above always win.
+    try:
+        _topic = f"{state.get('message') or ''} {state.get('title') or ''}".strip()
+        system += render_voice_block(await voice_context(state["email"], _topic))
+    except Exception as _e:  # voice must never break a turn
+        logger.warning("voice inject (converse) skipped: %s", _e)
     user = (
         f"Assignment: {asg}\n"
         f"Document title: {state.get('title') or '(untitled)'}\n"
