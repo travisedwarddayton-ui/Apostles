@@ -41,6 +41,7 @@ from app.homework.deliverable_spec import coaching_spec_for
 from app.homework.docx_export import build_docx
 from app.homework.mold_graph import run_mold
 from app.homework.writing_graph import run_draft
+from app.homework.cite_resolver import strip_refs, verify_sources
 from app.homework import voice
 from app.neo4j_driver import get_student_graph
 
@@ -696,6 +697,16 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request,
     applied = None
     raw = result.get("staged_commit")
     if raw:
+        # Deep-search the model's proposed sources against real bibliographic
+        # records; drop unverifiable ones and strip their in-text tokens so a
+        # fabricated work can never enter the bibliography.
+        try:
+            _verified, _dropped = await verify_sources(raw.get("new_sources") or [])
+            raw["new_sources"] = _verified
+            if _dropped:
+                raw["blocks"] = strip_refs(raw.get("blocks") or [], _dropped)
+        except Exception as _e:
+            logger.warning("chat citation verification skipped: %s", _e)
         merged, ref_to_id = _merge_new_sources(doc_sources, raw.get("new_sources") or [])
         existing_ids = {s.get("id") for s in doc_sources}
         to_add = [s for s in merged if s.get("id") not in existing_ids]
@@ -1122,13 +1133,16 @@ async def cite_selection(doc_id: str, body: CiteSelectionRequest, request: Reque
 
 class ElaborateRequest(BaseModel):
     text: str
+    block_id: str | None = None   # the block the selection sits in (insert after it)
 
 
 @router.post("/homework/doc/{doc_id}/elaborate")
 async def elaborate_selection(doc_id: str, body: ElaborateRequest, request: Request):
-    """Expand a highlighted passage in place: returns 2-4 additional sentences
-    that follow naturally after it, grounded in the student's coursework. The
-    client inserts them right after the selection (immediate, undoable)."""
+    """Expand a highlighted passage: drafts 2-4 follow-on sentences grounded in
+    and CITED to the student's coursework, inserts them as a new paragraph right
+    after the selected block, and returns the reloaded doc (so the client just
+    re-renders — clean prose, no inherited formatting, with the citation +
+    Works Cited entry applied automatically)."""
     email = _student_email(request)
     doc = _load_doc(email, doc_id)
     if not doc:
@@ -1138,25 +1152,37 @@ async def elaborate_selection(doc_id: str, body: ElaborateRequest, request: Requ
         raise HTTPException(400, "Select a sentence or phrase to elaborate")
 
     from app.homework.retrieval import ground
+    from app.homework.doc_graph import _coursework_sources
     from app.qwen import QwenError, chat_json
     try:
-        ctx, _cites = await ground(
+        _ctx, cites = await ground(
             email=email, query=text,
             assignment_lms_id=doc["assignment_lms_id"],
             course_lms_id=doc["course_lms_id"], top_k=3)
     except Exception:
-        ctx = ""
+        cites = []
+    cw_sources = _coursework_sources(cites) if cites else []
+    has_cw = bool(cw_sources)
+    src_lines = "\n".join(
+        f'  - id={s["id"]} | "{s["title"]}"\n      excerpt: {s.get("excerpt", "")}'
+        for s in cw_sources) or "  (no course materials)"
 
     system = (
         "/no_think\n"
         "You expand a passage from a student's paper. Write 2-4 sentences of "
-        "additional depth, detail, and reasoning that follow on NATURALLY after "
-        "the passage — do not repeat or restate it, and match the voice. Ground "
-        "the expansion in the provided course material when relevant. "
-        "Output ONLY a JSON object: {\"elaboration\": \"<the new sentences>\"}."
-    )
+        "additional depth and reasoning that follow on NATURALLY after the "
+        "passage — do not repeat or restate it, and match the surrounding "
+        "academic voice. Write PLAIN prose: no markdown, no **bold**, no "
+        "*italics*, no headings, no lists.\n"
+        + ("CITATIONS: the course materials below are your evidence — support the "
+           "new claims with citations to them by their EXACT id, [[cite:ID|locator]] "
+           "(locator = page/section if known); include at least one. Cite ONLY the "
+           "ids listed; never invent a source.\n" if has_cw else
+           "No course materials were retrieved; write the expansion without "
+           "citations rather than inventing a source.\n")
+        + 'Output ONLY a JSON object: {"elaboration": "<the new sentences>"}.')
     user = (f'Passage:\n"{text}"\n\n'
-            + (f"Course material to draw on:\n{ctx[:1600]}\n\n" if ctx else "")
+            + (f"Course materials (cite by id):\n{src_lines}\n\n" if has_cw else "")
             + 'Return ONLY {"elaboration": "..."}.')
     try:
         b = await chat_json([{"role": "system", "content": system},
@@ -1165,7 +1191,38 @@ async def elaborate_selection(doc_id: str, body: ElaborateRequest, request: Requ
     except QwenError as e:
         raise HTTPException(503, f"Model unavailable: {e}")
     elaboration = str(b.get("elaboration") or "").strip() if isinstance(b, dict) else ""
-    return {"ok": True, "elaboration": elaboration}
+    if not elaboration:
+        return {"ok": True, "applied": None}
+
+    # Build the new paragraph; strip any citation token that isn't one of the
+    # real coursework ids we provided (no fabricated cites slip in).
+    new_block = {"id": f"b-{uuid.uuid4().hex[:8]}", "type": "paragraph", "text": elaboration}
+    cw_ids = {s["id"] for s in cw_sources}
+    cited = set(re.findall(r"\[\[cite:([^\|\]]+)", elaboration))
+    bad = cited - cw_ids
+    if bad:
+        new_block = strip_refs([new_block], bad)[0]
+    cited_good = cited & cw_ids
+
+    # Insert right after the selected block (append if not found).
+    blocks = list(doc.get("blocks") or [])
+    idx = next((i for i, bl in enumerate(blocks) if bl.get("id") == body.block_id), None)
+    blocks.insert(idx + 1 if idx is not None else len(blocks), new_block)
+
+    # Add the cited coursework sources (stable cw- ids → dedupe by id).
+    sources = [s for s in (doc.get("sources") or []) if s.get("id")]
+    existing_ids = {s["id"] for s in sources}
+    for s in cw_sources:
+        if s["id"] in cited_good and s["id"] not in existing_ids:
+            sources.append(s)
+            existing_ids.add(s["id"])
+
+    get_student_graph(email).query(
+        "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+        "SET d.blocks_json = $b, d.sources_json = $s, d.updated_at = $now",
+        {"e": email, "id": doc_id, "b": json.dumps(blocks),
+         "s": json.dumps(sources), "now": _now()})
+    return {"ok": True, "applied": _load_doc(email, doc_id)}
 
 
 class RewriteRequest(BaseModel):

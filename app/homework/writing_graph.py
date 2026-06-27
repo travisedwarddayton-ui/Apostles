@@ -51,6 +51,7 @@ try:                                  # langgraph >= 0.2
 except ImportError:                   # older
     from langgraph.constants import Send
 
+from app.homework.cite_resolver import strip_refs, verify_sources
 from app.homework.doc_graph import _coursework_sources, _normalise_blocks
 from app.homework.retrieval import ground
 from app.homework.voice import render_voice_block, voice_context
@@ -665,11 +666,30 @@ async def run_draft(*, email: str, title: str, framework: dict,
             if cw.get("id"):
                 coursework.setdefault(cw["id"], cw)
 
+    # Deep-search every MODEL-PROPOSED source against real bibliographic records
+    # (CrossRef → web). Keep only strong real matches (with their real
+    # metadata); drop the rest and strip their in-text tokens so the
+    # bibliography never carries a fabricated entry (e.g. the example.com fake).
+    trace = list(final.get("trace") or [])
+    try:
+        verified, dropped = await verify_sources(new_sources)
+        new_sources = verified
+        if dropped:
+            document = strip_refs(document, dropped)
+            for sec in per_section:
+                sec["blocks"] = strip_refs(sec.get("blocks") or [], dropped)
+            trace.append(f"citations: kept {len(verified)} real, "
+                         f"dropped {len(dropped)} unverifiable")
+        else:
+            trace.append(f"citations: {len(verified)} verified real")
+    except Exception as e:
+        logger.warning("citation verification skipped: %s", e)
+
     return {
         "sections": per_section,
         "new_sources": new_sources,
         "coursework_sources": list(coursework.values()),
         "document": document,
         "global_critique": final.get("global_critique") or {},
-        "trace": final.get("trace") or [],
+        "trace": trace,
     }

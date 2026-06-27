@@ -7616,32 +7616,34 @@
     sendHomeworkChat(msg, label, { suppressCommit: true });
   }
 
-  // Elaborate → expand the passage IN PLACE (insert right after the selection).
+  // Elaborate → the server drafts a grounded+cited follow-on paragraph, inserts
+  // it after the selected block, and returns the reloaded doc. We just
+  // re-render — so the new text is normal-weight prose (no execCommand-inherited
+  // bold) and its citation + Works Cited entry appear automatically.
   async function hwElaborate(){
     const docId = window.dio.hw.docId;
     const text = window.dio.hw.selText || '';
     if (!docId || !text) return;
+    // Which block does the selection sit in? (insert the elaboration after it)
+    let blockId = '';
+    const range = window.dio.hw.savedRange;
+    if (range){
+      let n = range.endContainer;
+      if (n && n.nodeType === 3) n = n.parentNode;
+      const el = n && n.closest ? n.closest('[data-bid]') : null;
+      if (el) blockId = el.dataset.bid || '';
+    }
     hwCiteToast('dio is elaborating…', 'pending');
     try {
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/elaborate', {
         method: 'POST', credentials: 'same-origin',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, block_id: blockId }),
       });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
-      const elab = (d.elaboration || '').trim();
-      if (!elab){ hwCiteToast('nothing to add', 'warn'); return; }
-      const docEl = document.getElementById('hwd-doc');
-      docEl.focus();
-      const sel = window.getSelection();
-      if (window.dio.hw.savedRange){
-        const rr = window.dio.hw.savedRange.cloneRange();
-        rr.collapse(false);   // insert AFTER the selection
-        sel.removeAllRanges(); sel.addRange(rr);
-      }
-      document.execCommand('insertText', false, ' ' + elab);
-      hwScheduleSave();
+      if (!d.applied){ hwCiteToast('nothing to add', 'warn'); return; }
+      hwRenderDoc(d.applied, { flash: true });   // clean prose + citation applied
       hwCiteToast('&#10003; elaborated', 'ok');
     } catch (err){
       hwCiteToast('elaboration failed', 'err');
