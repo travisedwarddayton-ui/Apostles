@@ -4454,6 +4454,48 @@
   .course-card:hover .cc-open{ color: var(--accent); }
   .course-card .cc-open::after{ content: "→"; }
 
+  /* ══════════════════════════════════════════════════════════════════════
+     NOTEBOOK CHROME CONFORMANCE (2026-06-27)
+     /study was the last off-theme surface of the "Marked-Up Planner" facelift.
+     Tokens already match /overview; this conforms the surrounding CHROME
+     (topbar, footer, sidebar tag) to the notebook so /study reads as the same
+     app as every other route. Kept as one trailing block for the ledger.
+     ══════════════════════════════════════════════════════════════════════ */
+  /* Topbar → notebook greeting bar: drop the "NYU rope" inset hairlines and the
+     mono ■ DIO brand; mirror overview.html's calm paper bar. */
+  .app .topbar{
+    background: var(--bg) !important;
+    box-shadow: none !important;
+    border-bottom: 1px solid var(--line) !important;
+    height: 60px; padding: 0 30px; gap: 14px;
+  }
+  .app .topbar .greeting{
+    flex: 1 1 auto; min-width: 0;
+    font-family: var(--body); font-size: 14px; letter-spacing: 0;
+    color: var(--muted); text-transform: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .app .topbar .greeting strong{ color: var(--fg); font-weight: 600; }
+  .app .topbar .top-meta{ display: flex; align-items: center; gap: 10px; }
+  .app .topbar .pill{
+    font-family: var(--body); font-size: 13px;
+    text-transform: none; letter-spacing: 0;
+    color: var(--muted); background: var(--panel);
+    border: 1px solid var(--line); border-radius: var(--r);
+    padding: 7px 12px; box-shadow: none;
+  }
+  .app .topbar .pill:hover{ border-color: var(--muted); color: var(--fg); }
+  .app .topbar .pill::before{ display: none !important; }  /* drop the glowing terminal dot */
+
+  /* Footer status bar ("dio · semantic study layer for nyu …") — the notebook
+     routes have no footer chrome; hide it on /study too. */
+  .app .botbar{ display: none !important; }
+
+  /* Sidebar STUDY-OS tag bugfix: an old global `.brand-tag{ background:nyu-yellow }`
+     painted citron BEHIND the citron-coloured tag text → invisible text on a
+     solid lime block. The shared partial wants text-only (as on /overview). */
+  .sidebar .brand-tag{ background: none !important; padding: 0 !important; }
+
 </style>
 </head>
 <body>
@@ -4463,7 +4505,7 @@
 <div class="app">
 
   <header class="topbar">
-    <div class="brand"><span class="dot"></span>DIO</div>
+    <div class="greeting">Welcome back, <strong>{{ (student.name or (student.email or 'there').split('@')[0]) }}</strong></div>
     <div id="screen-tag" style="display:none;"></div>
     <div class="top-meta">
       <div class="pill hide-sm" id="dock-name-pill" title="click to set your name"
@@ -4476,7 +4518,7 @@
 
     <aside class="threads" id="threads">
       <div class="th-head">
-        <h6>// threads</h6>
+        <h6>threads</h6>
         <div class="th-search">
           <span class="th-search-prompt">/</span>
           <span class="th-search-text">find a concept</span>
@@ -4488,7 +4530,7 @@
              are placeholders until the first fetch lands so the rail
              doesn't pop in completely empty on cold loads. -->
         <div class="th-section">
-          <div class="th-section-h">// orient</div>
+          <div class="th-section-h">orient</div>
           <div class="th-item" data-th="today">
             <div class="th-ic">●</div>
             <div class="th-meta">
@@ -4525,8 +4567,8 @@
           <div class="empty-prompt">
             <span class="ec-arrow">&larr;</span>
             <div>
-              <div class="empty-line">pick a thread to begin</div>
-              <div class="empty-sub">a semantic study layer for nyu</div>
+              <div class="empty-line">pick a page to begin</div>
+              <div class="empty-sub">your ai campus assistant</div>
             </div>
           </div>
         </div>
@@ -4562,11 +4604,11 @@
               </div>
 
               <div class="today-rest">
-                <h5>// the rest of today</h5>
+                <h5>the rest of today</h5>
               </div>
 
               <div class="today-asks">
-                <h5>// asks waiting</h5>
+                <h5>asks waiting</h5>
               </div>
 
               <p class="today-footnote"></p>
@@ -4586,7 +4628,7 @@
               </div>
               <div class="chat-body" id="today-chat-body" data-debug-build="v18-scrollfix"></div>
               <div class="chat-suggest">
-                <span class="cs-label">// or ask</span>
+                <span class="cs-label">or ask</span>
                 <span class="cs" data-today-cs>why this concept and not another?</span>
                 <span class="cs" data-today-cs>what am i likely to miss this week?</span>
                 <span class="cs" data-today-cs>rebuild today around something else</span>
@@ -4640,7 +4682,7 @@
               </div>
               <div class="chat-body" id="reports-chat-body"></div>
               <div class="chat-suggest" id="reports-chat-suggest">
-                <span class="cs-label">// or ask</span>
+                <span class="cs-label">or ask</span>
                 <span class="cs" data-reports-cs>what's due in the next two weeks?</span>
                 <span class="cs" data-reports-cs>which week did i lose the most points?</span>
                 <span class="cs" data-reports-cs>which course is the heaviest this month?</span>
@@ -4710,7 +4752,7 @@
               </div>
               <div class="chat-body" id="week-chat-body"></div>
               <div class="chat-suggest" id="week-chat-suggest">
-                <span class="cs-label">// or ask</span>
+                <span class="cs-label">or ask</span>
                 <span class="cs" data-week-cs>what's due this week?</span>
                 <span class="cs" data-week-cs>which day is heaviest?</span>
                 <span class="cs" data-week-cs>which deadline should i start on first?</span>
@@ -4738,7 +4780,7 @@
           </div>
         </div>
         <div class="view-body" id="cd-body">
-          <div class="em-loading">select a course thread to open it</div>
+          <div class="em-loading">select a course to open it</div>
         </div>
       </div>
 
@@ -4778,7 +4820,7 @@
           </div>
         </div>
         <div class="view-body" id="cn-body">
-          <div class="em-loading">select a concept thread to open it</div>
+          <div class="em-loading">select a concept to open it</div>
         </div>
       </div>
 
@@ -4870,7 +4912,7 @@
   </section>
 
   <footer class="botbar">
-    <div>// dio &middot; semantic study layer for nyu</div>
+    <div>dio &middot; semantic study layer for nyu</div>
     <div class="top-sep">/</div>
     <div id="agent-status">thread: today</div>
     <div class="controls">
@@ -4896,6 +4938,12 @@
   function esc(s){
     return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
       ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  // esc(), but let a tiny allowlist of inline emphasis tags through so
+  // server-synthesised prose (e.g. "<em>concept name</em>") renders as
+  // emphasis instead of leaking literal markup. Everything else stays escaped.
+  function escEm(s){
+    return esc(s).replace(/&lt;(\/?(?:em|strong|b|i))&gt;/g, '<$1>');
   }
   function parseCode(raw){
     if (!raw) return '';
@@ -5080,7 +5128,7 @@
       </span>`;
     }).join('');
     host.innerHTML = `
-      <h5>// deadlines this week (same source as the grid)</h5>
+      <h5>deadlines this week (same source as the grid)</h5>
       <div class="dl-row">${pills}</div>`;
     host.hidden = false;
   }
@@ -5192,7 +5240,7 @@
           `<li>${esc(a)}</li>`).join('');
         const prep = (et.prep_for_class || '').trim();
         etCard.innerHTML = `
-          <div class="te-tag">// engineered for today</div>
+          <div class="te-tag">engineered for today</div>
           ${et.headline ? `<div class="te-headline">${esc(et.headline)}</div>` : ''}
           ${et.why_this_today ? `<div class="te-why">${esc(et.why_this_today)}</div>` : ''}
           ${actions ? `<ol class="te-actions">${actions}</ol>` : ''}
@@ -5243,7 +5291,7 @@
         // No prose verdict — the grade pills tell the story on their own.
         partsHtml.push(`
           <div class="enrich-block">
-            <h5>// grades on the line</h5>
+            <h5>grades on the line</h5>
             <div class="grade-pill-row">${gradesH}</div>
           </div>`);
       }
@@ -5259,7 +5307,7 @@
           </a>`).join('');
         partsHtml.push(`
           <div class="enrich-block">
-            <h5>// open these to master it</h5>
+            <h5>open these to master it</h5>
             <div class="mat-tile-row">${matsH}</div>
           </div>`);
       }
@@ -5271,7 +5319,7 @@
           </span>`).join('');
         partsHtml.push(`
           <div class="enrich-block">
-            <h5>// concepts that cluster with it</h5>
+            <h5>concepts that cluster with it</h5>
             <div class="cluster-row">${relH}</div>
           </div>`);
       }
@@ -5478,7 +5526,7 @@
       ? `<div class="wp-lever">⚡ ${esc(plan.highest_leverage)}</div>`
       : '';
     return `<section class="week-plan">
-      <div class="wp-tag">// engineered plan</div>
+      <div class="wp-tag">engineered plan</div>
       ${headline ? `<div class="wp-headline">${esc(headline)}</div>` : ''}
       ${priorities ? `<ol class="wp-priorities">${priorities}</ol>` : ''}
       ${dayRows ? `<div class="wp-per-day">${dayRows}</div>` : ''}
@@ -5639,7 +5687,7 @@
         if (hc){
           parts.push(`
             <div class="enrich-block">
-              <h5>// the headline concept this week</h5>
+              <h5>the headline concept this week</h5>
               <div class="enrich-frame">
                 <span class="cluster-chip${hc.weak ? ' weak' : ''}" data-th-jump="concept-${esc(hc.key)}">open <em>${esc(hc.name)}</em><small>score ${hc.score}</small></span>
               </div>
@@ -5653,7 +5701,7 @@
           }).join('');
           parts.push(`
             <div class="enrich-block">
-              <h5>// grades on the line</h5>
+              <h5>grades on the line</h5>
               <div class="grade-pill-row">${pills}</div>
             </div>`);
         }
@@ -5669,7 +5717,7 @@
             </a>`).join('');
           parts.push(`
             <div class="enrich-block">
-              <h5>// open these to master the week</h5>
+              <h5>open these to master the week</h5>
               <div class="mat-tile-row">${tiles}</div>
             </div>`);
         }
@@ -5680,7 +5728,7 @@
             </span>`).join('');
           parts.push(`
             <div class="enrich-block">
-              <h5>// concepts that cluster with the headline</h5>
+              <h5>concepts that cluster with the headline</h5>
               <div class="cluster-row">${chips}</div>
             </div>`);
         }
@@ -5889,8 +5937,8 @@
                : spec.type === 'dots' ? paintDotsSVG(spec)
                : '';
     return `<div class="cs-card">
-      <div class="cs-title">${esc(spec.title || '')}</div>
-      ${spec.subtitle ? `<div class="cs-sub">${esc(spec.subtitle)}</div>` : ''}
+      <div class="cs-title">${esc((spec.title || '').replace(/^\/\/\s*/, ''))}</div>
+      ${spec.subtitle ? `<div class="cs-sub">${escEm(spec.subtitle)}</div>` : ''}
       ${body}
     </div>`;
   }
@@ -6348,7 +6396,7 @@
               const acts = (ecp.next_actions || []).map(a => `<li>${esc(a)}</li>`).join('');
               const exam = (ecp.exam_prep || '').trim();
               return `<section class="course-engineered">
-                <div class="te-tag">// engineered for this course</div>
+                <div class="te-tag">engineered for this course</div>
                 ${ecp.headline ? `<div class="te-headline">${esc(ecp.headline)}</div>` : ''}
                 ${ecp.anchor ? `<div class="te-why">${esc(ecp.anchor)}</div>` : ''}
                 ${acts ? `<ol class="te-actions">${acts}</ol>` : ''}
@@ -6366,7 +6414,7 @@
               const blocks = [];
               if (meets.length) {
                 blocks.push(`<div class="course-syl-block">
-                  <h5>// when this course meets</h5>
+                  <h5>when this course meets</h5>
                   <div class="course-syl-list">${meets.map(m => {
                     const days = (m.weekdays || []).map(d => d.toUpperCase()).join('·') || 'tba';
                     const time = m.start_time && m.end_time ? `${m.start_time}-${m.end_time}` : 'tba';
@@ -6382,7 +6430,7 @@
               }
               if (ohs.length) {
                 blocks.push(`<div class="course-syl-block">
-                  <h5>// office hours</h5>
+                  <h5>office hours</h5>
                   <div class="course-syl-list">${ohs.map(o => {
                     const who = o.instructor || '(instructor)';
                     const days = (o.weekdays || []).map(d => d.toUpperCase()).join('·');
@@ -6400,7 +6448,7 @@
               }
               if (events.length) {
                 blocks.push(`<div class="course-syl-block">
-                  <h5>// upcoming on the syllabus</h5>
+                  <h5>upcoming on the syllabus</h5>
                   <div class="course-syl-list">${events.map(e => {
                     return `<div class="wb-row">
                       <span class="wb-date">${esc(e.date)}</span>
@@ -6412,7 +6460,7 @@
               }
               if (exts.length) {
                 blocks.push(`<div class="course-syl-block">
-                  <h5>// referenced in the syllabus</h5>
+                  <h5>referenced in the syllabus</h5>
                   <div class="course-syl-list">${exts.map(r => {
                     const author = r.author ? ` — ${esc(r.author)}` : '';
                     const link = r.url
@@ -6451,14 +6499,14 @@
             })()}
             ${(data.weak_grades || []).length ? `
               <div class="concept-section">
-                <h5>// grades on the line in this course</h5>
+                <h5>grades on the line in this course</h5>
                 <div class="grade-pill-row">${(data.weak_grades || []).map(g => `
                   <span class="grade-pill gp-weak" title="${esc(g.item || '')}">${esc(g.pct + '%')} · ${esc((g.item || '').slice(0, 32))}</span>
                 `).join('')}</div>
               </div>` : ''}
             ${(data.high_leverage_materials || []).length ? `
               <div class="concept-section">
-                <h5>// highest-leverage materials</h5>
+                <h5>highest-leverage materials</h5>
                 <div class="mat-tile-row">${(data.high_leverage_materials || []).map(r => `
                   <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
                     <div class="mt-head">
@@ -6471,7 +6519,7 @@
               </div>` : ''}
             ${(data.announcements || []).length ? `
               <div class="concept-section">
-                <h5>// announcements from the professor (${(data.announcements || []).length})</h5>
+                <h5>announcements from the professor (${(data.announcements || []).length})</h5>
                 <div style="display:flex; flex-direction:column; gap:6px;">${(data.announcements || []).slice(0, 12).map(a => {
                   const when = a.posted_at ? new Date(a.posted_at).toLocaleDateString('en-US', {month:'short', day:'numeric'}) : '';
                   return `<div class="wb-row">
@@ -6505,7 +6553,7 @@
                    plan-headline recital. -->
             </div>
             <div class="chat-suggest">
-              <span class="cs-label">// or ask</span>
+              <span class="cs-label">or ask</span>
               <span class="cs" data-cs>what should i prioritize today?</span>
               <span class="cs" data-cs>where am i weakest in this course?</span>
             </div>
@@ -6631,12 +6679,12 @@
       const tq = data.textbook_quote;
       const tqHtml = tq ? `
         <div class="concept-section">
-          <h5>// from your material</h5>
+          <h5>from your material</h5>
           <blockquote>${renderWikiLinkedQuote(tq.text || '', c, rel)}<footer>${esc(tq.source_title || 'indexed material')}</footer></blockquote>
         </div>` : '';
       const matsHtml = mats.length ? `
         <div class="concept-section">
-          <h5>// open these to master it</h5>
+          <h5>open these to master it</h5>
           <div class="mat-tile-row">${mats.map(r => `
             <a class="mat-tile-today" data-th-jump="${esc(r.thread_id)}">
               <div class="mt-head">
@@ -6649,7 +6697,7 @@
         </div>` : '';
       const relHtml = rel.length ? `
         <div class="concept-section">
-          <h5>// concepts that cluster with it</h5>
+          <h5>concepts that cluster with it</h5>
           <div class="cluster-row">${rel.map(x => `
             <span class="cluster-chip${x.weak ? ' weak' : ''}" data-th-jump="${esc(x.thread_id)}">
               ${esc(x.name)}<small>cluster ${x.cluster_strength}</small>
@@ -6663,14 +6711,14 @@
             <h1 class="concept-name">${esc(c.name)}<em>.</em></h1>
             <p class="concept-tagline">${esc(c.tagline || '')}</p>
             ${pinsHtml ? `<div class="concept-section">
-              <h5>// where it lives in your work</h5>
+              <h5>where it lives in your work</h5>
               <div class="pin-row">${pinsHtml}</div>
             </div>` : ''}
             ${tqHtml}
             ${matsHtml}
             ${relHtml}
             <div class="concept-section">
-              <h5>// what to do next</h5>
+              <h5>what to do next</h5>
               <div class="nudge-row">${nudgesHtml}</div>
             </div>
           </div>
@@ -6690,7 +6738,7 @@
               })()}
             </div>
             <div class="chat-suggest">
-              <span class="cs-label">// or ask</span>
+              <span class="cs-label">or ask</span>
               <span class="cs" data-cs>explain this from scratch</span>
               <span class="cs" data-cs>where will i see this on the next assessment?</span>
               <span class="cs" data-cs>connect this to another concept</span>
@@ -8339,7 +8387,7 @@
       const kind  = (data && data.kind) || (c && c.kind) || 'document';
       return `
         <div style="display:flex; flex-direction:column; gap:14px; padding:36px 24px; max-width:560px; margin:0 auto; align-items:flex-start;">
-          <div style="font-family:var(--mono); font-size:10px; letter-spacing:0.18em; color:var(--muted); text-transform:uppercase;">// ingestion pending</div>
+          <div style="font-family:var(--mono); font-size:10px; letter-spacing:0.18em; color:var(--muted); text-transform:uppercase;">ingestion pending</div>
           <div style="font-family:var(--serif); font-style:italic; font-size:20px; line-height:1.4; color:var(--fg);">
             <em>${esc(title)}</em> hasn't been ingested into Dio yet.
           </div>
