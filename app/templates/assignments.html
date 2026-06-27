@@ -40,6 +40,11 @@
 .asg-blank-mark { font-family: 'DM Serif Display', serif; font-size: 26px; color: var(--rule); line-height: 1; }
 .asg-blank a { color: var(--inkblue); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--inkblue) 35%, transparent); }
 .asg-blank a:hover { border-bottom-color: var(--inkblue); }
+.asg-cta { display: inline-flex; align-items: center; gap: 8px; padding: 9px 15px; border-radius: 999px; background: var(--ink); color: #fff; text-decoration: none; font-family: 'DM Sans', monospace; font-size: 11px; font-weight: 600; letter-spacing: .3px; white-space: nowrap; transition: filter .12s; }
+.asg-cta:hover { filter: brightness(1.15); }
+.asg-cta .ic { stroke: #fff; fill: none; }
+.asg-write { font-family: 'DM Sans', monospace; font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--inkblue); background: color-mix(in srgb, var(--inkblue) 10%, transparent); border: 1px solid color-mix(in srgb, var(--inkblue) 30%, transparent); padding: 3px 8px; border-radius: 4px; opacity: 0; transition: opacity .12s; }
+.asg-row:hover .asg-write { opacity: 1; }
 </style>
 </head>
 <body>
@@ -79,6 +84,10 @@
         <div class="asg-title">Assignments</div>
         <div class="asg-sub">{{ total_count }} total · {{ dated_count }} with a due date · {{ undated_count }} undated</div>
       </div>
+      <a class="asg-cta" href="/study?view=homework">
+        <svg class="ic ic-sm" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M12 19l7-7 2 2-7 7-2-2z"/><path d="M18 13l-1.5-1.5"/><path d="M2 22l3-1 11-11-2-2L3 19l-1 3z"/></svg>
+        Write with dio
+      </a>
     </div>
 
     <div class="asg-filter">
@@ -97,11 +106,12 @@
       </div>
       <div class="asg-list">
         {% for a in g.rows %}
-        <a class="asg-row" href="/study">
+        <a class="asg-row" href="/study?view=homework{% if a.lms_id %}&doc={{ a.lms_id | urlencode }}{% endif %}" title="Write this paper with dio">
           <span class="asg-name">{{ a.title }}</span>
           <span class="asg-due">
             {% if a.due_label %}<span class="asg-due-date{% if a.overdue %} overdue{% elif a.upcoming %} upcoming{% endif %}">{{ a.due_label }}</span>{% endif %}
             {% if a.overdue %}<span class="asg-pill overdue">Past due</span>{% elif a.upcoming %}<span class="asg-pill upcoming">Upcoming</span>{% else %}<span class="asg-pill nodate">No date</span>{% endif %}
+            <span class="asg-write">✍︎ write</span>
           </span>
         </a>
         {% endfor %}

@@ -8241,8 +8241,12 @@
     loadThreads();
     // Deep-link support: /study?view=<thread> lets the notebook dashboard (/overview)
     // and other entry points open a specific surface (e.g. ?view=week for the calendar).
-    let _deepView = null;
-    try { _deepView = new URLSearchParams(location.search).get('view'); } catch(_){}
+    let _deepView = null, _deepDoc = null;
+    try {
+      const _qs = new URLSearchParams(location.search);
+      _deepView = _qs.get('view');
+      _deepDoc  = _qs.get('doc');   // assignment lms_id → open that paper directly
+    } catch(_){}
     const _deepOk = _deepView && (
       ['today','week','reports','syllabus','homework'].includes(_deepView)
       || /^(course-|concept-|syllabus-)/.test(_deepView)
@@ -8267,6 +8271,12 @@
     // Default landing — already active in markup; just ensure tag is right.
     // Honor a ?view= deep link (e.g. the /overview "Calendar" link → week).
     if (_deepOk) { select(_deepView); } else { select('today'); }
+    // Per-assignment deep link: /study?view=homework&doc=<lms_id> opens (or
+    // creates) that assignment's paper directly — selecting 'homework' first
+    // so the workspace's "← homework" back-jump lands on the tiles landing.
+    if (_deepView === 'homework' && _deepDoc && window.dio && window.dio.openHomeworkDoc) {
+      window.dio.openHomeworkDoc({ assignment_lms_id: _deepDoc });
+    }
   })();
   (function syllabusAgent(){
     const view = document.querySelector('.view[data-view="syllabus"]');

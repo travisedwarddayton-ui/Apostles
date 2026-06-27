@@ -929,6 +929,7 @@ async def assignments_page(request: Request, show: str = "all"):
             continue
         item = {
             "title": title,
+            "lms_id": a.get("lms_id"),
             "due_label": dt.strftime("%a, %b %-d, %Y") if dt else "",
             "overdue": bool(dt and dt.date() < today),
             "upcoming": bool(dt and dt.date() >= today),
