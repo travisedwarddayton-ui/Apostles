@@ -4,37 +4,37 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Dio — Semantic Layer</title>
-<meta name="theme-color" content="#283C7A">
+<meta name="theme-color" content="#5B6AF0">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20fill%3D%22%2357068C%22/%3E%3Ctext%20x%3D%2216%22%20y%3D%2222%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20font-weight%3D%22900%22%20fill%3D%22%23fff%22%3ED%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Frank+Ruhl+Libre:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet">
 <style>
 /* ════ Notebook sidebar — shared partial _sidebar.html, scoped & self-contained ════ */
-.sidebar{ --sb-marker:#D8F23A; --sb-marker-ink:#2B3000; --sb-stamp:#C0412B; --sb-r:7px; --sb-t:150ms cubic-bezier(.2,.6,.2,1);
-  width:236px; background:#16181D; display:flex; flex-direction:column; position:fixed; inset:0 auto 0 0; z-index:200; padding:22px 0 16px;
-  font-family:'Archivo',system-ui,sans-serif; }
+.sidebar{ --sb-marker:#7B89F4; --sb-marker-ink:#0F1729; --sb-stamp:#F06B6B; --sb-r:7px; --sb-t:150ms cubic-bezier(.2,.6,.2,1);
+  width:236px; background:#0F1729; display:flex; flex-direction:column; position:fixed; inset:0 auto 0 0; z-index:200; padding:22px 0 16px;
+  font-family:'DM Sans',system-ui,sans-serif; }
 .sidebar .brand{ display:flex; align-items:baseline; gap:9px; padding:0 22px 22px; border-bottom:1px solid rgba(255,255,255,.08); }
-.sidebar .brand-name{ font-family:'Fraunces',serif; font-optical-sizing:144; font-size:28px; font-weight:500; color:#fff; letter-spacing:-.5px; line-height:1; }
-.sidebar .brand-tag{ font-family:'JetBrains Mono',monospace; font-size:9px; letter-spacing:2px; color:var(--sb-marker); text-transform:uppercase; align-self:center; }
+.sidebar .brand-name{ font-family:'DM Serif Display',serif; font-optical-sizing:144; font-size:28px; font-weight:500; color:#fff; letter-spacing:-.5px; line-height:1; }
+.sidebar .brand-tag{ font-family:'DM Sans',monospace; font-size:9px; letter-spacing:2px; color:var(--sb-marker); text-transform:uppercase; align-self:center; }
 .sidebar .nav-section{ padding:18px 12px 2px; }
-.sidebar .nav-label{ font-family:'JetBrains Mono',monospace; font-size:9.5px; font-weight:500; letter-spacing:1.6px; text-transform:uppercase; color:rgba(255,255,255,.30); padding:0 11px 9px; }
+.sidebar .nav-label{ font-family:'DM Sans',monospace; font-size:9.5px; font-weight:500; letter-spacing:1.6px; text-transform:uppercase; color:rgba(255,255,255,.30); padding:0 11px 9px; }
 .sidebar .nav-item{ display:flex; align-items:center; gap:11px; padding:8px 11px; border-radius:var(--sb-r); color:rgba(255,255,255,.62); cursor:pointer; font-size:13.5px; font-weight:400; transition:background var(--sb-t),color var(--sb-t); position:relative; margin-bottom:1px; text-decoration:none; }
 .sidebar .nav-item:hover{ background:rgba(255,255,255,.06); color:rgba(255,255,255,.92); }
 .sidebar .nav-item .ic{ width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:rgba(255,255,255,.5); transition:color var(--sb-t); flex:0 0 auto; }
 .sidebar .nav-item:hover .ic{ color:rgba(255,255,255,.85); }
-.sidebar .nav-item.active{ background:rgba(255,255,255,.05); color:#fff; font-weight:500; }
+.sidebar .nav-item.active{ background:rgba(91,106,240,.18); color:#fff; font-weight:500; }
 .sidebar .nav-item.active .ic{ color:var(--sb-marker); }
 .sidebar .nav-item.active::before{ content:''; position:absolute; left:-12px; top:6px; bottom:6px; width:3px; border-radius:0 3px 3px 0; background:var(--sb-marker); }
-.sidebar .nav-count{ margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:10px; font-weight:500; color:rgba(255,255,255,.42); }
+.sidebar .nav-count{ margin-left:auto; font-family:'DM Sans',monospace; font-size:10px; font-weight:500; color:rgba(255,255,255,.42); }
 .sidebar .nav-count.alert{ color:var(--sb-stamp); }
-.sidebar .phase{ margin-left:auto; font-family:'JetBrains Mono',monospace; font-size:8.5px; letter-spacing:.5px; color:rgba(255,255,255,.5); border:1px dashed rgba(255,255,255,.22); border-radius:20px; padding:1px 7px; }
+.sidebar .phase{ margin-left:auto; font-family:'DM Sans',monospace; font-size:8.5px; letter-spacing:.5px; color:rgba(255,255,255,.5); border:1px dashed rgba(255,255,255,.22); border-radius:20px; padding:1px 7px; }
 .sidebar .sidebar-foot{ margin-top:auto; padding:14px 12px 0; border-top:1px solid rgba(255,255,255,.08); }
 .sidebar .me{ display:flex; align-items:center; gap:10px; padding:9px 11px; border-radius:var(--sb-r); cursor:pointer; transition:background var(--sb-t); text-decoration:none; }
 .sidebar .me:hover{ background:rgba(255,255,255,.06); }
-.sidebar .me-avatar{ width:32px; height:32px; border-radius:8px; background:var(--sb-marker); color:var(--sb-marker-ink); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; flex-shrink:0; font-family:'JetBrains Mono',monospace; }
+.sidebar .me-avatar{ width:32px; height:32px; border-radius:50%; background:linear-gradient(135deg,#7B89F4,#4BAE8A); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; flex-shrink:0; font-family:'DM Sans',monospace; }
 .sidebar .me-info{ flex:1; min-width:0; }
 .sidebar .me-name{ font-size:13px; font-weight:600; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .sidebar .me-school{ font-size:11px; color:rgba(255,255,255,.4); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -51,32 +51,32 @@
   :root{
     /* DIO NOTEBOOK — "The Marked-Up Planner" (ported from the dio-dashboard comp).
        Same token NAMES as before so every component restyles via these vars. */
-    --bg: #FBFAF6;              /* paper — warm off-white */
-    --bg-2: #F1EFE7;
+    --bg: #F8F9FC;              /* paper — warm off-white */
+    --bg-2: #F0F2F8;
     --panel: #FFFFFF;           /* card surface */
-    --panel-2: #FBFAF6;
-    --line: #E7E4DA;            /* hairline rule */
-    --line-2: #D9D5C8;
-    --fg: #16181D;              /* ink */
-    --fg-dim: #3C4049;
-    --muted: #7C808C;
-    --muted-2: #9A9DA6;
-    --accent: #283C7A;          /* fountain-pen blue — Dio's voice / primary action */
+    --panel-2: #F8F9FC;
+    --line: #E4E8F0;            /* hairline rule */
+    --line-2: #D8DEEA;
+    --fg: #1A2440;              /* ink */
+    --fg-dim: #4A5468;
+    --muted: #8892A4;
+    --muted-2: #B4BCCC;
+    --accent: #5B6AF0;          /* fountain-pen blue — Dio's voice / primary action */
     --accent-ink: #FFFFFF;
-    --accent-dim: rgba(40, 60, 122, 0.22);
-    --accent-tint: rgba(40, 60, 122, 0.06);
-    --red: #C0412B;             /* rubber-stamp red — overdue / late */
-    --red-dim: rgba(192, 65, 43, 0.12);
-    --amber: #B08A3E;
-    --ultra: #283C7A;
-    --violet-tint: #ECEEF6;     /* inkblue tint (kept name; now blue) */
-    --deep-violet: #1C2C5E;
-    --nyu-yellow: #D8F23A;      /* highlighter citron — the SIGNATURE mark */
-    --gold: #B08A3E;
+    --accent-dim: rgba(91, 106, 240, 0.22);
+    --accent-tint: rgba(91, 106, 240, 0.06);
+    --red: #F06B6B;             /* rubber-stamp red — overdue / late */
+    --red-dim: rgba(240, 107, 107, 0.12);
+    --amber: #F4A23A;
+    --ultra: #5B6AF0;
+    --violet-tint: #EDEFFE;     /* inkblue tint (kept name; now blue) */
+    --deep-violet: #3D4DC4;
+    --nyu-yellow: #F4A23A;      /* highlighter citron — the SIGNATURE mark */
+    --gold: #F4A23A;
     /* added notebook tokens (safe additions) */
-    --marker: #D8F23A;
+    --marker: #F4A23A;
     --marker-ink: #2B3000;
-    --quill: #3F7A4E;           /* ink green — done */
+    --quill: #4BAE8A;           /* ink green — done */
     --quill-bg: #EAF3EC;
     --vignette: rgba(251,250,246,0.4);
     --noise-opacity: 0.05;
@@ -84,10 +84,10 @@
 
     --pad: 28px;
     --r: 8px;                   /* notebook radius (was 2px sharp) */
-    --display: "Fraunces", Georgia, "Times New Roman", serif;
-    --body:    "Archivo", -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
-    --serif:   "Fraunces", "Frank Ruhl Libre", Georgia, serif;
-    --mono:    "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --display: "DM Serif Display", Georgia, "Times New Roman", serif;
+    --body:    "DM Sans", -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --serif:   "DM Serif Display", "Frank Ruhl Libre", Georgia, serif;
+    --mono:    "DM Sans", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   }
   /* NYU DARK — deep aubergine ground, cream foreground, lighter violet accent */
   [data-theme="dark"]{
@@ -97,24 +97,24 @@
     --panel: #20232B;
     --panel-2: #272A33;
     --line: #2E323C;
-    --line-2: #3C4049;
-    --fg: #FBFAF6;
+    --line-2: #4A5468;
+    --fg: #F8F9FC;
     --fg-dim: #D7D4CC;
-    --muted: #9A9DA6;
+    --muted: #B4BCCC;
     --muted-2: #6E717A;
-    --accent: #D8F23A;           /* citron pops on ink */
+    --accent: #F4A23A;           /* citron pops on ink */
     --accent-ink: #2B3000;
     --accent-dim: rgba(216, 242, 58, 0.22);
     --accent-tint: rgba(216, 242, 58, 0.10);
     --red: #D8745F;
     --red-dim: rgba(216, 116, 95, 0.16);
     --amber: #E0C36A;
-    --ultra: #D8F23A;
+    --ultra: #F4A23A;
     --violet-tint: #232A18;
     --deep-violet: #C7E04A;
-    --nyu-yellow: #D8F23A;
+    --nyu-yellow: #F4A23A;
     --gold: #D4B06A;
-    --marker: #D8F23A;
+    --marker: #F4A23A;
     --marker-ink: #2B3000;
     --quill: #6FBF7E;
     --quill-bg: #1E2A20;
