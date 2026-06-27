@@ -6,29 +6,29 @@
 <title>Dio — Courses</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/static/notebook.css?v=20260626a" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/static/notebook.css?v=20260627cc" />
 <style>
 /* ── Courses — notebook components ── */
 .crs-masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 20px; }
-.crs-title { font-family: 'Fraunces', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
-.crs-sub { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
+.crs-title { font-family: 'DM Serif Display', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
+.crs-sub { font-family: 'DM Sans', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
 .crs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
 .crs-card { display: flex; flex-direction: column; border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--surface); overflow: hidden; transition: border-color .12s, box-shadow .12s; }
 .crs-card:hover { border-color: var(--inkblue); box-shadow: 0 2px 0 var(--inkblue); }
 .crs-card-top { display: flex; align-items: flex-start; gap: 12px; padding: 16px 16px 13px; }
-.crs-mark { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 9px; background: var(--inkblue-bg); color: var(--inkblue); font-family: 'Fraunces', serif; font-size: 19px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.crs-mark { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 9px; background: var(--inkblue-bg); color: var(--inkblue); font-family: 'DM Serif Display', serif; font-size: 19px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 .crs-head { min-width: 0; }
 .crs-name { font-size: 14px; font-weight: 700; color: var(--ink); line-height: 1.32; }
-.crs-code { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; color: var(--ink-faint); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.crs-term { display: inline-block; font-family: 'JetBrains Mono', monospace; font-size: 8.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--quill); background: var(--quill-bg); padding: 2px 7px; border-radius: 4px; margin-top: 7px; }
+.crs-code { font-family: 'DM Sans', monospace; font-size: 9.5px; color: var(--ink-faint); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crs-term { display: inline-block; font-family: 'DM Sans', monospace; font-size: 8.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--quill); background: var(--quill-bg); padding: 2px 7px; border-radius: 4px; margin-top: 7px; }
 .crs-stats { display: flex; border-top: 1px solid var(--rule); margin-top: auto; }
 .crs-stat { flex: 1; padding: 11px 16px; text-align: left; }
 .crs-stat + .crs-stat { border-left: 1px solid var(--rule); }
-.crs-stat .num { font-family: 'Fraunces', serif; font-size: 20px; font-weight: 600; color: var(--ink); line-height: 1; }
-.crs-stat .lbl { font-family: 'JetBrains Mono', monospace; font-size: 8.5px; letter-spacing: .6px; text-transform: uppercase; color: var(--ink-faint); margin-top: 5px; }
+.crs-stat .num { font-family: 'DM Serif Display', serif; font-size: 20px; font-weight: 600; color: var(--ink); line-height: 1; }
+.crs-stat .lbl { font-family: 'DM Sans', monospace; font-size: 8.5px; letter-spacing: .6px; text-transform: uppercase; color: var(--ink-faint); margin-top: 5px; }
 .crs-blank { display: flex; align-items: center; gap: 12px; padding: 22px 20px; border: 1px dashed var(--rule); border-radius: var(--radius-md); background: var(--paper); color: var(--ink-soft); font-size: 13px; line-height: 1.5; }
-.crs-blank-mark { font-family: 'Fraunces', serif; font-size: 26px; color: var(--rule); line-height: 1; }
+.crs-blank-mark { font-family: 'DM Serif Display', serif; font-size: 26px; color: var(--rule); line-height: 1; }
 .crs-blank a { color: var(--inkblue); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--inkblue) 35%, transparent); }
 .crs-blank a:hover { border-bottom-color: var(--inkblue); }
 </style>

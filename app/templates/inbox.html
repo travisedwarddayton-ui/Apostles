@@ -6,15 +6,15 @@
 <title>Dio — Inbox</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/static/notebook.css?v=20260626a" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/static/notebook.css?v=20260627cc" />
 <style>
 /* ── Inbox — notebook components ── */
 .ibx-masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 18px; }
-.ibx-title { font-family: 'Fraunces', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
-.ibx-sub { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
+.ibx-title { font-family: 'DM Serif Display', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
+.ibx-sub { font-family: 'DM Sans', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
 .ibx-filter { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
-.ibx-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink-soft); text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 10.5px; letter-spacing: .4px; transition: border-color .12s, color .12s; }
+.ibx-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink-soft); text-decoration: none; font-family: 'DM Sans', monospace; font-size: 10.5px; letter-spacing: .4px; transition: border-color .12s, color .12s; }
 .ibx-chip:hover { border-color: var(--inkblue); color: var(--inkblue); }
 .ibx-chip.active { background: var(--ink); border-color: var(--ink); color: #fff; }
 .ibx-chip .n { font-weight: 700; }
@@ -24,7 +24,7 @@
 .mail:last-child { border-bottom: 0; }
 .mail-rail { background: var(--ink-faint); }
 .mail.urgent  .mail-rail { background: var(--stamp); }
-.mail.high    .mail-rail { background: #B08A3E; }
+.mail.high    .mail-rail { background: var(--amber); }
 .mail.normal  .mail-rail { background: var(--inkblue); }
 .mail-body { padding: 13px 16px; min-width: 0; }
 .mail-top { display: flex; align-items: baseline; gap: 10px; }
@@ -34,10 +34,10 @@
 .mail.unread .mail-subject { font-weight: 700; }
 .mail-snippet { font-size: 12px; color: var(--ink-faint); margin-top: 3px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .mail-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; padding: 13px 16px; white-space: nowrap; }
-.mail-when { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--ink-faint); }
-.mail-action { font-family: 'JetBrains Mono', monospace; font-size: 9px; letter-spacing: .5px; text-transform: uppercase; padding: 3px 7px; border-radius: 5px; background: var(--stamp-bg); color: var(--stamp); border: 1px solid color-mix(in srgb, var(--stamp) 25%, transparent); }
+.mail-when { font-family: 'DM Sans', monospace; font-size: 10px; color: var(--ink-faint); }
+.mail-action { font-family: 'DM Sans', monospace; font-size: 9px; letter-spacing: .5px; text-transform: uppercase; padding: 3px 7px; border-radius: 5px; background: var(--stamp-bg); color: var(--stamp); border: 1px solid color-mix(in srgb, var(--stamp) 25%, transparent); }
 .ibx-blank { display: flex; align-items: center; gap: 12px; padding: 22px 20px; border: 1px dashed var(--rule); border-radius: var(--radius-md); background: var(--paper); color: var(--ink-soft); font-size: 13px; line-height: 1.5; }
-.ibx-blank-mark { font-family: 'Fraunces', serif; font-size: 26px; color: var(--rule); line-height: 1; }
+.ibx-blank-mark { font-family: 'DM Serif Display', serif; font-size: 26px; color: var(--rule); line-height: 1; }
 .ibx-blank a { color: var(--inkblue); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--inkblue) 35%, transparent); }
 .ibx-blank a:hover { border-bottom-color: var(--inkblue); }
 @media (max-width: 720px) { .mail-from { max-width: 150px; } .mail { grid-template-columns: 4px 1fr; } .mail-meta { grid-column: 2; flex-direction: row; padding: 0 16px 13px; } }
@@ -85,7 +85,7 @@
     <div class="ibx-filter">
       <a class="ibx-chip{% if tier == 'all' %} active{% endif %}" href="/inbox">All <span class="n">{{ total_count }}</span></a>
       <a class="ibx-chip{% if tier == 'urgent' %} active{% endif %}" href="/inbox?tier=urgent"><span class="dot" style="background:var(--stamp)"></span> Urgent <span class="n">{{ urgent_count }}</span></a>
-      <a class="ibx-chip{% if tier == 'high' %} active{% endif %}" href="/inbox?tier=high"><span class="dot" style="background:#B08A3E"></span> High <span class="n">{{ high_count }}</span></a>
+      <a class="ibx-chip{% if tier == 'high' %} active{% endif %}" href="/inbox?tier=high"><span class="dot" style="background:var(--amber)"></span> High <span class="n">{{ high_count }}</span></a>
       <a class="ibx-chip{% if tier == 'normal' %} active{% endif %}" href="/inbox?tier=normal"><span class="dot" style="background:var(--inkblue)"></span> Normal <span class="n">{{ normal_count }}</span></a>
     </div>
 

@@ -6,42 +6,42 @@
 <title>Dio — Calendar</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;0,9..144,600;1,9..144,400&family=Archivo:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/static/notebook.css?v=20260626a" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,300&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/static/notebook.css?v=20260627cc" />
 <style>
 /* ── Calendar (week) — notebook components ── */
 .cal-masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 22px; }
 .cal-jump { color: var(--inkblue); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--inkblue) 35%, transparent); }
 .cal-jump:hover { border-bottom-color: var(--inkblue); }
 .cal-nav { display: flex; align-items: center; gap: 6px; }
-.weeknav { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--surface); color: var(--ink-soft); text-decoration: none; font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .4px; cursor: pointer; transition: border-color .12s, color .12s; }
+.weeknav { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 34px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--surface); color: var(--ink-soft); text-decoration: none; font-family: 'DM Sans', monospace; font-size: 11px; letter-spacing: .4px; cursor: pointer; transition: border-color .12s, color .12s; }
 .weeknav:hover { border-color: var(--inkblue); color: var(--inkblue); }
 .weeknav .ic { width: 16px; height: 16px; }
 .weeknav.is-current { color: var(--ink-faint); border-color: var(--rule); pointer-events: none; }
 .cal-blank { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; padding: 14px 16px; border: 1px dashed var(--rule); border-radius: var(--radius-md); background: var(--paper); color: var(--ink-soft); font-size: 13px; line-height: 1.45; }
-.cal-blank-mark { font-family: 'Fraunces', serif; font-size: 22px; color: var(--rule); line-height: 1; }
+.cal-blank-mark { font-family: 'DM Serif Display', serif; font-size: 22px; color: var(--rule); line-height: 1; }
 .cal-blank a { color: var(--inkblue); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--inkblue) 35%, transparent); }
 .cal-blank a:hover { border-bottom-color: var(--inkblue); }
-.cal-title { font-family: 'Fraunces', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
-.cal-sub { font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
+.cal-title { font-family: 'DM Serif Display', serif; font-optical-sizing: 144; font-size: 30px; font-weight: 500; letter-spacing: -.4px; color: var(--ink); }
+.cal-sub { font-family: 'DM Sans', monospace; font-size: 11px; letter-spacing: .4px; color: var(--ink-faint); margin-top: 6px; }
 .weekgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; align-items: stretch; }
 .daycol { background: var(--surface); border: 1px solid var(--rule); border-radius: var(--radius-md); overflow: hidden; display: flex; flex-direction: column; min-height: 220px; }
 .daycol.today { border-color: var(--inkblue); box-shadow: 0 0 0 1px var(--inkblue); }
 .daycol.weekend { background: var(--paper); }
 .dayhead { display: flex; align-items: baseline; justify-content: space-between; padding: 11px 12px 9px; border-bottom: 1px solid var(--rule); }
-.dayname { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 500; letter-spacing: 1.2px; text-transform: uppercase; color: var(--ink-faint); }
-.daynum { font-family: 'Fraunces', serif; font-size: 18px; font-weight: 500; line-height: 1; color: var(--ink); }
+.dayname { font-family: 'DM Sans', monospace; font-size: 9.5px; font-weight: 500; letter-spacing: 1.2px; text-transform: uppercase; color: var(--ink-faint); }
+.daynum { font-family: 'DM Serif Display', serif; font-size: 18px; font-weight: 500; line-height: 1; color: var(--ink); }
 .daycol.today .dayname { color: var(--inkblue); }
 .daycol.today .daynum { color: var(--inkblue); }
 .dayevents { display: flex; flex-direction: column; gap: 6px; padding: 9px; flex: 1; }
 .cev { border-left: 3px solid var(--inkblue); background: var(--inkblue-bg); border-radius: 6px; padding: 7px 9px; cursor: default; }
 .cev.deadline { border-left-color: var(--stamp); background: var(--stamp-bg); }
 .cev.done { border-left-color: var(--quill); background: var(--quill-bg); }
-.cev-time { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 500; color: var(--ink-soft); }
+.cev-time { font-family: 'DM Sans', monospace; font-size: 9.5px; font-weight: 500; color: var(--ink-soft); }
 .cev-title { font-size: 12px; font-weight: 600; color: var(--ink); margin-top: 2px; line-height: 1.32; }
-.cev-sub { font-family: 'JetBrains Mono', monospace; font-size: 9.5px; color: var(--ink-faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cev-sub { font-family: 'DM Sans', monospace; font-size: 9.5px; color: var(--ink-faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .day-empty { color: var(--rule); font-size: 18px; text-align: center; padding: 22px 0; user-select: none; }
-.cal-legend { display: flex; gap: 16px; margin-top: 20px; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .4px; color: var(--ink-faint); }
+.cal-legend { display: flex; gap: 16px; margin-top: 20px; font-family: 'DM Sans', monospace; font-size: 10px; letter-spacing: .4px; color: var(--ink-faint); }
 .cal-legend .lg { display: inline-flex; align-items: center; gap: 6px; }
 .cal-legend .sw { width: 10px; height: 10px; border-radius: 3px; }
 @media (max-width: 980px) { .weekgrid { grid-template-columns: 1fr; } .daycol { min-height: auto; } }
