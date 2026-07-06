@@ -106,7 +106,7 @@ export async function runCourseGraph(args: {
   studentEmail: string
   universityDomain: string
   portalBaseUrl: string
-  platform: 'd2l' | 'canvas' | 'blackboard' | 'moodle' | 'schoology' | 'unknown'
+  platform: 'd2l' | 'canvas' | 'blackboard' | 'moodle' | 'schoology' | 'populi' | 'unknown'
   courseIdFilter?: string
 }) {
   const graph = buildCourseGraph()

@@ -12,7 +12,7 @@
 
 import { Annotation } from '@langchain/langgraph'
 
-export type LmsPlatform = 'd2l' | 'canvas' | 'blackboard' | 'moodle' | 'schoology' | 'unknown'
+export type LmsPlatform = 'd2l' | 'canvas' | 'blackboard' | 'moodle' | 'schoology' | 'populi' | 'unknown'
 
 export interface CourseRecord {
   lms_id: string
