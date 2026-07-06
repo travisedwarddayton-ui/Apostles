@@ -5,6 +5,7 @@ Replaces PostgreSQL — MongoDB is the single source of truth for student regist
 
 from datetime import datetime, timezone
 
+from app.faith_config import faith_profile_for_institution
 from app.mongo_driver import get_students_collection
 from app.neo4j_driver import get_student_graph, initialize_student_graph
 
@@ -43,9 +44,18 @@ async def upsert_student(
     graph = get_student_graph(email)
     # Idempotent per-student graph init (vector indexes).
     initialize_student_graph(email)
+    # faith_framing: ON CREATE only — the institutional profile seeds the default,
+    # but a student's own setting must never be clobbered on re-login.
+    profile = faith_profile_for_institution(domain)
     graph.query(
-        'MERGE (s:Student {email: $email}) ON CREATE SET s.created_at = $now SET s.name = $name',
-        {'email': email, 'name': name, 'now': now.isoformat()}
+        'MERGE (s:Student {email: $email}) '
+        'ON CREATE SET s.created_at = $now, s.faith_framing = $framing '
+        'SET s.name = $name, s.chapel_label = $chapel_label',
+        {
+            'email': email, 'name': name, 'now': now.isoformat(),
+            'framing': profile['default_framing'],
+            'chapel_label': profile['chapel_label'],
+        }
     )
     
     return {
