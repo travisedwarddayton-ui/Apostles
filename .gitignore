@@ -57,3 +57,4 @@ agents/*.tgz
 !agents/open-multi-agent.tgz
 agents/dist/
 /.audit-snapshots/
+*.bak
