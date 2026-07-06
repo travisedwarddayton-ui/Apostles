@@ -1,111 +1,96 @@
-# Dio Platform — Student AI Assistant
+# Apostles — AI Student Platform for Christian Higher Education
+
+Formerly "Dio" (repo history: pac-student-platform). The assistant persona is **Barnabas**.
+Redesign spec: `docs/APOSTLES_REDESIGN.md`. Deep architecture: `docs/ARCHITECTURE.md`
+(note: ARCHITECTURE.md predates the FalkorDB/Voyage migration — where it disagrees with
+code, code wins).
 
 ## Core Principle: Agentic, Not Rules-Based
 
 **Every intelligent decision in this app is made by an LLM agent, not by hardcoded rules or date math.**
 
-This is non-negotiable. If you find yourself writing `if days_left <= 2: priority = CRITICAL` or any equivalent logic — stop. That decision belongs to the agent.
+If you find yourself writing `if days_left <= 2: priority = CRITICAL` — stop. That decision
+belongs to the agent, reasoning over the full student graph. The one exception: explicit,
+documented scoring heuristics for *ordering* (e.g. the study scheduler's importance score).
 
-The agents have access to the full student context (emails, deadlines, action items, calendar, sender history) via Neo4j tools. They reason about importance, consequence, and urgency the same way a human advisor would.
+## Persona Principles (Apostles-specific)
 
-## Architecture
+- **Barnabas is an encourager, not an authority.** No spiritual counsel, no pastoral role —
+  refer to campus ministry. Broadly orthodox (Nicene), denominationally neutral; per-institution
+  emphasis comes from config, never code branches.
+- **Scripture is quoted verbatim from a licensed Bible API, always cited — never from model weights.**
+- **Faith framing depth is student-controlled** (ambient / on-request / off). Respect it in every prompt.
+- **Study is framed as stewardship** — of time, ability, opportunity. Nudges invite, never shame.
+- **Formation data is sacred**: excluded from analytics, invisible to the institution, deletable
+  by the student in one action.
 
-- **Backend:** FastAPI (Python 3.12)
+## Actual Stack (post-migration reality)
+
+- **Backend:** FastAPI (Python 3.12), `app/main.py` — routers + lifespan daemons
 - **Agents:** Node.js/TypeScript service (`agents/`), `open-multi-agent` library, port 3100
-- **Database:** Neo4j — knowledge graph (Student→EmailThread→Deadline→ActionItem etc.)
-- **Cache:** Redis (sessions)
-- **Auth:** OAuth2 (Google + Microsoft)
-- **Embeddings:** sentence-transformers (all-MiniLM-L6-v2), local, no API key
-
-## Stack
-
-```
-docker compose up:
-  web     (FastAPI, port 8000)
-  agents  (Node.js agent service, port 3100)
-  worker  (background sync + mining)
-  neo4j   (graph DB + vector indexes, ports 7474/7687)
-  redis   (sessions, port 6379)
-```
-
-## Agent Architecture
-
-Agents are defined in `agents/src/agents/`. Each agent has:
-- A `systemPrompt` describing its role and constraints
-- A `tools[]` array filtering which tools it can see
-- Access to `neo4j_query`, `neo4j_semantic_search`, `calendar_add`, `calendar_enrich`, `chart_create`, etc.
-
-The orchestrator (`agents/src/orchestrator.ts`) registers all tools globally and routes invocations to the correct agent.
-
-**No agent-to-agent direct calls.** Coordination happens through shared tools (e.g. email agent writes to calendar via `calendar_add`).
+- **Graph DB:** **FalkorDB** — one physically isolated graph per student (`student_<sanitized_email>`),
+  accessed via `app/neo4j_driver.py` (misnomer kept for compat). NOT Neo4j.
+- **Registry:** **MongoDB** (db `dio`) — student identity, OAuth tokens, LangGraph checkpoints,
+  idempotency tombstones
+- **Sessions:** Redis
+- **Embeddings:** **Voyage AI** `voyage-3-large` (2048d) + `rerank-2.5` (`app/graph/embedder.py`,
+  `app/graph/reranker.py`) — requires `VOYAGE_API_KEY`
+- **LLM:** local Qwen via OpenAI-compatible server (`app/qwen.py`, `QWEN_URL`/`QWEN_MODEL`);
+  the TS agents reach it through the Anthropic→OpenAI shim (`app/api/anthropic_shim.py`) via
+  `ANTHROPIC_BASE_URL` — one env var flips the whole LLM tier to hosted Claude
+- **Pipelines:** ~24 LangGraph graphs. WRITE pipelines use the Mongo checkpointer; READ-ONLY view
+  composers deliberately drop it and cache Qwen synthesis by content hash in Mongo.
 
 ## Data Flow
 
-1. Student logs in via OAuth
-2. Worker syncs emails + calendar every 15 minutes
-3. Email miner extracts entities (Deadline, ActionItem, FinancialEvent, etc.) into Neo4j
-4. After mining, worker calls the **email agent** to generate a briefing — agent reasons over full context, caches result in Neo4j
-5. Dashboard loads cached briefing instantly; falls back to live agent call if no cache
+1. Student logs in — OAuth (Google/Microsoft) or portal credentials (OpenClaw headless browser +
+   per-institution SSO skills)
+2. `post_auth_graph` fans out: profile / calendar / email / course sync → syllabus detection →
+   per-course enrichment (`course_sync_graph`: fetch → chunk → Voyage embed → Qwen concepts) →
+   syllabus calendar+resource pipelines → study coach
+3. Worker loop (15 min, `app/sync/worker.py`): email/calendar sync → mining (entity extraction →
+   golden record) → agent briefing cached on the Student node
+4. Dashboard reads composed views (today/week/reports/course graphs) — all prose Qwen-synthesized
 
-## Briefing — Agent-Generated
+## Hard Constraints
 
-`app/mining/briefing.py` → `cache_agent_briefing()` calls the email agent with a prompt.
-The agent uses `neo4j_query` and `neo4j_semantic_search` to decide what is actually urgent.
-
-**Never replace this with Cypher queries or date math. The agent decides priority.**
-
-## Email Opening — Always In-App
-
-Emails are NEVER opened in Gmail or any external tab. Every "Open" action calls `openEmail(gmail_id)` which uses the in-app modal reader (`/api/email/{gmail_id}`).
-
-- No `gmail_url` fields anywhere — use `gmail_id` only
-- No `https://mail.google.com` links in any API response
-- The global click handler in `dashboard.html` intercepts any stray Gmail links as a safety net
-
-Briefing items use `[[open:GMAIL_ID]]` markers which render as inline Open buttons.
-
-## Calendar — Additive Only
-
-The calendar agent NEVER removes or modifies existing items without explicit student approval.
-- New items: `calendar_add` tool, title prefixed with 🤖
-- Enrichment: `calendar_enrich` tool (writes only to `notes`/`enriched_at`)
-- Removals: suggest only, wait for student to say yes
-
-## Schema — Student as Root
-
-All personal data is anchored to a `Student` node. Every query MUST filter by `student_email`. Nodes: `Student → EmailThread`, `Student → CalendarEvent`, `Student → Deadline`, etc. Schema isolation is enforced at query level — always pass `student_email` as a parameter.
+- **Emails never open externally.** In-app `/email/{gmail_id}` modal only; `[[open:GMAIL_ID]]` markers.
+- **Calendar is additive-only.** `calendar_add` + `calendar_enrich`; removals are suggestions.
+- **Study blocks preserve manual edits.** Scheduler regenerates `source:'auto'` only. Formation
+  blocks (`kind:'formation'`) and the student's Sabbath day are constraints, not gaps to fill.
+- **Student as root.** Every query filters by `student_email` (belt) inside a per-student graph
+  (suspenders). No cross-student queries.
+- **Schema changes are three-layer:** Pydantic model + migration + enforcer registration
+  (`app/schema/`), before any agent uses the field.
+- **No agent-to-agent direct calls.** Coordination through shared tools.
+- **`store.py` uses `SET provider`, not `ON CREATE SET`.**
 
 ## Key Files
 
 ```
 app/
-├── api/
-│   ├── chat.py          # Chat endpoint → routes to agent service
-│   ├── emails.py        # Email stats, search, triage
-│   ├── gmail_actions.py # /email/{gmail_id} — in-app email reader
-│   ├── calendar.py      # Calendar week/month/event endpoints
-│   └── alerts.py        # Alerts + /briefing cache endpoint
-├── auth/                # OAuth2 (Google + Microsoft)
-├── mining/
-│   ├── enrichment.py    # LLM entity extraction from emails
-│   ├── alert_engine.py  # Fires alerts (source category gates priority)
-│   └── briefing.py      # cache_agent_briefing() — agent-generated, never rules-based
-├── sync/
-│   ├── run.py           # Token refresh + sync orchestration
-│   ├── worker.py        # Background loop: sync → mine → agent briefing
-│   └── router.py        # /sync/mine endpoint
-├── schema/
-│   └── models.py        # Pydantic models — single source of truth for entity schema
-└── store.py             # Neo4j student CRUD — always SET provider (not ON CREATE SET)
+├── main.py                 # routers, lifespan daemons (grade/agency/scheduler loops)
+├── qwen.py                 # local LLM client (chat_json tolerates think-blocks)
+├── api/                    # ~25 routers; homework.py is the writing coach surface
+├── auth/                   # OAuth (Google+MS chained) ; api/portal.py = credential login
+├── sync/                   # post_auth_graph, course_sync_graph, content_extractor,
+│                           #   syllabus_* pipelines, study_scheduler, worker
+├── mining/                 # email miner → golden record → alerts → briefing
+├── graph/                  # embedder (Voyage), agent_projection (universal LMSChunk
+│                           #   projection contract), semantic_search, enforcer-adjacent queries
+├── schema/                 # models.py + enforcer.py + migrations/ (three-layer governance)
+├── homework/ today/ courses/ learning/ concepts/  # LangGraph view/coach composers
+└── templates/dashboard.html  # 8.5k-line monolith UI (retheme pending, Phase C)
 
 agents/src/
-├── agents/
-│   ├── email.ts         # Email agent — queries Neo4j, surfaces actions
-│   ├── calendar.ts      # Calendar agent — add + enrich only, never delete
-│   └── ...
-├── tools/
-│   ├── calendar-add.ts  # MERGE + ON CREATE SET — additive only
-│   ├── calendar-enrich.ts # Writes only notes/enriched_at
-│   └── ...
-└── orchestrator.ts      # Tool registry + agent factory
+├── agents/                 # 8 agents (assistant, email, lms, calendar, study-coach, ...)
+├── tools/                  # neo4j_query, lms_api, openclaw browser, calendar_add/enrich, ...
+├── login-graph/            # deterministic SSO LangGraph (Entra/Okta/Duo)
+├── course-graph/           # deterministic LMS crawler (D2L/Canvas fan-out)
+└── server.ts               # /invoke, /session/* routes
 ```
+
+## Known Debt (see spec §8)
+
+X-Student-Email auth bypass (fixing in Phase A) · 384/2048 vector-dim mismatch ·
+Neo4j/FalkorDB split-brain in agents tools · mining counters bug · `/_legacy` duplication.

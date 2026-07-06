@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Dio — Semantic Layer</title>
+<title>Apostles</title>
 <meta name="theme-color" content="#57068C">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
@@ -4495,7 +4495,7 @@
         <div class="engage">
           <div class="engage-glyph">&#9671;</div>
           <div class="engage-meta">
-            <div class="engage-name">dio<span class="engage-status">&#9656; today's brief</span></div>
+            <div class="engage-name">Barnabas<span class="engage-status">&#9656; today's brief</span></div>
             <div class="engage-action" id="today-engage-action"></div>
           </div>
         </div>
@@ -4769,7 +4769,7 @@
                 <div class="hwc-body" id="hwd-chat-body"></div>
                 <form class="hwc-input" id="hwd-chat-form">
                   <input id="hwd-chat-input" type="text" autocomplete="off"
-                         placeholder="tell dio what to write — grounded in your coursework" />
+                         placeholder="tell Barnabas what to write — grounded in your coursework" />
                   <button type="submit" class="hwc-send">Send</button>
                 </form>
               </div>
@@ -4815,7 +4815,7 @@
               <div class="hwd-page" id="hwd-page">
                 <div class="hwd-framework" id="hwd-framework" hidden></div>
                 <div class="hwd-title" id="hwd-title" contenteditable="true" spellcheck="false" data-placeholder="Untitled document"></div>
-                <div class="hwd-doc" id="hwd-doc" contenteditable="true" spellcheck="true" data-placeholder="Start a conversation on the left — dio will draft here, grounded in your coursework."></div>
+                <div class="hwd-doc" id="hwd-doc" contenteditable="true" spellcheck="true" data-placeholder="Start a conversation on the left — Barnabas will draft here, grounded in your coursework."></div>
                 <div class="hwd-biblio" id="hwd-biblio" hidden></div>
               </div>
             </div>
@@ -7209,7 +7209,7 @@
     if (!body) return;
     body.innerHTML = (chat || []).map(m => {
       if (m.role === 'user') return hwMsg('user', 'you', esc(m.content || ''));
-      const who = m.ops_summary ? `dio · ${m.ops_summary}` : 'dio';
+      const who = m.ops_summary ? `Barnabas · ${m.ops_summary}` : 'Barnabas';
       return hwMsg('dio', who, renderAgentMarkdown(m.content || ''));
     }).join('');
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
@@ -7245,8 +7245,8 @@
       `<button type="button" class="init-qr">${esc(q)}</button>`).join('');
     const inner = renderAgentMarkdown(d.message)
       + ((go || qr) ? `<div class="init-qr-row">${go}${qr}</div>` : '');
-    if (hasFramework) body.insertAdjacentHTML('beforeend', hwMsg('dio', 'dio', inner));
-    else body.innerHTML = hwMsg('dio', 'dio', inner);
+    if (hasFramework) body.insertAdjacentHTML('beforeend', hwMsg('dio', 'Barnabas', inner));
+    else body.innerHTML = hwMsg('dio', 'Barnabas', inner);
     body.querySelectorAll('.init-qr').forEach(btn => {
       btn.addEventListener('click', () => {
         const row = btn.closest('.init-qr-row'); if (row) row.remove();
@@ -7357,7 +7357,7 @@
     const docId = window.dio.hw.docId;
     const text = window.dio.hw.selText || '';
     if (!docId || !text) return;
-    hwCiteToast('dio is elaborating…', 'pending');
+    hwCiteToast('Barnabas is elaborating…', 'pending');
     try {
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/elaborate', {
         method: 'POST', credentials: 'same-origin',
@@ -7427,7 +7427,7 @@
     body.insertAdjacentHTML('beforeend', hwMsg('user', 'you', esc(displayText || question)));
     const pendingId = 'hwd-pending-' + Date.now();
     body.insertAdjacentHTML('beforeend',
-      hwMsg('dio', 'dio', '<span class="blink">…</span>', pendingId));
+      hwMsg('dio', 'Barnabas', '<span class="blink">…</span>', pendingId));
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
 
     try {
@@ -7441,7 +7441,7 @@
       const d = await r.json();
       // The document does NOT change on a chat turn — we only converse.
       const pending = body.querySelector('#' + pendingId);
-      if (pending) pending.outerHTML = hwMsg('dio', 'dio', renderAgentMarkdown(d.reply || ''));
+      if (pending) pending.outerHTML = hwMsg('dio', 'Barnabas', renderAgentMarkdown(d.reply || ''));
       // New prose → offer a reviewable commit card. Structural/metadata
       // changes (title/style/sections) were applied immediately on the
       // server → re-render the document live.
@@ -7449,7 +7449,7 @@
       else if (d.applied){ hwRenderDoc(d.applied, {flash: true}); }
     } catch (err){
       const pending = body.querySelector('#' + pendingId);
-      if (pending) pending.outerHTML = hwMsg('dio', 'dio',
+      if (pending) pending.outerHTML = hwMsg('dio', 'Barnabas',
         `<span style="color:var(--red);">${esc(err.message||err)}</span>`);
     }
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
@@ -7724,11 +7724,11 @@
         window.dio.hw.selText = text;
         ctx.innerHTML = `
           <div class="ctx-item" data-act="cite">&#10024; Cite this selection
-            <span class="ctx-dim">dio predicts the source</span></div>
+            <span class="ctx-dim">Barnabas predicts the source</span></div>
           <div class="ctx-item" data-act="explain">&#128172; Explain this
-            <span class="ctx-dim">dio explains it in the chat</span></div>
+            <span class="ctx-dim">Barnabas explains it in the chat</span></div>
           <div class="ctx-item" data-act="elaborate">&#9998; Elaborate / expand
-            <span class="ctx-dim">dio expands it in place</span></div>
+            <span class="ctx-dim">Barnabas expands it in place</span></div>
           <div class="ctx-item" data-act="summarize">&#128220; Summarize
             <span class="ctx-dim">replace with a short summary</span></div>
           <div class="ctx-item" data-act="concise">&#9986; Make concise
@@ -7858,11 +7858,11 @@
           <span>${esc(label)}</span>
           <span class="cs-x" data-del="${esc(s.id)}" title="remove">&times;</span>
         </div>`;
-      }).join('') : `<div class="hwd-cite-empty">No sources yet. Add one below, or let dio cite as it writes.</div>`;
+      }).join('') : `<div class="hwd-cite-empty">No sources yet. Add one below, or let Barnabas cite as it writes.</div>`;
       const sel = window.dio.hw.selText || '';
       const findHtml = sel ? `
         <div class="cp-h">cite your selection</div>
-        <div class="hwd-cite-find" id="hwd-find-sources">&#10024; cite &ldquo;${esc(sel.slice(0, 36))}${sel.length > 36 ? '…' : ''}&rdquo; &mdash; dio predicts the source</div>
+        <div class="hwd-cite-find" id="hwd-find-sources">&#10024; cite &ldquo;${esc(sel.slice(0, 36))}${sel.length > 36 ? '…' : ''}&rdquo; &mdash; Barnabas predicts the source</div>
         <div id="hwd-cite-cands"></div>` : '';
       pop.innerHTML = `
         ${findHtml}
@@ -8028,7 +8028,7 @@
   async function hwCiteSelectionToast(){
     const text = window.dio.hw.selText || '';
     if (!text) return;
-    hwCiteToast('dio is predicting a citation…', 'pending');
+    hwCiteToast('Barnabas is predicting a citation…', 'pending');
     try {
       const d = await hwRunCitePrediction(text);
       if (d && d._inserted){
@@ -8044,7 +8044,7 @@
     const text = window.dio.hw.selText || '';
     const host = document.getElementById('hwd-cite-cands');
     if (!text || !host) return;
-    host.innerHTML = '<div class="hwd-cite-empty">dio is predicting the best citation…</div>';
+    host.innerHTML = '<div class="hwd-cite-empty">Barnabas is predicting the best citation…</div>';
     try {
       const d = await hwRunCitePrediction(text);
       if (d && d._inserted){
@@ -8061,7 +8061,7 @@
         host.innerHTML = '<div class="hwd-cite-empty">No credible source found — add one manually below.</div>';
         return;
       }
-      host.innerHTML = '<div class="hwd-cite-empty">dio wasn’t sure — pick a source:</div>'
+      host.innerHTML = '<div class="hwd-cite-empty">Barnabas wasn’t sure — pick a source:</div>'
         + cands.map((c, i) => {
             window.dio.hw.candCache[i] = c;
             return `<div class="hwd-cite-cand" data-cand="${i}">
@@ -8302,7 +8302,7 @@
         <div style="display:flex; flex-direction:column; gap:14px; padding:36px 24px; max-width:560px; margin:0 auto; align-items:flex-start;">
           <div style="font-family:var(--mono); font-size:10px; letter-spacing:0.18em; color:var(--muted); text-transform:uppercase;">// ingestion pending</div>
           <div style="font-family:var(--serif); font-style:italic; font-size:20px; line-height:1.4; color:var(--fg);">
-            <em>${esc(title)}</em> hasn't been ingested into Dio yet.
+            <em>${esc(title)}</em> hasn't been ingested into Apostles yet.
           </div>
           <div style="font-family:var(--body); font-size:13.5px; line-height:1.6; color:var(--fg-dim);">
             We only show content from your indexed graph — never iframe external LMS pages. This ${esc(kind)} is in the catalog but its text isn't chunked yet.

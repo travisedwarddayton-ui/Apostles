@@ -206,7 +206,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Dio Platform",
+    title="Apostles Platform",
     description="AI student assistant with semantic knowledge graph",
     version="0.4.0",
     lifespan=lifespan,
@@ -256,7 +256,7 @@ app.include_router(initiative_router, prefix="/api", tags=["initiative"])
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "dio-platform"}
+    return {"status": "ok", "service": "apostles-platform"}
 
 
 @app.get("/logout")

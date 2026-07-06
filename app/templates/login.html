@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Dio — Sign In{% endblock %}
+{% block title %}Apostles — Sign In{% endblock %}
 {% block body_class %}login-body{% endblock %}
 
 {% block chrome %}{% endblock %}
@@ -14,7 +14,7 @@
 
     <div class="login-card">
         <div class="login-brand">
-            <h1 class="brand-mark">dio</h1>
+            <h1 class="brand-mark">apostles</h1>
             <p class="brand-tagline">Your AI campus assistant</p>
         </div>
 
@@ -135,12 +135,12 @@
                 <div class="pulse-dot"></div>
             </div>
             <h2 id="done-title">Connecting to your portal...</h2>
-            <p class="step-sub" id="done-sub">Dio is logging in and discovering your services.</p>
+            <p class="step-sub" id="done-sub">Apostles is signing in and discovering your services.</p>
         </div>
 
         <p class="login-footer">
             Your credentials are sent to your university portal directly.<br>
-            Dio never stores your password.
+            Apostles never stores your password.
         </p>
     </div>
 </div>
@@ -339,7 +339,7 @@ async function doLogin() {
 
             document.getElementById('done-title').textContent = 'Connected!';
             document.getElementById('done-sub').textContent =
-                `Signed in to ${selectedUni ? selectedUni.name : domain}. Dio is syncing your courses...`;
+                `Signed in to ${selectedUni ? selectedUni.name : domain}. Apostles is syncing your courses...`;
 
             setTimeout(() => { window.location.href = '/dashboard'; }, 1500);
         } else {
@@ -398,7 +398,7 @@ async function doSubmitSmsCode() {
             document.querySelectorAll('.steps .step').forEach(s => s.classList.add('done'));
             document.getElementById('done-title').textContent = 'Connected!';
             document.getElementById('done-sub').textContent =
-                `Signed in to ${selectedUni ? selectedUni.name : _mfaContext.university_domain}. Dio is syncing your courses...`;
+                `Signed in to ${selectedUni ? selectedUni.name : _mfaContext.university_domain}. Apostles is syncing your courses...`;
             setTimeout(() => { window.location.href = '/dashboard'; }, 1500);
             return;
         }
@@ -450,7 +450,7 @@ async function doConfirm() {
             document.querySelectorAll('.steps .step').forEach(s => s.classList.add('done'));
             document.getElementById('done-title').textContent = 'Connected!';
             document.getElementById('done-sub').textContent =
-                `Signed in to ${selectedUni ? selectedUni.name : _mfaContext.university_domain}. Dio is syncing your courses...`;
+                `Signed in to ${selectedUni ? selectedUni.name : _mfaContext.university_domain}. Apostles is syncing your courses...`;
             setTimeout(() => { window.location.href = '/dashboard'; }, 1500);
         } else {
             document.getElementById('mfa-error').textContent =
