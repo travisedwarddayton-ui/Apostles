@@ -1,12 +1,16 @@
-"""Local Qwen 3.6 27B client.
+"""LLM client — now backed by the Claude Code subscription (testing phase).
 
-Talks to the workbench's OpenAI-compatible HTTP server (default:
-http://172.17.0.1:8088/v1, where 172.17.0.1 is the Docker host gateway from
-inside our container network). Override with QWEN_URL.
+The transport is unchanged in shape (an OpenAI-compatible POST to
+`{QWEN_URL}/chat/completions`); only the backend moved. Instead of the local
+Qwen llama-server, QWEN_URL points at the host-side `claude_shim` (see
+../claude_shim/), which drives a headless `claude -p` per call and so rides on
+the Claude Code SUBSCRIPTION rather than a metered ANTHROPIC_API_KEY. The
+module name and public API (chat / chat_json / understand_material /
+infer_assignment_from_context / QwenError) are kept as-is so none of the ~37
+importers change; a rename is a deferred, separate sweep.
 
-Used by the material extractor to generate per-resource summaries, concept
-lists, and prerequisite hints — the semantic-understanding layer on top of
-the LMS crawl.
+Used by the material extractor and every other node that needs an LLM to
+generate per-resource summaries, concept lists, prerequisite hints, etc.
 """
 
 from __future__ import annotations
@@ -21,8 +25,10 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-QWEN_URL = os.environ.get("QWEN_URL", "http://172.17.0.1:8088/v1")
-QWEN_MODEL = os.environ.get("QWEN_MODEL", "qwen3.6-27b")
+# Default points at the host-side Claude shim over the docker gateway; compose
+# sets QWEN_URL per-service (web/worker use different gateway IPs).
+QWEN_URL = os.environ.get("QWEN_URL", "http://172.17.0.1:8099/v1")
+QWEN_MODEL = os.environ.get("QWEN_MODEL", "haiku")
 QWEN_TIMEOUT = float(os.environ.get("QWEN_TIMEOUT", "240"))
 
 
@@ -53,14 +59,6 @@ async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
         "messages": messages,
         "max_tokens": max_tokens,
         "temperature": temperature,
-        # Qwen 3.6 is a hybrid reasoning model — by default it emits a
-        # multi-page "Thinking Process" preamble before answering, which
-        # routinely burns through max_tokens.  `/no_think` in the system
-        # prompt is supposed to disable this but doesn't reliably; the
-        # llama-server template kwarg is the definitive switch.  We turn
-        # thinking OFF for ALL calls — every caller of this client wants
-        # an immediate answer, never internal deliberation.
-        "chat_template_kwargs": {"enable_thinking": False},
     }
     if json_only:
         payload["response_format"] = {"type": "json_object"}

@@ -20,11 +20,14 @@ services:
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB: dio
       MONGO_STUDENTS_COLLECTION: students
-      # ─── Local-only LLM (no Anthropic credits) ─────────────────────────
-      # Shim translates Anthropic /v1/messages → OpenAI-compatible → local
-      # vllm-coder serving qwen3-coder-30b on the host's :8000.
-      QWEN_URL: http://172.17.0.1:8000/v1
-      QWEN_MODEL: qwen3-30b
+      # ─── LLM = Claude Code subscription (testing phase) ────────────────
+      # QWEN_URL points at the host-side claude_shim (../claude_shim), which
+      # drives headless `claude -p` and so uses the Claude Code SUBSCRIPTION,
+      # not a metered key. 172.18.0.1 = the pac-student-platform_default bridge
+      # gateway → host (web is only attached to that network). A scoped ufw rule
+      # allows 172.18.0.0/16 → host :8099.
+      QWEN_URL: http://172.18.0.1:8099/v1
+      QWEN_MODEL: haiku
       # Hard-clear so any code that bypasses the shim and tries
       # api.anthropic.com fails fast instead of burning credits.
       ANTHROPIC_API_KEY: ''
@@ -47,12 +50,11 @@ services:
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB: dio
       MONGO_STUDENTS_COLLECTION: students
-      # 172.18.0.1 is the pac-student-platform_default bridge gateway → host.
-      # The default bridge gateway (172.17.0.1) belongs to a different network
-      # and is unreachable from this compose project. If the bridge recreates
-      # with a new IP, this is the line to update.
-      QWEN_URL: http://172.18.0.1:8000/v1
-      QWEN_MODEL: qwen3-30b
+      # 172.18.0.1 is the pac-student-platform_default bridge gateway → host,
+      # where the claude_shim listens (bound 0.0.0.0:8099). If the bridge
+      # recreates with a new IP, this is the line to update.
+      QWEN_URL: http://172.18.0.1:8099/v1
+      QWEN_MODEL: haiku
       ANTHROPIC_API_KEY: ''
   agents:
     build:
@@ -150,7 +152,11 @@ services:
   falkordb:
     image: falkordb/falkordb:latest
     volumes:
-    - falkordb-data:/data
+    # FalkorDB writes its RDB snapshot to /var/lib/falkordb/data (CONFIG GET dir),
+    # NOT /data. Mounting at /data left the graph in the container's ephemeral
+    # layer, so a container recreate wiped all student graphs (incident 2026-06-30).
+    # Mount at the real data dir so snapshots persist across restarts.
+    - falkordb-data:/var/lib/falkordb/data
     healthcheck:
       test:
       - CMD

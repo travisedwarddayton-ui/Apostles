@@ -51,6 +51,9 @@ htmlcov/
 *secrets*
 *.pem
 
+# Runtime logs from the host-side Claude shim
+claude_shim/*.log
+
 # Agents build artifacts
 agents/*.tgz
 # ...except this one — it's a required file: dependency that must be vendored

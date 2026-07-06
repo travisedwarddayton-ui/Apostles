@@ -9,7 +9,7 @@ services:
       mongodb:
         condition: service_started
     environment:
-      QWEN_MODEL: qwen3-30b
+      QWEN_MODEL: haiku
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
       DIO_EMBED_MODEL: voyage-3-large
       DIO_EMBED_DIM: '2048'
