@@ -27,40 +27,44 @@
             <div class="step" data-step="3"><span>3</span></div>
         </div>
 
-        <!-- Step 1: University -->
+        <!-- Step 1: Populi school address -->
         <div id="step-1" class="step-panel active">
-            <h2>Select your university</h2>
-            <div class="field">
+            <h2>Find your school on Populi</h2>
+            <p class="step-sub">Enter your school's Populi address.</p>
+            <div class="field populi-field">
                 <input
                     type="text"
-                    id="uni-search"
-                    class="input"
-                    placeholder="Search or enter portal URL..."
+                    id="populi-sub"
+                    class="input populi-sub-input"
+                    placeholder="yourschool"
                     autocomplete="off"
-                    oninput="filterUniversities()"
-                    onfocus="document.getElementById('uni-list').classList.add('open')"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    oninput="onPopuliInput()"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();goStep(2)}"
                 />
-                <div id="uni-list" class="uni-dropdown">
-                    <!-- Populated by JS -->
-                </div>
+                <span class="populi-suffix">.populiweb.com</span>
             </div>
+            <p class="step-sub populi-hint" id="populi-hint">
+                That's the web address you use to sign in to Populi.
+            </p>
             <input type="hidden" id="uni-domain" />
             <input type="hidden" id="uni-portal-url" />
             <button class="btn-next" id="btn-step1" onclick="goStep(2)" disabled>Continue</button>
         </div>
 
-        <!-- Step 2: Username (labelled per-university — e.g. NetID for NYU) -->
+        <!-- Step 2: Populi username -->
         <div id="step-2" class="step-panel">
-            <h2 id="step2-heading">Enter your username</h2>
+            <h2>Enter your Populi username</h2>
             <p class="step-sub" id="uni-name-display"></p>
-            <p class="step-sub" id="step2-hint" style="font-size:12px;opacity:0.7;margin-top:-6px"></p>
             <div class="field">
                 <input
                     type="text"
                     id="username"
                     class="input"
-                    placeholder="Student ID or email"
+                    placeholder="Username or email"
                     autocomplete="username"
+                    autocapitalize="none"
                     onkeydown="if(event.key==='Enter'){event.preventDefault();goStep(3)}"
                 />
             </div>
@@ -139,7 +143,7 @@
         </div>
 
         <p class="login-footer">
-            Your credentials are sent to your university portal directly.<br>
+            Your credentials are sent to Populi directly.<br>
             Apostles never stores your password.
         </p>
     </div>
@@ -148,87 +152,47 @@
 
 {% block scripts %}
 <script>
-// --- University data ---
-const UNIVERSITIES = [
-    { name: 'Heritage University', domain: 'heritage.edu', portal: 'https://portal.heritage.edu', credLabel: 'Username', credHint: 'Your Heritage portal username' },
-    { name: 'Arizona State University', domain: 'asu.edu', portal: 'https://my.asu.edu', credLabel: 'ASURITE ID', credHint: 'Your ASU sign-in ID (e.g., jsmith3)' },
-    { name: 'University of Washington', domain: 'uw.edu', portal: 'https://my.uw.edu', credLabel: 'UW NetID', credHint: 'Your UW NetID (e.g., jsmith)' },
-    { name: 'Florida International University', domain: 'fiu.edu', portal: 'https://my.fiu.edu', credLabel: 'Username', credHint: 'Your FIU username' },
-    { name: 'University of Central Florida', domain: 'ucf.edu', portal: 'https://my.ucf.edu', credLabel: 'NID', credHint: 'Your UCF NID' },
-    { name: 'Texas A&M University', domain: 'tamu.edu', portal: 'https://howdy.tamu.edu', credLabel: 'NetID', credHint: 'Your TAMU NetID' },
-    { name: 'Ohio State University', domain: 'osu.edu', portal: 'https://my.osu.edu', credLabel: 'name.#', credHint: 'Your OSU username (e.g., smith.1234)' },
-    { name: 'Penn State University', domain: 'psu.edu', portal: 'https://portal.psu.edu', credLabel: 'PSU Access ID', credHint: 'Your Penn State Access ID' },
-    { name: 'New York University', domain: 'nyu.edu', portal: 'https://brightspace.nyu.edu', credLabel: 'NYU NetID', credHint: 'The part before @nyu.edu (e.g., abc123). NOT your N-number.' },
-    { name: 'Western Governors University', domain: 'wgu.edu', portal: 'https://my.wgu.edu', credLabel: 'Student Email', credHint: 'Your WGU student email' },
-    { name: 'University of Tampa', domain: 'ut.edu', portal: 'https://utampa.okta.com', credLabel: 'Spartans Username', credHint: 'Your spartans.ut.edu username (NOT ut.edu)' },
-];
-
-let selectedUni = null;
+// --- Populi school ---
+// Apostles connects to the student's school on Populi (<school>.populiweb.com).
+// There is no institution list: the student types their school's Populi
+// subdomain (or full address) and we derive the portal URL + domain from it.
+let selectedUni = null;   // { name, domain, portal } — set from the Populi address
 // Set by doLogin() on mfa_pending — passed to doConfirm()
 let _mfaContext = null;
 
-function renderUniList(filter) {
-    const list = document.getElementById('uni-list');
-    const q = (filter || '').toLowerCase();
-    const matches = q
-        ? UNIVERSITIES.filter(u => u.name.toLowerCase().includes(q) || u.domain.includes(q))
-        : UNIVERSITIES;
-
-    let html = matches.map(u => `
-        <div class="uni-option" onclick="selectUni('${u.name}','${u.domain}','${u.portal}','${u.credLabel || ''}','${(u.credHint || '').replace(/'/g, "\\'")}')">
-            <strong>${u.name}</strong>
-            <span>${u.domain}</span>
-        </div>
-    `).join('');
-
-    // Custom URL option
-    if (q && q.includes('.') && !matches.length) {
-        const customDomain = q.includes('://') ? new URL(q).hostname : q;
-        const customUrl = q.includes('://') ? q : `https://${q}`;
-        html += `
-            <div class="uni-option uni-custom" onclick="selectUni('${customDomain}','${customDomain}','${customUrl}')">
-                <strong>Use custom portal</strong>
-                <span>${customUrl}</span>
-            </div>
-        `;
-    }
-
-    list.innerHTML = html || '<div class="uni-option uni-empty">Type your university name or portal URL</div>';
+// Accepts "yourschool", "yourschool.populiweb.com", or a full URL and
+// returns the bare Populi subdomain (or '' if it doesn't look valid).
+function parsePopuliSubdomain(raw) {
+    let v = (raw || '').trim().toLowerCase();
+    if (!v) return '';
+    if (v.includes('://')) { try { v = new URL(v).hostname; } catch (_) { return ''; } }
+    v = v.replace(/^https?:\/\//, '').replace(/\/.*$/, '');   // strip scheme/path
+    v = v.replace(/\.populiweb\.com$/, '');                    // strip the known suffix
+    v = v.replace(/[^a-z0-9-]/g, '');                          // subdomains are a-z0-9-
+    return v;
 }
 
-function filterUniversities() {
-    const q = document.getElementById('uni-search').value;
-    renderUniList(q);
-    document.getElementById('uni-list').classList.add('open');
-
-    // Enable continue if it looks like a valid entry
+function onPopuliInput() {
+    const raw = document.getElementById('populi-sub').value;
+    const sub = parsePopuliSubdomain(raw);
     const btn = document.getElementById('btn-step1');
-    btn.disabled = !selectedUni && !(q && q.includes('.'));
-    if (!selectedUni && q && q.includes('.')) {
-        // Auto-select custom
-        const customDomain = q.includes('://') ? new URL(q).hostname : q.split('/')[0];
-        const customUrl = q.includes('://') ? q : `https://${q}`;
-        document.getElementById('uni-domain').value = customDomain;
-        document.getElementById('uni-portal-url').value = customUrl;
+    const hint = document.getElementById('populi-hint');
+
+    if (sub) {
+        const portal = `https://${sub}.populiweb.com`;
+        selectedUni = { name: sub, domain: `${sub}.populiweb.com`, portal };
+        document.getElementById('uni-domain').value = `${sub}.populiweb.com`;
+        document.getElementById('uni-portal-url').value = portal;
         btn.disabled = false;
+        hint.textContent = `You'll sign in at ${sub}.populiweb.com`;
+    } else {
+        selectedUni = null;
+        document.getElementById('uni-domain').value = '';
+        document.getElementById('uni-portal-url').value = '';
+        btn.disabled = true;
+        hint.textContent = "That's the web address you use to sign in to Populi.";
     }
 }
-
-function selectUni(name, domain, portal, credLabel, credHint) {
-    selectedUni = { name, domain, portal, credLabel: credLabel || 'Username', credHint: credHint || '' };
-    document.getElementById('uni-search').value = name;
-    document.getElementById('uni-domain').value = domain;
-    document.getElementById('uni-portal-url').value = portal;
-    document.getElementById('uni-list').classList.remove('open');
-    document.getElementById('btn-step1').disabled = false;
-}
-
-// Close dropdown on outside click
-document.addEventListener('click', (e) => {
-    if (!e.target.closest('.field')) {
-        document.getElementById('uni-list').classList.remove('open');
-    }
-});
 
 // --- Step navigation ---
 let currentStep = 1;
@@ -251,13 +215,8 @@ function goStep(n) {
 
     // Update context labels
     if (n === 2) {
-        const name = selectedUni ? selectedUni.name : document.getElementById('uni-domain').value;
-        document.getElementById('uni-name-display').textContent = name;
-        const label = (selectedUni && selectedUni.credLabel) || 'Username';
-        const hint  = (selectedUni && selectedUni.credHint)  || '';
-        document.getElementById('step2-heading').textContent = `Enter your ${label}`;
-        document.getElementById('step2-hint').textContent = hint;
-        document.getElementById('username').placeholder = label;
+        const domain = document.getElementById('uni-domain').value;
+        document.getElementById('uni-name-display').textContent = domain;
         setTimeout(() => document.getElementById('username').focus(), 200);
     }
     if (n === 3) {
@@ -468,6 +427,6 @@ async function doConfirm() {
 }
 
 // Init
-renderUniList('');
+document.getElementById('populi-sub').focus();
 </script>
 {% endblock %}

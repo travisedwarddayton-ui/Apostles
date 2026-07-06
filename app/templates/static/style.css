@@ -324,6 +324,35 @@ body {
 .uni-empty { color: var(--text-muted); justify-content: center; cursor: default; }
 .uni-empty:hover { background: none; }
 
+/* Populi school address field — subdomain input with fixed .populiweb.com suffix */
+.populi-field { display: flex; align-items: stretch; }
+.populi-sub-input {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    border-right: none;
+    text-align: right;
+}
+.populi-suffix {
+    display: flex;
+    align-items: center;
+    padding: 0 0.9rem;
+    white-space: nowrap;
+    color: rgba(255, 255, 255, 0.55);
+    font-size: 1rem;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1.5px solid rgba(255, 255, 255, 0.12);
+    border-left: none;
+    border-top-right-radius: var(--radius-sm);
+    border-bottom-right-radius: var(--radius-sm);
+}
+.populi-field:focus-within .populi-suffix { border-color: var(--accent); }
+.populi-hint {
+    font-size: 0.8rem;
+    opacity: 0.7;
+    margin-top: -0.6rem;
+    margin-bottom: 1.1rem;
+}
+
 /* Buttons */
 .btn-next, .btn-back, .btn-login {
     padding: 0.85rem 1.5rem;
@@ -7917,19 +7946,17 @@ button:focus-visible {
     padding: 1.1rem 1.15rem;
 }
 
-/* ─── DIO DARK PURPLE OVERRIDE ────────────────────────────────────────────
- * Restores the pre-Atrium-Light "Era B" look: dark navy panels +
- * #6c5ce7 purple accent. Sits at the end so it wins specificity over
- * the Atrium Light tokens above. Remove this block to return to Atrium
- * Light. Era A (#1a1a2e + #4A90D9 clear blue) and Era B (this) are the
- * two prior dark eras — see commit dc12280 message for the history.
- * ───────────────────────────────────────────────────────────────────── */
+/* ─── APOSTLES DARK ───────────────────────────────────────────────────────
+ * The active theme for style.css-driven pages (login, etc.): deep ink-navy
+ * ground, warm parchment text, liturgical-gold accent. Sits at the end so
+ * it wins specificity over the Atrium Light tokens above.
+ * ───────────────────────────────────────────────────────────────────────── */
 :root, html, body {
-    --bg-base:        #1e1837;
-    --bg-base-grad:   linear-gradient(160deg, #1e1837 0%, #221a3f 100%);
-    --bg-panel:       #2a2253;
-    --bg-elevated:    #332b66;
-    --bg-row:         #2a2253;
+    --bg-base:        #12141F;
+    --bg-base-grad:   linear-gradient(160deg, #12141F 0%, #1A1D2E 100%);
+    --bg-panel:       #20233A;
+    --bg-elevated:    #282C46;
+    --bg-row:         #20233A;
     --bg-overlay:     rgba(0, 0, 0, 0.55);
 
     --surface-1:      rgba(255, 255, 255, 0.03);
@@ -7941,30 +7968,30 @@ button:focus-visible {
     --border-mid:     rgba(255, 255, 255, 0.10);
     --border-strong:  rgba(255, 255, 255, 0.18);
 
-    --text-primary:   #f5f6f8;
-    --text-secondary: #c5c0e0;
-    --text-tertiary:  #a29bfe;
-    --text-muted:     #8e87b8;
-    --text-faint:     #5b5294;
+    --text-primary:   #F0EDE3;
+    --text-secondary: #CFCBBE;
+    --text-tertiary:  #CBA45A;
+    --text-muted:     #8E8B99;
+    --text-faint:     #5B5870;
     --text-on-dark:   #ffffff;
 
-    --accent:         #6c5ce7;
-    --accent-hover:   #5849c4;
-    --accent-strong:  #4a3da3;
-    --accent-grad:    linear-gradient(145deg, #6c5ce7 0%, #5849c4 100%);
-    --accent-grad-hover: linear-gradient(145deg, #5849c4 0%, #3a2f7e 100%);
+    --accent:         #CBA45A;
+    --accent-hover:   #B8923F;
+    --accent-strong:  #9A7A2E;
+    --accent-grad:    linear-gradient(145deg, #CBA45A 0%, #A07C2C 100%);
+    --accent-grad-hover: linear-gradient(145deg, #A07C2C 0%, #7E6222 100%);
 
     --purple:         #8FA0D6;
     --positive:       #34d399;
     --warning:        #fbbf24;
     --risk:           #f87171;
-    --info:           #818cf8;
+    --info:           #8FA0D6;
 
     --bg-dark:        var(--bg-base);
     --bg-card:        var(--bg-panel);
     --bg-card-solid:  var(--bg-panel);
-    --glass:          rgba(42, 34, 83, 0.85);
-    --course-fallback: #6c5ce7;
+    --glass:          rgba(32, 35, 58, 0.85);
+    --course-fallback: #2E3A66;
 
     color-scheme: dark;
 }
