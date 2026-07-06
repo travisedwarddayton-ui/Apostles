@@ -132,7 +132,7 @@ def get_courses(email: str) -> list[dict]:
         OPTIONAL MATCH (c)-[:HAS_MODULE]->(m:LMSModule)
         WITH c, count(DISTINCT a) AS assignments, count(DISTINCT m) AS modules
         RETURN {
-            code: c.code, name: c.title,
+            lms_id: c.lms_id, code: c.code, name: c.title,
             assignments: assignments, exams: 0, modules: modules
         } AS course
         ORDER BY c.code

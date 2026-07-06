@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.courses.material_routing import material_thread_id
 from app.neo4j_driver import get_student_graph
 
 logger = logging.getLogger(__name__)
@@ -95,15 +96,17 @@ async def learning_resources_for_concept(*, student_email: str,
             MATCH (r:LMSResource)-[:MENTIONS]->(k:LMSConcept {student_email: $email, name_key: $nk})
             OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
             WITH r, count(ch) AS chunks
+            OPTIONAL MATCH (al:LMSAssignment)-[:HAS_RESOURCE]->(r)
+            WITH r, chunks, head(collect(al.lms_id)) AS asg
             RETURN coalesce(r.resource_id, r.id) AS rid,
                    r.title, r.url,
                    coalesce(r.material_kind, r.kind) AS kind,
-                   chunks
+                   chunks, asg
             """,
             {"email": student_email, "nk": concept_key},
         )
         for row in res.result_set:
-            rid, title, url, kind, chunks = row
+            rid, title, url, kind, chunks, asg = row
             if not rid:
                 continue
             rows.append({
@@ -112,7 +115,7 @@ async def learning_resources_for_concept(*, student_email: str,
                 "url": url,
                 "kind": (kind or "").lower(),
                 "chunk_count": int(chunks or 0),
-                "thread_id": f"syllabus-{rid}",
+                "thread_id": material_thread_id(rid, asg),
             })
     except Exception as e:
         logger.debug("learning_resources_for_concept(%s): %s", concept_key, e)
@@ -207,10 +210,12 @@ async def sister_materials_of(*, student_email: str,
         cypher += """
         OPTIONAL MATCH (sister)-[:HAS_CHUNK]->(ch:LMSChunk)
         WITH sister, count(DISTINCT k) AS shared, count(ch) AS chunks
+        OPTIONAL MATCH (al:LMSAssignment)-[:HAS_RESOURCE]->(sister)
+        WITH sister, shared, chunks, head(collect(al.lms_id)) AS asg
         RETURN coalesce(sister.resource_id, sister.id) AS sid,
                sister.title, sister.url,
                coalesce(sister.material_kind, sister.kind) AS kind,
-               shared, chunks
+               shared, chunks, asg
         ORDER BY shared DESC, chunks DESC LIMIT $lim
         """
         params = {"email": student_email, "rid": resource_id, "lim": int(limit)}
@@ -218,7 +223,7 @@ async def sister_materials_of(*, student_email: str,
             params["cid"] = course_lms_id
         res = graph.query(cypher, params)
         for row in res.result_set:
-            sid, title, url, kind, shared, chunks = row
+            sid, title, url, kind, shared, chunks, asg = row
             if not sid:
                 continue
             rows.append({
@@ -228,7 +233,7 @@ async def sister_materials_of(*, student_email: str,
                 "kind": (kind or "").lower(),
                 "shared_concepts": int(shared or 0),
                 "chunk_count": int(chunks or 0),
-                "thread_id": f"syllabus-{sid}",
+                "thread_id": material_thread_id(sid, asg),
             })
     except Exception as e:
         logger.debug("sister_materials_of(%s): %s", resource_id, e)

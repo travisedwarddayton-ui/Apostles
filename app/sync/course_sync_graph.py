@@ -77,6 +77,7 @@ class CourseSyncState(TypedDict, total=False):
     projection_outcome: dict[str, Any]
     announcement_concepts_outcome: dict[str, Any]
     resource_concepts_outcome: dict[str, Any]
+    assignment_resource_link_outcome: dict[str, Any]
     trace: list[dict[str, Any]]
     errors: list[dict[str, Any]]
 
@@ -273,6 +274,30 @@ async def run_resource_concepts_node(state: CourseSyncState) -> dict[str, Any]:
     }
 
 
+def run_assignment_resource_link_node(state: CourseSyncState) -> dict[str, Any]:
+    """Link assignment instruction-PDFs (LMSResource, material_kind='assignment')
+    to their gradable LMSAssignment, so the dashboard can route those tiles to
+    the homework workspace instead of the syllabus viewer. Idempotent, additive
+    (MERGE-only). Runs after content_extractor so material_kind is populated."""
+    from app.sync.assignment_resource_linker import link_assignment_resources
+    try:
+        out = link_assignment_resources(
+            state["student_email"],
+            course_lms_id=state["course_lms_id"],
+        )
+    except Exception as e:
+        return {
+            "errors": _err("assignment_resource_link", "FAILED", str(e)),
+            "trace": _trace("assignment_resource_link", f"failed: {e}"),
+        }
+    return {
+        "assignment_resource_link_outcome": out,
+        "trace": _trace("assignment_resource_link",
+                        f"linked={out.get('linked')} ambiguous={out.get('ambiguous')} "
+                        f"no_match={out.get('no_match')}"),
+    }
+
+
 async def emit_complete(state: CourseSyncState) -> dict[str, Any]:
     """Write the course_sync_runs tombstone for observability."""
     try:
@@ -291,6 +316,8 @@ async def emit_complete(state: CourseSyncState) -> dict[str, Any]:
                     state.get("announcement_concepts_outcome"),
                 "resource_concepts_outcome":
                     state.get("resource_concepts_outcome"),
+                "assignment_resource_link_outcome":
+                    state.get("assignment_resource_link_outcome"),
                 "errors": state.get("errors") or [],
             }},
             upsert=True,
@@ -317,13 +344,15 @@ def build_course_sync_graph():
     g.add_node("projection", run_projection_node)
     g.add_node("announcement_concepts", run_announcement_concepts_node)
     g.add_node("resource_concepts", run_resource_concepts_node)
+    g.add_node("assignment_resource_link", run_assignment_resource_link_node)
     g.add_node("emit_complete", emit_complete)
     g.add_edge(START, "pull_from_agents")
     g.add_edge("pull_from_agents", "content_extractor")
     g.add_edge("content_extractor", "projection")
     g.add_edge("projection", "announcement_concepts")
     g.add_edge("announcement_concepts", "resource_concepts")
-    g.add_edge("resource_concepts", "emit_complete")
+    g.add_edge("resource_concepts", "assignment_resource_link")
+    g.add_edge("assignment_resource_link", "emit_complete")
     g.add_edge("emit_complete", END)
     return g.compile()
 

@@ -3937,6 +3937,9 @@
     color: var(--muted-2); text-transform: uppercase; margin-top: auto;
   }
   .mat-tile-today:hover .mt-go{ color: var(--accent); }
+  /* past-due assignment tiles read as secondary, not urgent */
+  .asg-past{ opacity: 0.55; }
+  .asg-past:hover{ opacity: 1; }
 
   /* cluster chips */
   .cluster-row{ display: flex; flex-wrap: wrap; gap: 8px; }
@@ -4970,6 +4973,7 @@
                   </select>
                 </label>
                 <span class="hwd-status" id="hwd-status">saved</span>
+                <button type="button" class="hwd-dl" id="hwd-autocite" title="scan the whole paper and add real, verified citations to every claim that needs one">&#128218; cite paper</button>
                 <button type="button" class="hwd-dl" id="hwd-draftall" style="display:none;">&#9889; draft</button>
                 <div class="hwd-log-wrap">
                   <button type="button" class="hwd-dl" id="hwd-log-btn">&#9095; log (0)</button>
@@ -6480,6 +6484,21 @@
                 <div class="ci-prof">${esc(c.instructor || '')}</div>
               </div>
             </div>
+            ${(data.assignments || []).length ? `
+              <section class="concept-section course-assignments">
+                <h5>assignments — write with dio</h5>
+                <div class="mat-tile-row">${data.assignments.map(a => `
+                  <a class="mat-tile-today asg-tile${a.bucket === 'past' ? ' asg-past' : ''}" data-th-jump="${esc(a.thread_id)}">
+                    <div class="mt-head">
+                      <span class="mt-kind">${a.due_date
+                        ? ('due ' + esc(String(a.due_date).slice(0,10)) + (a.bucket === 'past' ? ' · past' : ''))
+                        : 'no due date'}</span>
+                      <span class="mt-chunks">${a.points != null ? esc(String(a.points)) + ' pts' : ''}</span>
+                    </div>
+                    <div class="mt-title">${esc(a.title)}</div>
+                    <div class="mt-go">${a.has_doc ? 'continue in dio →' : 'write with dio →'}</div>
+                  </a>`).join('')}</div>
+              </section>` : ''}
             ${inviteText ? `<div><div class="ci-invite">${esc(inviteText)}</div></div>` : ''}
             ${(function(){
               const ecp = data.engineered_course_plan || {};
@@ -6605,7 +6624,7 @@
                       <span class="mt-chunks">${r.doors_covered} ideas covered</span>
                     </div>
                     <div class="mt-title">${esc(r.title)}</div>
-                    <div class="mt-go">open →</div>
+                    <div class="mt-go">${(r.thread_id || '').startsWith('assignment-') ? 'write with dio →' : 'open →'}</div>
                   </a>`).join('')}</div>
               </div>` : ''}
             ${(data.announcements || []).length ? `
@@ -7808,6 +7827,45 @@
     }
   }
 
+  // Cite paper → server scans the WHOLE document for claims that need support,
+  // attaches real, verified citations (coursework + Crossref) to each, and
+  // reports the claims it couldn't genuinely support. Idempotent — safe to run
+  // repeatedly; only newly-added, still-uncited claims get cited.
+  async function hwAutociteDocument(){
+    const docId = window.dio.hw.docId;
+    if (!docId) return;
+    const btn = document.getElementById('hwd-autocite');
+    if (btn && btn.disabled) return;
+    if (btn){ btn.disabled = true; }
+    // Flush pending inline edits so the server cites the student's latest text.
+    if (window.dio.hw.dirty){ clearTimeout(window.dio.hw.saveTimer); await hwSaveEdits(); }
+    hwCiteToast('dio is reading your paper & finding citations…', 'pending');
+    try {
+      const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/autocite', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: '{}',
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const rep = d.report || {};
+      const nCited = (rep.cited || []).length;
+      const nGap   = (rep.unsupported || []).length;
+      if (d.applied) hwRenderDoc(d.applied, { flash: true });
+      if (nCited === 0 && nGap === 0){
+        hwCiteToast('no new claims needed a citation', 'ok');
+      } else {
+        let msg = '&#10003; cited ' + nCited + ' claim' + (nCited === 1 ? '' : 's');
+        if (nGap > 0) msg += ' &middot; ' + nGap + ' need a source you’ll have to add';
+        hwCiteToast(msg, nGap > 0 ? 'warn' : 'ok');
+      }
+    } catch (err){
+      hwCiteToast('citation pass failed', 'err');
+    } finally {
+      if (btn){ btn.disabled = false; }
+    }
+  }
+
   // Summarize / Make concise → REPLACE the selection with the rewrite.
   async function hwRewriteSelection(mode){
     const docId = window.dio.hw.docId;
@@ -8100,6 +8158,8 @@
     if (clearBtn) clearBtn.addEventListener('click', hwClearChat);
     const draftBtn = document.getElementById('hwd-draftall');
     if (draftBtn) draftBtn.addEventListener('click', () => hwStartDraft());
+    const autociteBtn = document.getElementById('hwd-autocite');
+    if (autociteBtn) autociteBtn.addEventListener('click', () => hwAutociteDocument());
     if (form && input){
       form.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -8512,6 +8572,17 @@
       //   syllabus-{rid}                 → view "syllabus" + select that tab
       let viewId = threadId;
       let loader = null;
+      // assignment-<lms_id>: an assignment instruction-PDF linked to its gradable
+      // assignment — open the homework writing workspace directly. openHomeworkDoc()
+      // drives its own view switch, so return early before the prefix dispatch and
+      // view toggling below (otherwise viewId would match no view and blank the UI).
+      if (threadId && threadId.startsWith('assignment-')){
+        const aid = threadId.substring('assignment-'.length);
+        if (window.dio && window.dio.openHomeworkDoc){
+          window.dio.openHomeworkDoc({ assignment_lms_id: aid });
+        }
+        return;
+      }
       if (threadId && threadId.startsWith('course-')){
         const lmsId = threadId.substring('course-'.length);
         viewId = 'course-detail';

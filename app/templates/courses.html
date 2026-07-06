@@ -75,7 +75,7 @@
     {% if course_cards %}
     <div class="crs-grid">
       {% for c in course_cards %}
-      <a class="crs-card" href="/study">
+      <a class="crs-card" href="{% if c.lms_id %}/study?view=course-{{ c.lms_id }}{% else %}/study{% endif %}">
         <div class="crs-card-top">
           <div class="crs-mark">{{ c.initial }}</div>
           <div class="crs-head">

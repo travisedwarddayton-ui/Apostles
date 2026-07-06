@@ -781,6 +781,7 @@ async def courses_page(request: Request):
         name = (c.get("name") or c.get("code") or "Untitled course").strip()
         code = (c.get("code") or "").strip()
         cards.append({
+            "lms_id": c.get("lms_id"),
             "name": name,
             "code": code,
             "term": _term(code, name),

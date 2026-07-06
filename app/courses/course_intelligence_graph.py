@@ -21,6 +21,7 @@ from typing import Optional, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.config import settings
+from app.courses.material_routing import material_thread_id
 from app.falkordb_helpers import node_props
 from app.neo4j_driver import get_student_graph
 
@@ -44,6 +45,10 @@ class CourseState(TypedDict, total=False):
     # high_leverage_materials = resources covering the most door-concepts
     weak_grades: list[dict]
     high_leverage_materials: list[dict]
+    # assignments = this course's gradable assignments, each annotated with
+    # whether a dio paper-gen doc already exists, so the course view can list
+    # "assignments to do" that launch the write-with-dio flow.
+    assignments: list[dict]
     # Course-scoped syllabus enrichment — surfaces the structured data
     # the syllabus_calendar_pipeline + syllabus_resource_pipeline land
     # so the course view stops being blind to its own calendar, exam
@@ -430,15 +435,17 @@ async def load_high_leverage_materials(state: CourseState) -> dict:
             OPTIONAL MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk)
             WITH r, count(DISTINCT k) AS doors_covered, count(ch) AS chunks
             WHERE doors_covered >= 1
+            OPTIONAL MATCH (al:LMSAssignment)-[:HAS_RESOURCE]->(r)
+            WITH r, doors_covered, chunks, head(collect(al.lms_id)) AS asg
             RETURN coalesce(r.resource_id, r.id) AS rid,
                    r.title, r.url, coalesce(r.material_kind, r.kind) AS kind,
-                   chunks, doors_covered
+                   chunks, doors_covered, asg
             ORDER BY doors_covered DESC, chunks DESC LIMIT 5
             """,
             {"email": email, "lid": lid, "names": door_names},
         )
         for row in res.result_set:
-            rid, title, url, kind, chunks, dc = row
+            rid, title, url, kind, chunks, dc, asg = row
             if not rid:
                 continue
             out.append({
@@ -448,7 +455,7 @@ async def load_high_leverage_materials(state: CourseState) -> dict:
                 "kind": (kind or "").lower(),
                 "chunk_count": int(chunks or 0),
                 "doors_covered": int(dc or 0),
-                "thread_id": f"syllabus-{rid}",
+                "thread_id": material_thread_id(rid, asg),
             })
     except Exception as e:
         logger.debug("high-leverage materials: %s", e)
@@ -611,6 +618,84 @@ async def synthesize_course_plan(state: CourseState) -> dict:
                             "attached" if plan else "skipped")}
 
 
+async def load_assignments(state: CourseState) -> dict:
+    """This course's assignments + whether a dio paper-gen doc already exists.
+
+    Powers the course view's "assignments to do" list: each item launches the
+    write-with-dio paper-generation flow (openHomeworkDoc → mold → co-write) via
+    an `assignment-<lms_id>` thread_id. Ordered upcoming-dated → undated → past,
+    so the student sees what's actually next first. Read-only; the doc-exists
+    signal drives a "write" vs "continue" CTA.
+    """
+    if not state.get("course"):
+        return {"assignments": []}
+    email = state["student_email"]
+    lid = state["lms_id"]
+    graph = get_student_graph(email)
+    items: list[dict] = []
+    try:
+        rows = graph.query(
+            """
+            MATCH (c:LMSCourse {lms_id: $lid})-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+            OPTIONAL MATCH (s:Student {email: $e})-[:HAS_DOC]->(d:HomeworkDoc)
+                          -[:FOR_ASSIGNMENT]->(a)
+            WITH a, collect(d) AS docs
+            RETURN coalesce(a.lms_id, '') AS lms_id, a.title AS title,
+                   a.due_date AS due_date, a.points AS points, a.summary AS summary,
+                   CASE WHEN size(docs) > 0 THEN docs[0].doc_id ELSE null END AS doc_id,
+                   CASE WHEN size(docs) > 0 THEN docs[0].updated_at ELSE null END AS doc_updated_at
+            """,
+            {"e": email, "lid": lid},
+        )
+        for lms_id, title, due, points, summary, doc_id, doc_upd in rows.result_set:
+            if not lms_id:
+                continue
+            items.append({
+                "assignment_lms_id": lms_id,
+                "thread_id": f"assignment-{lms_id}",
+                "title": title or "(untitled assignment)",
+                "due_date": due or None,
+                "points": points,
+                "summary": (summary or "")[:160],
+                "has_doc": bool(doc_id),
+                "doc_id": doc_id,
+                "doc_updated_at": doc_upd,
+            })
+    except Exception as e:
+        logger.debug("load_assignments(%s): %s", lid, e)
+
+    # Collapse duplicate gradebook rows of the same assignment — the LMS often
+    # exposes one assignment under two id schemes (e.g. '1111958' and
+    # 'gb:536899:1686929'), which would otherwise list the same paper twice.
+    # Prefer a row already started in dio, then one carrying a due date, then a
+    # deterministic id, so the student sees each assignment once.
+    import re as _re
+    from collections import defaultdict as _dd
+    groups: dict[str, list[dict]] = _dd(list)
+    for it in items:
+        groups[_re.sub(r"[^a-z0-9]", "", (it["title"] or "").lower())].append(it)
+    items = []
+    for grp in groups.values():
+        grp.sort(key=lambda it: (not it["has_doc"], not bool(it["due_date"]),
+                                 str(it["assignment_lms_id"])))
+        items.append(grp[0])
+
+    today = datetime.now(timezone.utc).date().isoformat()
+    def _d(it):
+        return (it["due_date"] or "")[:10]
+    upcoming = sorted((i for i in items if _d(i) and _d(i) >= today), key=_d)
+    undated  = sorted((i for i in items if not _d(i)), key=lambda i: i["title"].lower())
+    past     = sorted((i for i in items if _d(i) and _d(i) < today), key=_d, reverse=True)
+    for i in upcoming: i["bucket"] = "upcoming"
+    for i in undated:  i["bucket"] = "undated"
+    for i in past:     i["bucket"] = "past"
+    ordered = upcoming + undated + past
+    return {"assignments": ordered,
+            "trace": _trace("load_assignments",
+                            f"{len(ordered)} ({len(upcoming)} upcoming, "
+                            f"{len(undated)} undated, {len(past)} past)")}
+
+
 async def emit(state: CourseState) -> dict:
     if not state.get("course"):
         return {"payload": None, "trace": _trace("emit", "404 — no course")}
@@ -634,6 +719,8 @@ async def emit(state: CourseState) -> dict:
             # so .grade-pill + .mat-tile-today CSS renders them identically.
             "weak_grades": state.get("weak_grades") or [],
             "high_leverage_materials": state.get("high_leverage_materials") or [],
+            # This course's assignments, each launching the dio paper-gen flow.
+            "assignments": state.get("assignments") or [],
             # Course-scoped syllabus enrichment — was missing before,
             # rendering every course view blind to its own calendar.
             "class_meetings":     state.get("class_meetings") or [],
@@ -662,6 +749,7 @@ def build_course_graph(checkpointer=None):
     g.add_node("load_syllabus_events",        load_syllabus_events)
     g.add_node("load_office_hours",           load_office_hours)
     g.add_node("load_external_resources",     load_external_resources)
+    g.add_node("load_assignments",            load_assignments)
     g.add_node("synthesize_course_plan",      synthesize_course_plan)
     g.add_node("emit",                        emit)
     g.add_edge(START, "load_course")
@@ -675,7 +763,8 @@ def build_course_graph(checkpointer=None):
     g.add_edge("load_class_meetings",          "load_syllabus_events")
     g.add_edge("load_syllabus_events",         "load_office_hours")
     g.add_edge("load_office_hours",            "load_external_resources")
-    g.add_edge("load_external_resources",      "synthesize_course_plan")
+    g.add_edge("load_external_resources",      "load_assignments")
+    g.add_edge("load_assignments",             "synthesize_course_plan")
     g.add_edge("synthesize_course_plan",       "emit")
     g.add_edge("emit",                         END)
     return g.compile(checkpointer=checkpointer) if checkpointer is not None else g.compile()
