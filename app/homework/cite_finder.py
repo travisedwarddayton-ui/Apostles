@@ -1,26 +1,29 @@
-"""Find a citation for a passage the student selected ("cite this").
+"""Find a citation for a passage — real, verifiable sources only.
 
-Three providers, run concurrently, returned as ranked candidates:
+Two providers, run concurrently, returned as ranked candidates:
 
   • coursework — embed the passage (Voyage) and match it against the
-    student's ingested course materials. Grounded + preferred.
-  • knowledge — ask the local model to name the specific REAL published
-    work the passage draws on (canonical texts). Never fabricated.
-  • web — a keyless DuckDuckGo search for a supporting source (real
-    titles + URLs, so no invented links).
+    student's ingested course materials. Grounded + preferred (tier 1).
+  • academic  — a keyless Crossref search for the real, published,
+    DOI-backed work that supports the passage (tier 2). Crossref is an
+    index of ~150M scholarly records across every discipline, so every
+    candidate is a genuine work with real authors/year/DOI — the model
+    never *names* a source from memory (that was the old fabrication
+    vector, now removed).
 
 Each candidate carries a normalized source record ready to hand to the
-existing /sources endpoint; the caller adds the chosen one and inserts
-the in-text token.
+existing /sources endpoint; the caller (or the whole-document autocite
+graph) adds the chosen one and inserts the in-text token. The model's
+only job is to PICK the candidate that genuinely supports the passage —
+or pick nothing. It never invents titles, authors, or URLs.
 """
 
 from __future__ import annotations
 
 import asyncio
-import html as _html
+import hashlib
 import logging
 import re
-from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -33,32 +36,12 @@ logger = logging.getLogger(__name__)
 
 # Citation priority tiers (lower = preferred for the bibliography):
 #   1 = direct learning resource (the student's coursework)
-#   2 = scholarly source (book / journal / academic site)
-#   3 = general open web (study guides, blogs, etc.)
-_TIER_LABEL = {1: "learning resource", 2: "scholarly", 3: "web"}
-
-_SCHOLARLY_DOMAINS = {
-    "jstor.org", "doi.org", "ncbi.nlm.nih.gov", "pubmed.ncbi.nlm.nih.gov",
-    "sciencedirect.com", "springer.com", "link.springer.com",
-    "onlinelibrary.wiley.com", "tandfonline.com", "cambridge.org",
-    "academic.oup.com", "oup.com", "sagepub.com", "researchgate.net",
-    "semanticscholar.org", "arxiv.org", "scholar.google.com",
-    "muse.jhu.edu", "proquest.com", "nature.com", "plos.org", "jstor",
-}
-
-
-def _web_tier(url: str) -> int:
-    """Scholarly web (journals, .edu, .gov) = tier 2; everything else = 3."""
-    dom = urlparse(url).netloc.replace("www.", "").lower()
-    if dom in _SCHOLARLY_DOMAINS or dom.endswith((".edu", ".gov", ".ac.uk")):
-        return 2
-    if any(s in dom for s in ("jstor", "springer", "wiley", "tandfonline", "oup")):
-        return 2
-    return 3
+#   2 = scholarly source (a real, DOI-backed work from Crossref)
+_TIER_LABEL = {1: "learning resource", 2: "scholarly"}
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# coursework
+# coursework (tier 1 — the student's own ingested materials)
 # ─────────────────────────────────────────────────────────────────────────
 
 async def find_coursework(*, email: str, text: str, course_lms_id: str | None,
@@ -89,94 +72,113 @@ async def find_coursework(*, email: str, text: str, course_lms_id: str | None,
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# the model's own knowledge of real works
+# academic (tier 2 — Crossref: real, DOI-backed scholarly works, keyless)
 # ─────────────────────────────────────────────────────────────────────────
 
-async def find_known_work(*, text: str) -> dict | None:
-    system = (
-        "/no_think\n"
-        "You identify the specific, REAL, published work a passage of a "
-        "student's paper most directly draws on or refers to — a book, play, "
-        "article, or named author's work you are confident genuinely exists. "
-        "Only answer when you are sure the work is real and identifiable. "
-        "Output ONLY JSON: {\"found\": bool, \"source\": {\"type\":"
-        "\"book|article|chapter|web|other\",\"authors\":[{\"family\",\"given\"}],"
-        "\"title\":string,\"container\":string,\"publisher\":string,"
-        "\"year\":string}}. If nothing real clearly applies, {\"found\": false}."
-    )
-    user = f"Passage:\n{text[:1200]}\n\nReturn ONLY the JSON object."
-    try:
-        b = await chat_json([{"role": "system", "content": system},
-                             {"role": "user", "content": user}],
-                            max_tokens=350, temperature=0.1)
-    except QwenError:
+_CROSSREF_URL = "https://api.crossref.org/works"
+# Crossref's "polite pool" wants a contact in the UA; it gets us better
+# rate limits and is the documented way to identify a keyless client.
+_CROSSREF_UA = "dio-student/1.0 (mailto:travis@realtimedata.ai)"
+
+
+def _crossref_id(doi: str, title: str) -> str:
+    """Deterministic source id so re-running autocite dedupes instead of
+    piling up duplicate bibliography entries."""
+    seed = (doi or title or "").strip().lower()
+    return "xr-" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:10]
+
+
+def _crossref_type(raw_type: str) -> str:
+    t = (raw_type or "").lower()
+    if "book" in t and "chapter" in t:
+        return "chapter"
+    if "book" in t:
+        return "book"
+    # journal-article, proceedings-article, posted-content, report, ...
+    return "article"
+
+
+def _crossref_source(item: dict) -> dict | None:
+    title = (item.get("title") or [""])
+    title = (title[0] if title else "").strip()
+    if not title:
         return None
-    if not (isinstance(b, dict) and b.get("found")):
-        return None
-    s = b.get("source")
-    if not (isinstance(s, dict) and s.get("title")):
-        return None
-    return {
-        "provider": "knowledge",
-        "tier": 2, "tier_label": _TIER_LABEL[2],
-        "score": 0.5,
-        "snippet": "",
-        "source": normalize_source(s),
-        "label": s.get("title"),
-    }
+    authors: list[dict] = []
+    for a in (item.get("author") or [])[:12]:
+        fam = (a.get("family") or "").strip()
+        giv = (a.get("given") or "").strip()
+        if fam or giv:
+            authors.append({"family": fam, "given": giv})
+    year = ""
+    dp = (item.get("issued") or {}).get("date-parts") or [[None]]
+    if dp and dp[0] and dp[0][0]:
+        year = str(dp[0][0])
+    container = item.get("container-title") or []
+    container = (container[0] if container else "").strip()
+    doi = (item.get("DOI") or "").strip()
+    url = f"https://doi.org/{doi}" if doi else (item.get("URL") or "").strip()
+    src = normalize_source({
+        "type": _crossref_type(item.get("type")),
+        "authors": authors,
+        "title": title,
+        "container": container,
+        "publisher": (item.get("publisher") or "").strip(),
+        "url": url,
+        "year": year,
+    })
+    src["doi"] = doi
+    src["id"] = _crossref_id(doi, title)
+    return src
 
 
-# ─────────────────────────────────────────────────────────────────────────
-# open web (keyless DuckDuckGo HTML)
-# ─────────────────────────────────────────────────────────────────────────
+async def find_academic(*, text: str, max_results: int = 3) -> list[dict]:
+    """Query Crossref for real scholarly works that match the passage.
 
-_DDG_A = re.compile(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
-                    re.DOTALL)
-
-
-def _ddg_unwrap(href: str) -> str:
-    if href.startswith("//"):
-        href = "https:" + href
-    if "duckduckgo.com/l/" in href and "uddg=" in href:
-        q = parse_qs(urlparse(href).query)
-        if q.get("uddg"):
-            return q["uddg"][0]
-    return href
-
-
-async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
-    query = re.sub(r"\s+", " ", text).strip()[:160]
-    if not query:
+    Uses `query.bibliographic` (title/author/container-weighted relevance),
+    which is the right field for "find the work this claim draws on". Returns
+    real, DOI-backed candidates only — no invented sources, no scraped HTML.
+    """
+    query = re.sub(r"\s+", " ", text).strip()[:300]
+    if len(query) < 12:
         return []
+    params = {
+        "query.bibliographic": query,
+        "rows": str(max(1, max_results)),
+        "select": "title,author,container-title,issued,DOI,URL,type,publisher",
+    }
     try:
-        async with httpx.AsyncClient(timeout=12, follow_redirects=True,
-                                     headers={"User-Agent": "Mozilla/5.0"}) as c:
-            r = await c.post("https://html.duckduckgo.com/html/", data={"q": query})
+        async with httpx.AsyncClient(
+                timeout=15, headers={"User-Agent": _CROSSREF_UA}) as c:
+            r = await c.get(_CROSSREF_URL, params=params)
             r.raise_for_status()
-        rows = _DDG_A.findall(r.text)
+            items = (r.json().get("message") or {}).get("items") or []
     except Exception as e:
-        logger.debug("cite web search failed: %s", e)
+        logger.debug("crossref search failed: %s", e)
         return []
     out: list[dict] = []
-    for href, title in rows[:max_results]:
-        url = _ddg_unwrap(href)
-        t = _html.unescape(re.sub(r"<[^>]+>", "", title)).strip()
-        if not t or not url.startswith("http"):
+    seen: set[str] = set()
+    for it in items[:max_results]:
+        src = _crossref_source(it)
+        if not src or src["id"] in seen:
             continue
-        domain = urlparse(url).netloc.replace("www.", "")
-        tier = _web_tier(url)
+        seen.add(src["id"])
         out.append({
-            "provider": "web",
-            "tier": tier, "tier_label": _TIER_LABEL[tier],
-            "score": 0.3,
-            "snippet": "",
-            "source": normalize_source({
-                "type": "web", "authors": [], "title": t,
-                "container": domain, "url": url, "year": "",
-            }),
-            "label": t,
+            "provider": "academic",
+            "tier": 2, "tier_label": _TIER_LABEL[2],
+            "score": 0.5,
+            "snippet": (src.get("container") or ""),
+            "source": src,
+            "label": src.get("title"),
         })
     return out
+
+
+# Back-compat alias: the old keyless-web provider is gone (DuckDuckGo scrape),
+# replaced by the real academic index. `cite_resolver` still imports `find_web`
+# as a title-verification fallback — delegate it to Crossref so that path also
+# yields real, DOI-backed sources instead of scraped HTML.
+async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
+    return await find_academic(text=text, max_results=max_results)
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -185,33 +187,30 @@ async def find_web(*, text: str, max_results: int = 3) -> list[dict]:
 
 async def find_citations(*, email: str, text: str, course_lms_id: str | None,
                          assignment_lms_id: str | None) -> list[dict]:
-    """Run all providers concurrently; return ranked candidates
-    (coursework first, then known work, then web)."""
-    cw, known, web = await asyncio.gather(
+    """Run the providers concurrently; return ranked REAL candidates
+    (coursework first, then Crossref scholarly)."""
+    cw, academic = await asyncio.gather(
         find_coursework(email=email, text=text, course_lms_id=course_lms_id,
                         assignment_lms_id=assignment_lms_id),
-        find_known_work(text=text),
-        find_web(text=text),
+        find_academic(text=text),
         return_exceptions=True,
     )
     candidates: list[dict] = []
     if isinstance(cw, dict):
         candidates.append(cw)
-    if isinstance(known, dict):
-        candidates.append(known)
-    if isinstance(web, list):
-        candidates.extend(web)
-    # Priority order: learning resource (1) → scholarly (2) → web (3).
+    if isinstance(academic, list):
+        candidates.extend(academic)
+    # Priority order: learning resource (1) → scholarly (2).
     candidates.sort(key=lambda c: (c.get("tier", 3), -c.get("score", 0)))
     return candidates[:6]
 
 
 async def predict_citation(*, email: str, text: str, course_lms_id: str | None,
                            assignment_lms_id: str | None) -> dict:
-    """Highlight → the model PREDICTS the single best citation and returns it
-    ready to insert.  Gathers candidates (coursework/known/web), then asks the
+    """Passage → the model PICKS the single best real citation and returns it
+    ready to insert.  Gathers candidates (coursework/Crossref), then asks the
     model to pick the one that genuinely supports the passage (or -1 if none
-    is credible).  Returns {chosen, candidates}."""
+    is credible — never forces a citation).  Returns {chosen, candidates}."""
     candidates = await find_citations(
         email=email, text=text, course_lms_id=course_lms_id,
         assignment_lms_id=assignment_lms_id)
@@ -225,20 +224,22 @@ async def predict_citation(*, email: str, text: str, course_lms_id: str | None,
         bits = [f'{i}: [tier {c.get("tier", 3)} · {c.get("tier_label", "web")}] "{c["label"]}"']
         if auth:
             bits.append(f"by {auth}")
+        if s.get("year"):
+            bits.append(f'({s["year"]})')
         if c.get("snippet"):
-            bits.append(f'— excerpt: {c["snippet"][:160]}')
+            bits.append(f'— {c["snippet"][:120]}')
         lines.append(" ".join(bits))
 
     system = (
         "/no_think\n"
-        "You pick the single best source to cite for a highlighted passage of "
-        "a student's paper. Pick the HIGHEST-PRIORITY candidate that genuinely "
-        "supports the passage, by this strict priority:\n"
+        "You pick the single best source to cite for a passage of a student's "
+        "paper. Pick the HIGHEST-PRIORITY candidate that GENUINELY supports the "
+        "passage — the source must actually be about the claim, not merely share "
+        "a keyword. Priority:\n"
         "  tier 1 — a direct learning resource (the student's own course "
         "material): use it whenever it genuinely fits;\n"
-        "  tier 2 — a scholarly source (book, journal article, academic site): "
-        "use only if no tier-1 source fits;\n"
-        "  tier 3 — a general web page: use only as a last resort.\n"
+        "  tier 2 — a scholarly source (real journal article / book): use only "
+        "if no tier-1 source fits.\n"
         "Never jump to a lower-priority tier when a higher one genuinely "
         "supports the passage. If NONE genuinely supports it, choose -1 (do not "
         "force a citation). Output ONLY JSON: "

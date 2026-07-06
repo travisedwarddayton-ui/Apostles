@@ -18,8 +18,13 @@ import io
 import re
 from typing import Iterable
 
+from datetime import date
+
 from docx import Document
+from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Pt
 
 from app.homework.citation_engine import (
@@ -77,13 +82,80 @@ def _block_para(doc, block: dict, *, by_id: dict, style: str):
     _add_runs(p, text)
 
 
+def _today_str() -> str:
+    try:
+        return date.today().strftime("%B %d, %Y").replace(" 0", " ")
+    except Exception:
+        return ""
+
+
+def _enable_line_numbers(section, count_by: int = 1) -> None:
+    """Continuous, REAL Word line numbering on a section (not a visual fake)."""
+    ln = OxmlElement("w:lnNumType")
+    ln.set(qn("w:countBy"), str(count_by))
+    ln.set(qn("w:restart"), "continuous")
+    ln.set(qn("w:distance"), "454")
+    section._sectPr.append(ln)
+
+
+def _title_page(doc, *, title: str, author: str, meta: dict, course: str) -> None:
+    def centered(text: str, *, size: int = 13, bold: bool = False, before: int = 0):
+        for _ in range(before):
+            doc.add_paragraph("")
+        if not text:
+            return
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        r = p.add_run(text)
+        r.font.size = Pt(size)
+        r.bold = bold
+
+    centered(title or "Untitled", size=22, bold=True, before=8)
+    # Only emit fields we genuinely have. Institution/course/date carry the same
+    # sensible defaults the editor shows; instructor stays OFF unless filled in
+    # (never a fabricated "[Instructor]" placeholder in the handed-in file).
+    institution = (meta.get("institution") or "").strip() or "New York University"
+    course_val = (meta.get("course") or "").strip() or (course or "").strip()
+    instructor = (meta.get("instructor") or "").strip()
+    date_val = (meta.get("date") or "").strip() or _today_str()
+    centered(author, before=8)
+    centered(institution)
+    centered(course_val)
+    centered(instructor)
+    centered(date_val, before=2)
+
+
+def _contents_page(doc, blocks: list) -> bool:
+    heads = [b for b in blocks
+             if isinstance(b, dict) and (b.get("type") or "").lower() == "heading"]
+    if not heads:
+        return False
+    doc.add_heading("Contents", level=1)
+    n = 0
+    for b in heads:
+        label = re.sub(r"\[\[cite:[^\]]+\]\]", "", (b.get("text") or "")).strip()
+        if not label:
+            continue
+        p = doc.add_paragraph()
+        if _clean_level(b) >= 3:
+            p.paragraph_format.left_indent = Pt(24)
+            p.add_run(label)
+        else:
+            n += 1
+            p.add_run(f"{n}.  {label}")
+    return True
+
+
 def build_docx(*, title: str, blocks: Iterable[dict],
                sources: Iterable[dict] | None = None,
-               style: str = "mla") -> bytes:
-    """Render blocks into .docx bytes, expanding citations in `style` and
-    appending the bibliography."""
+               style: str = "mla", title_meta: dict | None = None,
+               author: str = "", course: str = "") -> bytes:
+    """Render blocks into .docx bytes as a formatted college paper: a title
+    page, a contents page, the cited body with real Word line numbering, and
+    the bibliography."""
     blocks = list(blocks or [])
     style = (style or "mla").lower()
+    meta = title_meta or {}
     by_id = {s["id"]: normalize_source(s)
              for s in (sources or []) if s and s.get("id")}
 
@@ -92,11 +164,17 @@ def build_docx(*, title: str, blocks: Iterable[dict],
     normal.font.name = "Georgia"
     normal.font.size = Pt(11)
 
-    clean_title = (title or "").strip()
-    if clean_title:
-        heading = doc.add_heading(clean_title, level=0)
-        heading.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    # ── Title page (section 1) ──────────────────────────────────────────
+    _title_page(doc, title=(title or "").strip(), author=author, meta=meta, course=course)
 
+    # ── Contents on its own page (only when there are headings) ─────────
+    if any(isinstance(b, dict) and (b.get("type") or "").lower() == "heading" for b in blocks):
+        doc.add_section(WD_SECTION.NEW_PAGE)
+        _contents_page(doc, blocks)
+
+    # ── Body on its own page, with continuous line numbers ──────────────
+    doc.add_section(WD_SECTION.NEW_PAGE)
+    _enable_line_numbers(doc.sections[-1])
     for block in blocks:
         if isinstance(block, dict):
             _block_para(doc, block, by_id=by_id, style=style)

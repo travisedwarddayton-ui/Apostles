@@ -1235,6 +1235,38 @@ async def elaborate_selection(doc_id: str, body: ElaborateRequest, request: Requ
     return {"ok": True, "applied": _load_doc(email, doc_id)}
 
 
+@router.post("/homework/doc/{doc_id}/autocite")
+async def autocite_document(doc_id: str, request: Request):
+    """Whole-document citation pass: scan the entire paper for claims that need
+    support, attach REAL, verified citations (coursework + Crossref) to each,
+    and report the claims that couldn't be genuinely supported. Idempotent —
+    re-running only cites newly-added, still-uncited claims. Returns the reloaded
+    doc plus a report so the client re-renders and can show what changed."""
+    email = _student_email(request)
+    doc = _load_doc(email, doc_id)
+    if not doc:
+        raise HTTPException(404, "Document not found")
+
+    from app.homework.autocite_graph import run_autocite
+    from app.qwen import QwenError
+    try:
+        result = await run_autocite(email=email, doc=doc)
+    except QwenError as e:
+        raise HTTPException(503, f"Model unavailable: {e}")
+
+    report = result.get("report") or {}
+    # Only touch the DB if the pass actually added a citation (keep it a no-op
+    # otherwise — no empty version churn).
+    if report.get("cited"):
+        get_student_graph(email).query(
+            "MATCH (d:HomeworkDoc {doc_id: $id, student_email: $e}) "
+            "SET d.blocks_json = $b, d.sources_json = $s, d.updated_at = $now",
+            {"e": email, "id": doc_id,
+             "b": json.dumps(result["blocks"]),
+             "s": json.dumps(result["sources"]), "now": _now()})
+    return {"ok": True, "report": report, "applied": _load_doc(email, doc_id)}
+
+
 class RewriteRequest(BaseModel):
     text: str
     mode: str   # summarize | concise
@@ -1290,9 +1322,14 @@ async def export_docx(doc_id: str, request: Request):
     if not doc:
         raise HTTPException(404, "Document not found")
 
+    nm = first_dict(get_student_graph(email).query(
+        "MATCH (s:Student {email: $e}) RETURN s.name AS name", {"e": email}))
+    author = ((nm or {}).get("name") or email.split("@")[0]).strip()
     data = build_docx(title=doc["title"], blocks=doc["blocks"],
                       sources=doc.get("sources") or [],
-                      style=doc.get("citation_style") or "mla")
+                      style=doc.get("citation_style") or "mla",
+                      title_meta=doc.get("title_meta") or {},
+                      author=author, course=doc.get("course_title") or "")
     safe = "".join(ch for ch in (doc["title"] or "document")
                    if ch.isalnum() or ch in " -_").strip() or "document"
     headers = {
