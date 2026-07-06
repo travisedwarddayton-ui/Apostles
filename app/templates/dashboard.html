@@ -4,39 +4,39 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Apostles</title>
-<meta name="theme-color" content="#57068C">
+<meta name="theme-color" content="#2E3A66">
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate, max-age=0">
 <meta http-equiv="Pragma" content="no-cache">
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20fill%3D%22%2357068C%22/%3E%3Ctext%20x%3D%2216%22%20y%3D%2222%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20font-weight%3D%22900%22%20fill%3D%22%23fff%22%3ED%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20fill%3D%22%232E3A66%22/%3E%3Ctext%20x%3D%2216%22%20y%3D%2222%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20font-weight%3D%22900%22%20fill%3D%22%23fff%22%3EA%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800;900&family=Frank+Ruhl+Libre:wght@300;400;500;700;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root{
-    /* NYU LIGHT (default) — NYU brand-aligned: white + NYU greys + NYU Violet */
-    --bg: #fafaf9;
-    --bg-2: #f2f2f2;             /* NYU Light Grey */
+    /* APOSTLES LIGHT (default) — warm paper, ink navy, liturgical gold */
+    --bg: #FBF8F1;               /* Apostles warm paper */
+    --bg-2: #F2EDE1;
     --panel: #ffffff;
-    --panel-2: #f7f7f5;
-    --line: #d6d6d6;             /* NYU Medium Grey 3 */
-    --line-2: #b8b8b8;           /* NYU Medium Grey 2 */
-    --fg: #111111;
-    --fg-dim: #404040;           /* NYU Dark Grey */
-    --muted: #6d6d6d;            /* NYU Medium Grey 1 */
-    --muted-2: #919191;
-    --accent: #57068C;           /* NYU Violet · PMS 2597 */
+    --panel-2: #F8F5EC;
+    --line: #E2DCCB;
+    --line-2: #C8C0AB;
+    --fg: #23253A;               /* ink navy-black */
+    --fg-dim: #45475E;
+    --muted: #6E7085;
+    --muted-2: #92939F;
+    --accent: #8C6D24;           /* liturgical gold (deep, AA on white) */
     --accent-ink: #ffffff;
-    --accent-dim: rgba(87, 6, 140, 0.22);
-    --accent-tint: rgba(87, 6, 140, 0.06);
+    --accent-dim: rgba(140, 109, 36, 0.25);
+    --accent-tint: rgba(140, 109, 36, 0.07);
     --red: #c12d1c;
     --red-dim: rgba(193, 45, 28, 0.12);
     --amber: #b38422;
-    --ultra: #8900e1;            /* NYU Ultra Violet */
-    --violet-tint: #eee6f3;      /* NYU 10% Violet */
-    --deep-violet: #330662;      /* NYU PMS 2685 / Deep Violet */
-    --nyu-yellow: #f4ec51;       /* NYU signature yellow */
-    --gold: #b08a3e;
-    --vignette: rgba(250,250,249,0.4);
+    --ultra: #2E3A66;            /* deep ink navy — secondary brand hue */
+    --violet-tint: #EFEAD9;      /* 10% gold tint */
+    --deep-violet: #2E3A66;      /* deep navy (var name kept for compat) */
+    --nyu-yellow: #E5CF7A;       /* muted gold highlight (var name kept) */
+    --gold: #A07C2C;
+    --vignette: rgba(251,248,241,0.4);
     --noise-opacity: 0.10;
     --grain-stripe: rgba(0,0,0,0.012);
 
@@ -49,32 +49,31 @@
     --serif:   "Frank Ruhl Libre", "Source Serif 4", Georgia, serif;
     --mono:    "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   }
-  /* NYU DARK — deep aubergine ground, cream foreground, lighter violet accent */
+  /* APOSTLES DARK — deep ink-navy ground, parchment foreground, gold accent */
   [data-theme="dark"]{
-    /* NYU DARK — deep violet ground (NYU's "deep violet" backgrounds in marketing) */
-    --bg: #160a26;
-    --bg-2: #21103a;
-    --panel: #2a164a;
-    --panel-2: #34205a;
-    --line: #432b70;
-    --line-2: #5a3d8e;
-    --fg: #f5f0fa;
-    --fg-dim: #ddd5e8;
-    --muted: #ab9fc0;
-    --muted-2: #7e7090;
-    --accent: #c69cf0;           /* lighter violet for dark, Ultra-flavored */
-    --accent-ink: #160a26;
-    --accent-dim: rgba(198, 156, 240, 0.25);
-    --accent-tint: rgba(198, 156, 240, 0.10);
+    --bg: #12141F;               /* deep ink-navy ground */
+    --bg-2: #191C2C;
+    --panel: #20233A;
+    --panel-2: #282C46;
+    --line: #363A57;
+    --line-2: #4A4F70;
+    --fg: #F0EDE3;               /* warm parchment foreground */
+    --fg-dim: #DCD9CC;
+    --muted: #A5A4B2;
+    --muted-2: #787889;
+    --accent: #CBA45A;           /* lighter liturgical gold for dark ground */
+    --accent-ink: #12141F;
+    --accent-dim: rgba(203, 164, 90, 0.25);
+    --accent-tint: rgba(203, 164, 90, 0.10);
     --red: #ec8a7c;
     --red-dim: rgba(236, 138, 124, 0.14);
     --amber: #e8c374;
-    --ultra: #b14df4;
-    --violet-tint: #2a1442;
-    --deep-violet: #5f3da3;
-    --nyu-yellow: #f4ec51;
+    --ultra: #9FAEDC;            /* light ink navy */
+    --violet-tint: #262A42;
+    --deep-violet: #8FA0D6;
+    --nyu-yellow: #E5CF7A;
     --gold: #d4b06a;
-    --vignette: rgba(22,10,38,0.8);
+    --vignette: rgba(18,20,31,0.8);
     --noise-opacity: 0.22;
     --grain-stripe: rgba(255,255,255,0.012);
   }
@@ -2434,7 +2433,7 @@
     font-size: 9.5px;
     font-weight: 600;
     margin: 22px 0 8px;
-    color: #57068C;
+    color: var(--accent);
     text-transform: uppercase;
     letter-spacing: 0.14em;
     border-bottom: 1px solid #d6cfb8;
@@ -2484,7 +2483,7 @@
     position: absolute;
     left: -14px;
     width: 24px; height: 24px;
-    background: #57068C;
+    background: var(--accent);
     color: #faf7ed;
     font-family: var(--mono);
     font-size: 10px;
@@ -2859,7 +2858,7 @@
   .pdf-page h1{ font-family: var(--body); font-weight: 700; font-size: 24px; letter-spacing: -0.005em; color: #18120b; }
   .pdf-page .pdf-subtitle{ font-family: var(--serif); font-style: italic; color: #6d6d6d; }
   .pdf-page h2{
-    font-family: var(--body); font-weight: 700; color: #57068C;
+    font-family: var(--body); font-weight: 700; color: var(--accent);
     font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
     border-bottom: 1px solid #d6d6d6;
   }
@@ -4495,7 +4494,7 @@
         <div class="engage">
           <div class="engage-glyph">&#9671;</div>
           <div class="engage-meta">
-            <div class="engage-name">Barnabas<span class="engage-status">&#9656; today's brief</span></div>
+            <div class="engage-name">apostles<span class="engage-status">&#9656; today's brief</span></div>
             <div class="engage-action" id="today-engage-action"></div>
           </div>
         </div>
@@ -4769,7 +4768,7 @@
                 <div class="hwc-body" id="hwd-chat-body"></div>
                 <form class="hwc-input" id="hwd-chat-form">
                   <input id="hwd-chat-input" type="text" autocomplete="off"
-                         placeholder="tell Barnabas what to write — grounded in your coursework" />
+                         placeholder="tell Apostles what to write — grounded in your coursework" />
                   <button type="submit" class="hwc-send">Send</button>
                 </form>
               </div>
@@ -4815,7 +4814,7 @@
               <div class="hwd-page" id="hwd-page">
                 <div class="hwd-framework" id="hwd-framework" hidden></div>
                 <div class="hwd-title" id="hwd-title" contenteditable="true" spellcheck="false" data-placeholder="Untitled document"></div>
-                <div class="hwd-doc" id="hwd-doc" contenteditable="true" spellcheck="true" data-placeholder="Start a conversation on the left — Barnabas will draft here, grounded in your coursework."></div>
+                <div class="hwd-doc" id="hwd-doc" contenteditable="true" spellcheck="true" data-placeholder="Start a conversation on the left — Apostles will draft here, grounded in your coursework."></div>
                 <div class="hwd-biblio" id="hwd-biblio" hidden></div>
               </div>
             </div>
@@ -7209,7 +7208,7 @@
     if (!body) return;
     body.innerHTML = (chat || []).map(m => {
       if (m.role === 'user') return hwMsg('user', 'you', esc(m.content || ''));
-      const who = m.ops_summary ? `Barnabas · ${m.ops_summary}` : 'Barnabas';
+      const who = m.ops_summary ? `Apostles · ${m.ops_summary}` : 'Apostles';
       return hwMsg('dio', who, renderAgentMarkdown(m.content || ''));
     }).join('');
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
@@ -7245,8 +7244,8 @@
       `<button type="button" class="init-qr">${esc(q)}</button>`).join('');
     const inner = renderAgentMarkdown(d.message)
       + ((go || qr) ? `<div class="init-qr-row">${go}${qr}</div>` : '');
-    if (hasFramework) body.insertAdjacentHTML('beforeend', hwMsg('dio', 'Barnabas', inner));
-    else body.innerHTML = hwMsg('dio', 'Barnabas', inner);
+    if (hasFramework) body.insertAdjacentHTML('beforeend', hwMsg('dio', 'Apostles', inner));
+    else body.innerHTML = hwMsg('dio', 'Apostles', inner);
     body.querySelectorAll('.init-qr').forEach(btn => {
       btn.addEventListener('click', () => {
         const row = btn.closest('.init-qr-row'); if (row) row.remove();
@@ -7357,7 +7356,7 @@
     const docId = window.dio.hw.docId;
     const text = window.dio.hw.selText || '';
     if (!docId || !text) return;
-    hwCiteToast('Barnabas is elaborating…', 'pending');
+    hwCiteToast('Apostles is elaborating…', 'pending');
     try {
       const r = await fetch('/api/homework/doc/' + encodeURIComponent(docId) + '/elaborate', {
         method: 'POST', credentials: 'same-origin',
@@ -7427,7 +7426,7 @@
     body.insertAdjacentHTML('beforeend', hwMsg('user', 'you', esc(displayText || question)));
     const pendingId = 'hwd-pending-' + Date.now();
     body.insertAdjacentHTML('beforeend',
-      hwMsg('dio', 'Barnabas', '<span class="blink">…</span>', pendingId));
+      hwMsg('dio', 'Apostles', '<span class="blink">…</span>', pendingId));
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
 
     try {
@@ -7441,7 +7440,7 @@
       const d = await r.json();
       // The document does NOT change on a chat turn — we only converse.
       const pending = body.querySelector('#' + pendingId);
-      if (pending) pending.outerHTML = hwMsg('dio', 'Barnabas', renderAgentMarkdown(d.reply || ''));
+      if (pending) pending.outerHTML = hwMsg('dio', 'Apostles', renderAgentMarkdown(d.reply || ''));
       // New prose → offer a reviewable commit card. Structural/metadata
       // changes (title/style/sections) were applied immediately on the
       // server → re-render the document live.
@@ -7449,7 +7448,7 @@
       else if (d.applied){ hwRenderDoc(d.applied, {flash: true}); }
     } catch (err){
       const pending = body.querySelector('#' + pendingId);
-      if (pending) pending.outerHTML = hwMsg('dio', 'Barnabas',
+      if (pending) pending.outerHTML = hwMsg('dio', 'Apostles',
         `<span style="color:var(--red);">${esc(err.message||err)}</span>`);
     }
     requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
@@ -7724,11 +7723,11 @@
         window.dio.hw.selText = text;
         ctx.innerHTML = `
           <div class="ctx-item" data-act="cite">&#10024; Cite this selection
-            <span class="ctx-dim">Barnabas predicts the source</span></div>
+            <span class="ctx-dim">Apostles predicts the source</span></div>
           <div class="ctx-item" data-act="explain">&#128172; Explain this
-            <span class="ctx-dim">Barnabas explains it in the chat</span></div>
+            <span class="ctx-dim">Apostles explains it in the chat</span></div>
           <div class="ctx-item" data-act="elaborate">&#9998; Elaborate / expand
-            <span class="ctx-dim">Barnabas expands it in place</span></div>
+            <span class="ctx-dim">Apostles expands it in place</span></div>
           <div class="ctx-item" data-act="summarize">&#128220; Summarize
             <span class="ctx-dim">replace with a short summary</span></div>
           <div class="ctx-item" data-act="concise">&#9986; Make concise
@@ -7858,11 +7857,11 @@
           <span>${esc(label)}</span>
           <span class="cs-x" data-del="${esc(s.id)}" title="remove">&times;</span>
         </div>`;
-      }).join('') : `<div class="hwd-cite-empty">No sources yet. Add one below, or let Barnabas cite as it writes.</div>`;
+      }).join('') : `<div class="hwd-cite-empty">No sources yet. Add one below, or let Apostles cite as it writes.</div>`;
       const sel = window.dio.hw.selText || '';
       const findHtml = sel ? `
         <div class="cp-h">cite your selection</div>
-        <div class="hwd-cite-find" id="hwd-find-sources">&#10024; cite &ldquo;${esc(sel.slice(0, 36))}${sel.length > 36 ? '…' : ''}&rdquo; &mdash; Barnabas predicts the source</div>
+        <div class="hwd-cite-find" id="hwd-find-sources">&#10024; cite &ldquo;${esc(sel.slice(0, 36))}${sel.length > 36 ? '…' : ''}&rdquo; &mdash; Apostles predicts the source</div>
         <div id="hwd-cite-cands"></div>` : '';
       pop.innerHTML = `
         ${findHtml}
@@ -8028,7 +8027,7 @@
   async function hwCiteSelectionToast(){
     const text = window.dio.hw.selText || '';
     if (!text) return;
-    hwCiteToast('Barnabas is predicting a citation…', 'pending');
+    hwCiteToast('Apostles is predicting a citation…', 'pending');
     try {
       const d = await hwRunCitePrediction(text);
       if (d && d._inserted){
@@ -8044,7 +8043,7 @@
     const text = window.dio.hw.selText || '';
     const host = document.getElementById('hwd-cite-cands');
     if (!text || !host) return;
-    host.innerHTML = '<div class="hwd-cite-empty">Barnabas is predicting the best citation…</div>';
+    host.innerHTML = '<div class="hwd-cite-empty">Apostles is predicting the best citation…</div>';
     try {
       const d = await hwRunCitePrediction(text);
       if (d && d._inserted){
@@ -8061,7 +8060,7 @@
         host.innerHTML = '<div class="hwd-cite-empty">No credible source found — add one manually below.</div>';
         return;
       }
-      host.innerHTML = '<div class="hwd-cite-empty">Barnabas wasn’t sure — pick a source:</div>'
+      host.innerHTML = '<div class="hwd-cite-empty">Apostles wasn’t sure — pick a source:</div>'
         + cands.map((c, i) => {
             window.dio.hw.candCache[i] = c;
             return `<div class="hwd-cite-cand" data-cand="${i}">

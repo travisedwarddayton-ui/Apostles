@@ -1,5 +1,5 @@
-/* Dio Platform — Atrium Light
-   Udacity-pattern light theme: white surfaces, deep navy text, blue
+/* Apostles — Atrium Light
+   Warm-paper light theme: white surfaces, ink-navy text, liturgical-gold
    primary accent, soft pastel statuses.  Cards lift on hover.  Subtle
    shadows, never glossy. */
 
@@ -12,7 +12,7 @@
     /* — Page surfaces — soft off-white page, all card surfaces (including
        inner sub-cards) stay pure white.  Differentiation comes from
        borders + shadows, not from grey tints stacked inside cards. — */
-    --bg-base:       #F4F5F8;
+    --bg-base:       #F7F4EB;
     --bg-base-grad:  none;
     --bg-panel:      #FFFFFF;
     --bg-elevated:   #FFFFFF;
@@ -32,29 +32,29 @@
     --border:        var(--border-mid);
 
     /* — Text — deep navy primary, falling off in steps. — */
-    --text-primary:   #11215A;
+    --text-primary:   #2A2C42;
     --text-secondary: #4B5563;
     --text-tertiary:  #6B7280;
     --text-muted:     #9CA3AF;
     --text-faint:     #C5C9D2;
     --text-on-dark:   #FFFFFF;
 
-    /* — Brand accent — Udacity-blue. — */
-    --accent:         #175CFF;
-    --accent-hover:   #0A41EB;
-    --accent-strong:  #0033C9;
-    --accent-faint:   rgba(23, 92, 255, 0.06);
-    --accent-soft:    rgba(23, 92, 255, 0.14);
-    --accent-mid:     rgba(23, 92, 255, 0.28);
-    --accent-strong-bg: rgba(23, 92, 255, 0.55);
-    --accent-glow:    rgba(23, 92, 255, 0.35);
-    --accent-grad:    linear-gradient(145deg, #175CFF 0%, #0A41EB 100%);
-    --accent-grad-hover: linear-gradient(145deg, #0A41EB 0%, #002CB0 100%);
+    /* — Brand accent — liturgical gold. — */
+    --accent:         #8C6D24;
+    --accent-hover:   #75591C;
+    --accent-strong:  #5E4715;
+    --accent-faint:   rgba(140, 109, 36, 0.06);
+    --accent-soft:    rgba(140, 109, 36, 0.14);
+    --accent-mid:     rgba(140, 109, 36, 0.28);
+    --accent-strong-bg: rgba(140, 109, 36, 0.55);
+    --accent-glow:    rgba(140, 109, 36, 0.35);
+    --accent-grad:    linear-gradient(145deg, #A07C2C 0%, #75591C 100%);
+    --accent-grad-hover: linear-gradient(145deg, #75591C 0%, #5E4715 100%);
 
-    /* — Supplementary purple (matches Udacity secondary). — */
-    --purple:         #9759FA;
-    --purple-soft:    rgba(151, 89, 250, 0.10);
-    --purple-mid:     rgba(151, 89, 250, 0.22);
+    /* — Supplementary ink navy (secondary brand hue). — */
+    --purple:         #2E3A66;
+    --purple-soft:    rgba(46, 58, 102, 0.10);
+    --purple-mid:     rgba(46, 58, 102, 0.22);
 
     /* — Status semantics (Udacity-tuned for light bg). — */
     --positive:       #16A34A;
@@ -69,7 +69,7 @@
     --info:           #2563EB;
 
     /* — Course color fallback. — */
-    --course-fallback: #175CFF;
+    --course-fallback: #2E3A66;
 
     /* — Geometry — Udacity uses 12px corners. — */
     --radius-sm:    0.5rem;
@@ -7954,7 +7954,7 @@ button:focus-visible {
     --accent-grad:    linear-gradient(145deg, #6c5ce7 0%, #5849c4 100%);
     --accent-grad-hover: linear-gradient(145deg, #5849c4 0%, #3a2f7e 100%);
 
-    --purple:         #9759FA;
+    --purple:         #8FA0D6;
     --positive:       #34d399;
     --warning:        #fbbf24;
     --risk:           #f87171;

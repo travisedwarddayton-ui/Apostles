@@ -1,4 +1,11 @@
 services:
+  # This box has no vllm/GPU — bridge host :8000 to local Ollama (127.0.0.1:11434)
+  # so the containers' QWEN_URL (http://172.1x.0.1:8000/v1) keeps working.
+  ollama-proxy:
+    image: alpine/socat
+    network_mode: host
+    command: TCP-LISTEN:8000,fork,reuseaddr TCP:127.0.0.1:11434
+    restart: unless-stopped
   redis:
     ports: !reset []
   mongodb:
@@ -9,7 +16,7 @@ services:
       mongodb:
         condition: service_started
     environment:
-      QWEN_MODEL: qwen3-30b
+      QWEN_MODEL: qwen2.5-coder:7b  # only model available in local Ollama
       VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
       DIO_EMBED_MODEL: voyage-3-large
       DIO_EMBED_DIM: '2048'
@@ -18,7 +25,12 @@ services:
     depends_on:
       mongodb:
         condition: service_started
+    environment:
+      QWEN_MODEL: qwen2.5-coder:7b
   agents:
+    # host 3100 is held by cao-agent-platform on this box
+    ports: !override
+    - 3101:3100
     depends_on:
       mongodb:
         condition: service_started
