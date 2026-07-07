@@ -272,6 +272,65 @@ async def index(request: Request):
     return templates.TemplateResponse("login.html", {"request": request})
 
 
+@app.get("/course/{offering_id}", response_class=HTMLResponse)
+async def course_page(offering_id: str, request: Request):
+    """Course details in the editorial theme — course header + downloaded materials."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    from app.populi.materials import read_course, read_course_files
+    course = read_course(email, offering_id)
+    if not course:
+        return RedirectResponse("/dashboard")
+    files = read_course_files(email, offering_id)
+    student = {
+        "email": email,
+        "name": email.split("@")[0],
+        "domain": email.split("@")[1] if "@" in email else "",
+    }
+    resp = templates.TemplateResponse(
+        "course.html",
+        {"request": request, "student": student, "course": course,
+         "files": files, "offering_id": offering_id},
+    )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/material/{file_id}", response_class=HTMLResponse)
+async def material_page(file_id: str, request: Request):
+    """Two-pane document workspace: grounded chat (left) + the document (right).
+
+    Opens in its own window from a course's materials list. The chat is
+    grounded strictly on this one document's 4096-d chunks."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    graph = get_student_graph(email)
+    res = graph.query(
+        """
+        MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse)
+              -[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid})
+        RETURN r.name, r.content_type, c.lms_id, c.code, c.title,
+               coalesce(r.chunk_count,0), coalesce(r.embed_status,'none')
+        """, {"email": email, "fid": file_id})
+    if not res.result_set:
+        return RedirectResponse("/dashboard")
+    name, ctype, off, code, title, chunks, estatus = res.result_set[0]
+    ctype = ctype or ""
+    doc = {"file_id": file_id, "name": name, "content_type": ctype,
+           "is_pdf": ("pdf" in ctype.lower() or (name or "").lower().endswith(".pdf")),
+           "offering_id": off, "course_code": code, "course_title": title,
+           "chunk_count": chunks, "embed_status": estatus}
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else ""}
+    resp = templates.TemplateResponse(
+        "material.html",
+        {"request": request, "student": student, "doc": doc})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.get("/dashboard", response_class=HTMLResponse)
 async def dashboard(request: Request):
     email = request.session.get("student_email")

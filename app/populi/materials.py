@@ -1,0 +1,181 @@
+"""Populi course-materials orchestration: run the files LangGraph and read back
+what it stored (for the course-details page + in-app file serving).
+
+In-app only: materials are served from GridFS through the app (see open_material)
+— never linked out to Populi. Keeps the semantic layer self-contained.
+"""
+from __future__ import annotations
+
+import logging
+
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorGridFSBucket
+
+from app.mongo_driver import get_db
+from app.neo4j_driver import get_student_graph
+from app.populi.get_course_files_graph import run_populi_course_files
+from app.populi.ingest import _portal_url, _resolve_credentials
+
+logger = logging.getLogger(__name__)
+
+
+async def ingest_course_files(email: str, offering_id: str,
+                              username: str | None = None, password: str | None = None) -> dict:
+    user, pwd = _resolve_credentials(email, username, password)
+    if not user or not pwd:
+        return {"status": "no_credentials", "stored": [], "files": [],
+                "error": "No Populi credentials available for background sync."}
+    result = await run_populi_course_files(
+        student_email=email, offering_id=offering_id,
+        portal_url=_portal_url(email), username=user, password=pwd,
+    )
+    logger.info("[populi materials] %s offering %s → %d stored",
+                email, offering_id, len(result.get("stored") or []))
+    return result
+
+
+def read_course(email: str, offering_id: str) -> dict | None:
+    graph = get_student_graph(email)
+    try:
+        rows = graph.query(
+            """
+            MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id: $off})
+            RETURN c.lms_id AS lms_id, c.code AS code, c.title AS title,
+                   c.instructor AS instructor, c.term_start AS term_start,
+                   c.term_end AS term_end, c.status AS status,
+                   c.progress AS progress, c.url AS url
+            """,
+            {"email": email, "off": offering_id},
+        )
+    except Exception as e:
+        logger.debug("read_course failed: %s", e)
+        return None
+    if not rows.result_set:
+        return None
+    return dict(zip([h[1] for h in rows.header], rows.result_set[0]))
+
+
+def read_course_files(email: str, offering_id: str) -> list[dict]:
+    graph = get_student_graph(email)
+    try:
+        rows = graph.query(
+            """
+            MATCH (c:LMSCourse {lms_id: $off})-[:HAS_RESOURCE]->(r:LMSResource)
+            RETURN r.lms_id AS file_id, r.name AS name, r.kind AS kind, r.size AS size,
+                   r.content_type AS content_type, r.bytes AS bytes,
+                   r.mongo_id AS mongo_id, r.lesson_id AS lesson_id
+            ORDER BY r.name
+            """,
+            {"off": offering_id},
+        )
+    except Exception as e:
+        logger.debug("read_course_files failed: %s", e)
+        return []
+    return [dict(zip([h[1] for h in rows.header], r)) for r in rows.result_set]
+
+
+async def open_material(email: str, file_id: str) -> tuple[bytes, str, str] | None:
+    """Return (bytes, filename, content_type) for a stored material, or None.
+    Anchored at the Student root (belt) + per-student graph (suspenders) so
+    one student can never read another's material."""
+    graph = get_student_graph(email)
+    rows = graph.query(
+        """
+        MATCH (s:Student {email: $email})-[:ENROLLED_IN]->(:LMSCourse)
+              -[:HAS_RESOURCE]->(r:LMSResource {lms_id: $fid})
+        RETURN r.mongo_id, r.name, r.content_type
+        """,
+        {"email": email, "fid": file_id},
+    )
+    if not rows.result_set or not rows.result_set[0][0]:
+        return None
+    mongo_id, name, ctype = rows.result_set[0]
+    bucket = AsyncIOMotorGridFSBucket(get_db(), bucket_name="populi_materials")
+    stream = await bucket.open_download_stream(ObjectId(mongo_id))
+    data = await stream.read()
+    return data, name or f"file-{file_id}", ctype or "application/octet-stream"
+
+
+# ── document display rendering (viewer right-pane) ──────────────────────────
+import re as _re
+from html import escape as _esc
+from io import BytesIO as _BytesIO
+
+
+def _doc_to_html_paragraphs(text: str) -> str:
+    """Wrap plain text (e.g. antiword .doc output) into paragraphs, keeping
+    intra-paragraph line breaks. Escaped — safe to inject."""
+    text = (text or "").replace("\r\n", "\n").strip()
+    if not text:
+        return ""
+    blocks = _re.split(r"\n\s*\n", text)
+    out = []
+    for b in blocks:
+        b = b.strip("\n")
+        if b.strip():
+            out.append("<p>" + _esc(b).replace("\n", "<br>") + "</p>")
+    return "\n".join(out)
+
+
+def _sanitize_html(html: str) -> str:
+    """Defensive strip of scripts/handlers from converter output (mammoth emits
+    only semantic HTML, but never trust markup we inject verbatim)."""
+    html = _re.sub(r"(?is)<script.*?</script>", "", html or "")
+    html = _re.sub(r"(?is)<style.*?</style>", "", html)
+    html = _re.sub(r'(?i)\son\w+\s*=\s*"[^"]*"', "", html)
+    html = _re.sub(r"(?i)\son\w+\s*=\s*'[^']*'", "", html)
+    return html
+
+
+async def render_document(email: str, file_id: str) -> dict | None:
+    """Render a material for readable in-app display, from the ORIGINAL bytes
+    (not the normalized chunks). Returns:
+      {mode:'pdf'}                      → right pane iframes /api/populi/file/{id}
+      {mode:'html', html, name}         → docx (mammoth) / doc (antiword)
+      {mode:'text', text, name}         → plain text / fallback
+    or None if the material isn't found."""
+    got = await open_material(email, file_id)
+    if not got:
+        return None
+    data, name, ctype = got
+    low = (name or "").lower()
+    ctype = (ctype or "").lower()
+
+    if "pdf" in ctype or low.endswith(".pdf") or data[:5] == b"%PDF-":
+        return {"mode": "pdf", "name": name}
+
+    # .docx → semantic HTML (headings, lists, bold, tables, inline images)
+    if low.endswith(".docx") or "openxmlformats" in ctype:
+        try:
+            import mammoth
+            res = mammoth.convert_to_html(_BytesIO(data))
+            html = _sanitize_html(res.value or "")
+            if html.strip():
+                return {"mode": "html", "html": html, "name": name}
+        except Exception as e:
+            logger.warning("[materials] mammoth render failed for %s: %s", name, e)
+
+    # old-binary .doc → antiword text → paragraphs
+    if low.endswith(".doc") or ctype == "application/msword":
+        try:
+            from app.populi.embed_materials import _extract_doc
+            txt = _extract_doc(data)
+            html = _doc_to_html_paragraphs(txt)
+            if html:
+                return {"mode": "html", "html": html, "name": name}
+        except Exception as e:
+            logger.warning("[materials] .doc render failed for %s: %s", name, e)
+
+    # text-ish
+    if low.endswith((".txt", ".md", ".csv")) or ctype.startswith("text/"):
+        return {"mode": "text", "text": data.decode("utf-8", "ignore"), "name": name}
+
+    # last resort: reconstruct from chunks (whatever we could extract)
+    text = "\n\n".join(t for t in
+                       (r[0] for r in get_student_graph(email).query(
+                           """
+                           MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)
+                                 -[:HAS_RESOURCE]->(:LMSResource {lms_id:$fid})-[:HAS_CHUNK]->(k:LMSChunk)
+                           RETURN k.text ORDER BY k.idx ASC
+                           """, {"email": email, "fid": file_id}).result_set) if t)
+    return {"mode": "text", "text": text, "name": name}

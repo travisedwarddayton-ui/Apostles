@@ -12,7 +12,7 @@
     /* — Page surfaces — soft off-white page, all card surfaces (including
        inner sub-cards) stay pure white.  Differentiation comes from
        borders + shadows, not from grey tints stacked inside cards. — */
-    --bg-base:       #F7F4EB;
+    --bg-base:       #FBFAF6;   /* warm paper canvas */
     --bg-base-grad:  none;
     --bg-panel:      #FFFFFF;
     --bg-elevated:   #FFFFFF;
@@ -20,56 +20,60 @@
     --bg-overlay:    rgba(11, 11, 11, 0.45);
 
     /* — Translucent overlay layers (still useful for hover states) — */
-    --surface-1:     rgba(11, 33, 90, 0.025);
-    --surface-2:     rgba(11, 33, 90, 0.045);
-    --surface-3:     rgba(11, 33, 90, 0.06);
-    --surface-4:     rgba(11, 33, 90, 0.10);
+    --surface-1:     rgba(40, 60, 122, 0.025);
+    --surface-2:     rgba(40, 60, 122, 0.045);
+    --surface-3:     rgba(40, 60, 122, 0.06);
+    --surface-4:     rgba(40, 60, 122, 0.10);
 
-    /* — Borders — soft greys — */
-    --border-subtle: #EEF0F4;
-    --border-mid:    #E2E5EB;
-    --border-strong: #D1D5DB;
+    /* — Borders — warm hairline rules — */
+    --border-subtle: #F1EFE7;
+    --border-mid:    #E7E4DA;
+    --border-strong: #D8D4C7;
     --border:        var(--border-mid);
 
-    /* — Text — deep navy primary, falling off in steps. — */
-    --text-primary:   #2A2C42;
-    --text-secondary: #4B5563;
-    --text-tertiary:  #6B7280;
-    --text-muted:     #9CA3AF;
-    --text-faint:     #C5C9D2;
+    /* — Text — ink black primary, falling off in steps. — */
+    --text-primary:   #16181D;
+    --text-secondary: #3C4049;
+    --text-tertiary:  #7C808C;
+    --text-muted:     #A2A5AE;
+    --text-faint:     #C7C9CE;
     --text-on-dark:   #FFFFFF;
 
-    /* — Brand accent — liturgical gold. — */
-    --accent:         #8C6D24;
-    --accent-hover:   #75591C;
-    --accent-strong:  #5E4715;
-    --accent-faint:   rgba(140, 109, 36, 0.06);
-    --accent-soft:    rgba(140, 109, 36, 0.14);
-    --accent-mid:     rgba(140, 109, 36, 0.28);
-    --accent-strong-bg: rgba(140, 109, 36, 0.55);
-    --accent-glow:    rgba(140, 109, 36, 0.35);
-    --accent-grad:    linear-gradient(145deg, #A07C2C 0%, #75591C 100%);
-    --accent-grad-hover: linear-gradient(145deg, #75591C 0%, #5E4715 100%);
+    /* — Brand accent — fountain-pen blue (primary action). — */
+    --accent:         #283C7A;
+    --accent-hover:   #1C2C5E;
+    --accent-strong:  #14224A;
+    --accent-faint:   rgba(40, 60, 122, 0.06);
+    --accent-soft:    rgba(40, 60, 122, 0.14);
+    --accent-mid:     rgba(40, 60, 122, 0.28);
+    --accent-strong-bg: rgba(40, 60, 122, 0.55);
+    --accent-glow:    rgba(40, 60, 122, 0.35);
+    --accent-grad:    linear-gradient(145deg, #2E4488 0%, #1C2C5E 100%);
+    --accent-grad-hover: linear-gradient(145deg, #1C2C5E 0%, #14224A 100%);
 
-    /* — Supplementary ink navy (secondary brand hue). — */
-    --purple:         #2E3A66;
-    --purple-soft:    rgba(46, 58, 102, 0.10);
-    --purple-mid:     rgba(46, 58, 102, 0.22);
+    /* — Signature highlighter — citron. — */
+    --marker:         #D8F23A;
+    --marker-ink:     #2B3000;
 
-    /* — Status semantics (Udacity-tuned for light bg). — */
-    --positive:       #16A34A;
-    --positive-soft:  rgba(22, 163, 74, 0.10);
-    --positive-mid:   rgba(22, 163, 74, 0.22);
-    --warning:        #F59E0B;
-    --warning-soft:   rgba(245, 158, 11, 0.10);
-    --warning-mid:    rgba(245, 158, 11, 0.22);
-    --risk:           #DC2626;
-    --risk-soft:      rgba(220, 38, 38, 0.10);
-    --risk-mid:       rgba(220, 38, 38, 0.22);
-    --info:           #2563EB;
+    /* — Supplementary inkblue (secondary brand hue). — */
+    --purple:         #283C7A;
+    --purple-soft:    rgba(40, 60, 122, 0.10);
+    --purple-mid:     rgba(40, 60, 122, 0.22);
+
+    /* — Status semantics — stamp red / ink green / brass. — */
+    --positive:       #3F7A4E;
+    --positive-soft:  rgba(63, 122, 78, 0.10);
+    --positive-mid:   rgba(63, 122, 78, 0.22);
+    --warning:        #A8791C;
+    --warning-soft:   rgba(168, 121, 28, 0.10);
+    --warning-mid:    rgba(168, 121, 28, 0.22);
+    --risk:           #C0412B;
+    --risk-soft:      rgba(192, 65, 43, 0.10);
+    --risk-mid:       rgba(192, 65, 43, 0.22);
+    --info:           #283C7A;
 
     /* — Course color fallback. — */
-    --course-fallback: #2E3A66;
+    --course-fallback: #283C7A;
 
     /* — Geometry — Udacity uses 12px corners. — */
     --radius-sm:    0.5rem;
@@ -94,9 +98,9 @@
 
     /* — Typography — Inter body, Plus Jakarta Sans display, Barlow Condensed
        for eyebrows + numerics. */
-    --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    --font-display: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
-    --font-eyebrow: 'Barlow Condensed', 'Inter', sans-serif;
+    --font: 'Archivo', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-display: 'Fraunces', 'Archivo', -apple-system, serif;
+    --font-eyebrow: 'JetBrains Mono', 'Archivo', sans-serif;
     --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, monospace;
 
     /* — Legacy aliases (don't add new code that uses these) — */
@@ -7952,48 +7956,51 @@ button:focus-visible {
  * it wins specificity over the Atrium Light tokens above.
  * ───────────────────────────────────────────────────────────────────────── */
 :root, html, body {
-    --bg-base:        #12141F;
-    --bg-base-grad:   linear-gradient(160deg, #12141F 0%, #1A1D2E 100%);
-    --bg-panel:       #20233A;
-    --bg-elevated:    #282C46;
-    --bg-row:         #20233A;
-    --bg-overlay:     rgba(0, 0, 0, 0.55);
+    --bg-base:        #FBFAF6;   /* warm paper canvas */
+    --bg-base-grad:   #FBFAF6;
+    --bg-panel:       #FFFFFF;
+    --bg-elevated:    #FFFFFF;
+    --bg-row:         #FFFFFF;
+    --bg-overlay:     rgba(11, 11, 11, 0.45);
 
-    --surface-1:      rgba(255, 255, 255, 0.03);
-    --surface-2:      rgba(255, 255, 255, 0.05);
-    --surface-3:      rgba(255, 255, 255, 0.08);
-    --surface-4:      rgba(255, 255, 255, 0.12);
+    --surface-1:      rgba(40, 60, 122, 0.025);
+    --surface-2:      rgba(40, 60, 122, 0.045);
+    --surface-3:      rgba(40, 60, 122, 0.06);
+    --surface-4:      rgba(40, 60, 122, 0.10);
 
-    --border-subtle:  rgba(255, 255, 255, 0.06);
-    --border-mid:     rgba(255, 255, 255, 0.10);
-    --border-strong:  rgba(255, 255, 255, 0.18);
+    --border-subtle:  #F1EFE7;
+    --border-mid:     #E7E4DA;
+    --border-strong:  #D8D4C7;
 
-    --text-primary:   #F0EDE3;
-    --text-secondary: #CFCBBE;
-    --text-tertiary:  #CBA45A;
-    --text-muted:     #8E8B99;
-    --text-faint:     #5B5870;
-    --text-on-dark:   #ffffff;
+    --text-primary:   #16181D;   /* ink — primary text */
+    --text-secondary: #3C4049;
+    --text-tertiary:  #7C808C;
+    --text-muted:     #7C808C;
+    --text-faint:     #A2A5AE;
+    --text-on-dark:   #FFFFFF;
 
-    --accent:         #CBA45A;
-    --accent-hover:   #B8923F;
-    --accent-strong:  #9A7A2E;
-    --accent-grad:    linear-gradient(145deg, #CBA45A 0%, #A07C2C 100%);
-    --accent-grad-hover: linear-gradient(145deg, #A07C2C 0%, #7E6222 100%);
+    --accent:         #283C7A;   /* fountain-pen blue — primary action */
+    --accent-hover:   #1C2C5E;
+    --accent-strong:  #14224A;
+    --accent-grad:    linear-gradient(145deg, #2E4488 0%, #1C2C5E 100%);
+    --accent-grad-hover: linear-gradient(145deg, #1C2C5E 0%, #14224A 100%);
 
-    --purple:         #8FA0D6;
-    --positive:       #34d399;
-    --warning:        #fbbf24;
-    --risk:           #f87171;
-    --info:           #8FA0D6;
+    --marker:         #D8F23A;   /* citron highlighter — the signature */
+    --marker-ink:     #2B3000;
+
+    --purple:         #283C7A;
+    --positive:       #3F7A4E;
+    --warning:        #A8791C;
+    --risk:           #C0412B;
+    --info:           #283C7A;
 
     --bg-dark:        var(--bg-base);
     --bg-card:        var(--bg-panel);
     --bg-card-solid:  var(--bg-panel);
-    --glass:          rgba(32, 35, 58, 0.85);
-    --course-fallback: #2E3A66;
+    --glass:          #FFFFFF;
+    --course-fallback: #283C7A;
 
-    color-scheme: dark;
+    color-scheme: light;
 }
 
 body {
@@ -8097,3 +8104,75 @@ body {
 }
 .brightspace-syllabus-cta i { font-size: 1.1rem; color: var(--text-tertiary); }
 .brightspace-syllabus-card:hover .brightspace-syllabus-cta i { color: var(--accent); }
+
+/* ═══════════════════════════════════════════════════════════════════════
+ * EDITORIAL LOGIN (light) — overrides the legacy dark-glass sign-in scene.
+ * Warm paper, solid white card, ink text, citron/inkblue accents.
+ * ═══════════════════════════════════════════════════════════════════════ */
+.login-body { background: var(--bg-base); color: var(--text-primary); }
+
+/* Soft on-palette washes (was magenta/teal) — barely-there tint */
+.orb-1 { background: var(--accent); opacity: 0.07; }
+.orb-2 { background: var(--marker); opacity: 0.12; }
+.orb-3 { background: var(--accent); opacity: 0.05; }
+
+.login-card {
+    background: var(--bg-panel);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 1px solid var(--border-mid);
+    border-radius: 14px;
+    box-shadow: 0 12px 32px rgba(22, 24, 29, 0.08),
+                0 2px 6px rgba(22, 24, 29, 0.05);
+}
+
+/* Fraunces ink wordmark (was white→accent gradient clip) */
+.brand-mark {
+    font-family: var(--font-display);
+    font-weight: 500;
+    letter-spacing: -1px;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--text-primary);
+}
+.brand-tagline,
+.step-sub,
+.populi-hint { color: var(--text-tertiary); }
+
+/* Step indicator on light */
+.step {
+    border-color: var(--border-strong);
+    color: var(--text-faint);
+    background: var(--bg-panel);
+}
+.step.active {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+    box-shadow: 0 0 0 4px var(--accent-faint);
+}
+.step.done { border-color: var(--positive); background: var(--positive); }
+.step-line { background: var(--border-mid); }
+
+/* Inputs on light */
+.input,
+.populi-suffix {
+    background: var(--bg-base);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+}
+.input::placeholder { color: var(--text-faint); }
+.input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-faint); }
+.populi-suffix { color: var(--text-tertiary); }
+.populi-field:focus-within .populi-suffix { border-color: var(--accent); }
+
+/* University dropdown on light */
+.uni-dropdown { background: var(--bg-panel); border-color: var(--border-mid); }
+.uni-option:hover { background: var(--surface-2); }
+.uni-custom { border-top: 1px solid var(--border-mid); }
+
+/* Buttons on light */
+.btn-next { box-shadow: 0 4px 14px var(--accent-faint); }
+.btn-next:hover:not(:disabled) { background: var(--accent-hover); box-shadow: 0 6px 18px var(--accent-soft); }
+.btn-back { border: 1.5px solid var(--border-strong); color: var(--text-tertiary); }
+.btn-back:hover { border-color: var(--accent); color: var(--accent); }

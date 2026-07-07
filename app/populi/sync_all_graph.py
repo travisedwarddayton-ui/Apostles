@@ -1,0 +1,192 @@
+"""populi_sync_all_langgraph
+============================
+
+One authenticated Populi session → **all** current courses **and** **all** of
+each course's files, in a single LangGraph run. This is the durable fix for
+"some courses have no material": the old path downloaded files only for the one
+course a student clicked, so courses never opened stayed empty. Here a single
+login fans out over every current course.
+
+Graph:  login ──(mfa/failed)──▶ END
+                └─ok─▶ discover_courses ─▶ crawl_materials ─▶ embed ─▶ END
+
+  discover_courses  reads Current Courses (same DOM-validated XPath as
+                    ``get_current_courses_graph``) and MERGEs :LMSCourse.
+  crawl_materials   for every course, opens its Files folder, extracts the
+                    file rows, downloads bytes into GridFS + MERGEs
+                    :LMSResource (shared ``persist_course_files``).
+  embed             4096-d embeds every not-yet-embedded resource via the
+                    local Qwen3-Embedding-8B endpoint — fail-closed if the
+                    embedder isn't resident on the GPU (marks 'pending').
+
+Reuses the single-course graph's nodes/helpers so there is one code path, not
+a fork. Credentials are transient (never persisted or logged here).
+"""
+from __future__ import annotations
+
+import logging
+from typing import Optional, TypedDict
+from urllib.parse import urlparse
+
+from langgraph.graph import END, StateGraph
+
+from app.populi.get_current_courses_graph import (
+    _EXTRACT_JS as COURSES_JS,
+    _cdp_endpoint,
+    _login,
+)
+from app.populi.get_course_files_graph import (
+    _EXTRACT_JS as FILES_JS,
+    persist_course_files,
+)
+from app.populi.ingest import _write_courses
+
+logger = logging.getLogger(__name__)
+
+
+class SyncAllState(TypedDict):
+    student_email: str
+    portal_url: str
+    status: str            # starting | logged_in | mfa_required | login_failed | ok | empty
+    mfa_required: bool
+    courses: list
+    materials: dict        # offering_id -> {"files": [...], "stored": [...]}
+    embed: dict
+    do_embed: bool
+    error: Optional[str]
+
+
+def _base(portal_url: str) -> str:
+    u = urlparse(portal_url)
+    return f"{u.scheme}://{u.netloc}"
+
+
+async def _discover_courses(state: SyncAllState, config) -> dict:
+    page = config["configurable"]["ctx"]["page"]
+    base = _base(state["portal_url"])
+    await page.goto(base + "/router/user/my_course_offerings",
+                    wait_until="domcontentloaded", timeout=30000)
+    try:
+        await page.wait_for_selector("h1", timeout=15000)
+    except Exception:
+        pass
+    raw = await page.evaluate(COURSES_JS)
+    courses = [c for c in (raw or []) if c.get("offering_id") and c.get("title")]
+    written = _write_courses(state["student_email"], courses)
+    logger.info("[populi sync-all] discovered %d current courses (%d written)",
+                len(courses), written)
+    if not courses:
+        return {"courses": [], "status": "empty",
+                "error": "No current courses found."}
+    return {"courses": courses, "status": "logged_in"}
+
+
+async def _crawl_materials(state: SyncAllState, config) -> dict:
+    ctx = config["configurable"]["ctx"]
+    page = ctx["page"]
+    context = ctx["context"]
+    email = state["student_email"]
+    base = _base(state["portal_url"])
+    materials: dict = {}
+    for c in state.get("courses") or []:
+        off = c.get("offering_id")
+        if not off:
+            continue
+        try:
+            await page.goto(f"{base}/router/courseofferings/{off}/folders/index",
+                            wait_until="domcontentloaded", timeout=30000)
+            try:
+                await page.wait_for_selector("tr.js-file_row, table.data", timeout=10000)
+            except Exception:
+                pass
+            files = await page.evaluate(FILES_JS)
+            stored = await persist_course_files(context, email, off, base, files or [])
+            materials[off] = {"files": files or [], "stored": stored}
+            logger.info("[populi sync-all] %s (%s): %d files, %d stored",
+                        c.get("code"), off, len(files or []), len(stored))
+        except Exception as e:  # one bad course must not abort the rest
+            logger.warning("[populi sync-all] course %s crawl failed: %s", off, e)
+            materials[off] = {"files": [], "stored": [], "error": str(e)[:200]}
+    return {"materials": materials, "status": "ok"}
+
+
+async def _embed(state: SyncAllState, config) -> dict:
+    if not state.get("do_embed", True):
+        return {"embed": {"status": "skipped"}}
+    from app.populi.embed_materials import embed_materials
+    try:
+        res = await embed_materials(state["student_email"])
+    except Exception as e:
+        logger.warning("[populi sync-all] embed step failed: %s", e)
+        res = {"status": "error", "detail": str(e)[:200]}
+    return {"embed": res}
+
+
+def _route_after_login(state: SyncAllState) -> str:
+    if state.get("mfa_required") or state.get("status") == "login_failed":
+        return "stop"
+    return "go"
+
+
+def build_graph():
+    g = StateGraph(SyncAllState)
+    g.add_node("login", _login)
+    g.add_node("discover_courses", _discover_courses)
+    g.add_node("crawl_materials", _crawl_materials)
+    g.add_node("embed_step", _embed)
+    g.set_entry_point("login")
+    g.add_conditional_edges("login", _route_after_login, {"stop": END, "go": "discover_courses"})
+    g.add_edge("discover_courses", "crawl_materials")
+    g.add_edge("crawl_materials", "embed_step")
+    g.add_edge("embed_step", END)
+    return g.compile()
+
+
+async def run_populi_sync_all(
+    student_email: str,
+    portal_url: str,
+    username: str,
+    password: str,
+    cdp_url: Optional[str] = None,
+    do_embed: bool = True,
+) -> dict:
+    """Log in once, ingest all current courses + all files, then embed.
+
+    Returns ``{status, mfa_required, courses:[...], materials:{...}, embed:{...},
+    error}``. Credentials are used transiently and never persisted here.
+    """
+    from playwright.async_api import async_playwright
+
+    endpoint = cdp_url or _cdp_endpoint()
+    ctx: dict = {"username": username, "password": password}
+    async with async_playwright() as pw:
+        browser = await pw.chromium.connect_over_cdp(endpoint)
+        context = None
+        try:
+            context = await browser.new_context(accept_downloads=True)
+            await context.clear_cookies()
+            ctx["context"] = context
+            ctx["page"] = await context.new_page()
+            final = await build_graph().ainvoke(
+                {"student_email": student_email, "portal_url": portal_url,
+                 "status": "starting", "mfa_required": False, "courses": [],
+                 "materials": {}, "embed": {}, "do_embed": do_embed, "error": None},
+                config={"configurable": {"ctx": ctx}},
+            )
+            n_files = sum(len(v.get("stored") or []) for v in (final.get("materials") or {}).values())
+            return {
+                "status": final.get("status"),
+                "mfa_required": final.get("mfa_required", False),
+                "courses": final.get("courses", []),
+                "course_count": len(final.get("courses") or []),
+                "materials": final.get("materials", {}),
+                "files_stored": n_files,
+                "embed": final.get("embed", {}),
+                "error": final.get("error"),
+            }
+        finally:
+            if context is not None:
+                try:
+                    await context.close()
+                except Exception:
+                    pass

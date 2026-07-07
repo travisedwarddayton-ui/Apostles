@@ -100,6 +100,29 @@ async def _run_full_sync(email: str) -> None:
     if platform == "brightspace":
         platform = "d2l"
 
+    # ── Populi: one browser session → all courses + all files (+4096-d embed) ──
+    if platform == "populi":
+        from app.populi.ingest import ingest_all
+        summary = {"started_at": started_at, "platform": "populi"}
+        try:
+            res = await ingest_all(email)
+            embed = res.get("embed") or {}
+            summary["sync_courses"] = {"courses": res.get("course_count", 0),
+                                       "files": res.get("files_stored", 0),
+                                       "embedded": embed.get("embedded", 0),
+                                       "embed_status": embed.get("status"),
+                                       "outcome_kind": res.get("status")}
+            summary["status"] = "ok" if res.get("status") == "ok" else (res.get("status") or "failed")
+            if res.get("error"):
+                summary["reason"] = res["error"]
+        except Exception as e:  # never raise out of a background task
+            summary["status"] = "failed"
+            summary["reason"] = str(e)[:300]
+            logger.exception("[sync/_run_full_sync] populi ingest failed")
+        summary["finished_at"] = datetime.now(timezone.utc).isoformat()
+        _persist_sync_status(email, summary)
+        return
+
     summary: dict = {"started_at": started_at}
     try:
         if not portal_base_url or platform == "unknown":
@@ -196,6 +219,97 @@ def _persist_sync_status(email: str, summary: dict) -> None:
         )
     except Exception:
         logger.exception("failed to write Student.last_sync_at")
+
+
+@router.get("/current-courses")
+async def current_courses(request: Request):
+    """Current courses persisted by the Populi ingest (or any :LMSCourse with
+    is_current). Format-agnostic — does not depend on term-code prefixes, so
+    the dashboard's Courses view loads regardless of LMS."""
+    email = _student_email(request)
+    from app.populi.ingest import read_current_courses
+    courses = read_current_courses(email)
+    return {"courses": courses, "count": len(courses)}
+
+
+@router.get("/populi/course/{offering_id}/files")
+async def populi_course_files(offering_id: str, request: Request):
+    """Materials already downloaded for a course (from Falkor :LMSResource)."""
+    email = _student_email(request)
+    from app.populi.materials import read_course_files
+    files = read_course_files(email, offering_id)
+    return {"offering_id": offering_id, "files": files, "count": len(files)}
+
+
+@router.post("/populi/course/{offering_id}/materials")
+async def populi_sync_materials(offering_id: str, request: Request, background_tasks: BackgroundTasks):
+    """Fire-and-forget: download this course's Files into GridFS + Falkor."""
+    email = _student_email(request)
+    from app.populi.materials import ingest_course_files
+    background_tasks.add_task(ingest_course_files, email, offering_id)
+    return {"ok": True, "queued": True, "offering_id": offering_id}
+
+
+@router.get("/populi/file/{file_id}")
+async def populi_serve_file(file_id: str, request: Request):
+    """Serve a stored material in-app (never link out to Populi)."""
+    from fastapi import Response
+    email = _student_email(request)
+    from app.populi.materials import open_material
+    got = await open_material(email, file_id)
+    if not got:
+        raise HTTPException(404, "Material not found or not downloaded yet.")
+    data, name, ctype = got
+    return Response(content=data, media_type=ctype,
+                    headers={"Content-Disposition": f'inline; filename="{name}"'})
+
+
+@router.get("/populi/file/{file_id}/meta")
+async def populi_file_meta(file_id: str, request: Request):
+    """Metadata for the document viewer's right pane (Student-anchored)."""
+    email = _student_email(request)
+    graph = get_student_graph(email)
+    res = graph.query(
+        """
+        MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse)
+              -[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid})
+        RETURN r.name, r.content_type, r.kind, c.lms_id, c.code,
+               coalesce(r.chunk_count,0), coalesce(r.embed_status,'none'), coalesce(r.embed_dim,0)
+        """, {"email": email, "fid": file_id})
+    if not res.result_set:
+        raise HTTPException(404, "Document not found.")
+    name, ctype, kind, off, code, chunks, estatus, edim = res.result_set[0]
+    ctype = ctype or ""
+    is_pdf = "pdf" in ctype.lower() or (name or "").lower().endswith(".pdf")
+    return {"file_id": file_id, "name": name, "content_type": ctype, "kind": kind,
+            "offering_id": off, "course_code": code, "is_pdf": is_pdf,
+            "chunk_count": chunks, "embed_status": estatus, "embed_dim": edim}
+
+
+@router.get("/populi/file/{file_id}/view")
+async def populi_file_view(file_id: str, request: Request):
+    """Readable render of a non-PDF document for the viewer's right pane.
+    Rebuilt from the ORIGINAL bytes (docx → semantic HTML via mammoth,
+    old .doc → paragraphs) so structure/formatting survive — not the
+    normalized chunks. Returns {mode:'pdf'|'html'|'text', ...}."""
+    email = _student_email(request)
+    from app.populi.materials import render_document
+    doc = await render_document(email, file_id)
+    if not doc:
+        raise HTTPException(404, "Document not found or not downloaded yet.")
+    return {"file_id": file_id, **doc}
+
+
+@router.post("/populi/file/{file_id}/chat")
+async def populi_file_chat(file_id: str, request: Request):
+    """Chat grounded strictly on ONE document (its :LMSChunk set only)."""
+    email = _student_email(request)
+    body = await request.json()
+    question = (body.get("message") or body.get("question") or "").strip()
+    if not question:
+        raise HTTPException(400, "message required")
+    from app.populi.doc_chat_graph import run_doc_chat
+    return await run_doc_chat(email, file_id, question)
 
 
 @router.post("/sync/courses")

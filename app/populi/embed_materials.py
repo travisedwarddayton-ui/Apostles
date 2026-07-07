@@ -1,0 +1,279 @@
+"""4096-dim embedding of downloaded Populi course materials.
+
+Grounding for the per-document chat is **local and private**: the material
+bytes (already in GridFS) are extracted to text, chunked, and embedded with
+**Qwen3-Embedding-8B (4096-d)** served locally as an OpenAI ``/v1/embeddings``
+endpoint (``framework-graph/serve_embed.sh`` on :8002). Nothing leaves the box
+— fitting the "formation data is sacred / no externals" constraint.
+
+FalkorDB stores the 4096-d vectors directly (verified: 4096-d
+``CREATE VECTOR INDEX`` + ``db.idx.vector.queryNodes`` both work). Each chunk
+is a ``:LMSChunk`` hung off its ``:LMSResource`` inside the student's graph.
+
+GPU reality (single 4090): the 30B chat model and this 8B embedder cannot
+co-reside. Bring the embedder onto the card with ``model.sh embed`` first
+(evicts the chat model), embed, then ``model.sh coder`` to restore chat. If
+the endpoint is down we **fail closed** — resources are marked
+``embed_status='pending'``, never fabricated vectors.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import subprocess
+from datetime import datetime, timezone
+from io import BytesIO
+from typing import Optional
+
+import httpx
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorGridFSBucket
+
+from app.mongo_driver import get_db
+from app.neo4j_driver import get_student_graph
+
+logger = logging.getLogger(__name__)
+
+# Local Qwen3-Embedding-8B, OpenAI-compatible, on the host (:8002).
+EMBED_URL = os.environ.get("POPULI_EMBED_URL", "http://host.docker.internal:8002/v1/embeddings")
+EMBED_MODELS_URL = EMBED_URL.rsplit("/embeddings", 1)[0] + "/models"
+EMBED_MODEL = os.environ.get("POPULI_EMBED_MODEL", "qwen3-embedding-8b")
+EMBED_DIM = int(os.environ.get("POPULI_EMBED_DIM", "4096"))
+CHUNK_CHARS = int(os.environ.get("POPULI_CHUNK_CHARS", "1200"))
+CHUNK_OVERLAP = int(os.environ.get("POPULI_CHUNK_OVERLAP", "150"))
+# Qwen embedding query instruction (documents are embedded bare).
+QUERY_INSTRUCT = "Instruct: Given a question, retrieve passages that answer it\nQuery: "
+
+
+class EmbedderDown(RuntimeError):
+    """The local embedder is not resident on the GPU (fail-closed signal)."""
+
+
+# ── embedder client ─────────────────────────────────────────────────────────
+async def embedder_ready() -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as c:
+            r = await c.get(EMBED_MODELS_URL)
+            return r.status_code == 200
+    except Exception:
+        return False
+
+
+async def embed_texts(texts: list[str], *, is_query: bool = False) -> list[list[float]]:
+    """Embed via the local Qwen endpoint. Raises EmbedderDown if unreachable."""
+    if not texts:
+        return []
+    payload_input = [QUERY_INSTRUCT + t for t in texts] if is_query else texts
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as c:
+            r = await c.post(EMBED_URL, json={"model": EMBED_MODEL, "input": payload_input})
+            r.raise_for_status()
+            data = r.json()
+    except Exception as e:
+        raise EmbedderDown(f"embedder at {EMBED_URL} unavailable: {e}") from e
+    vecs = [row["embedding"] for row in data.get("data", [])]
+    if len(vecs) != len(texts):
+        raise EmbedderDown(f"embedder returned {len(vecs)} vectors for {len(texts)} inputs")
+    for v in vecs:
+        if len(v) != EMBED_DIM:
+            raise EmbedderDown(f"embedder returned dim {len(v)}, expected {EMBED_DIM}")
+    return vecs
+
+
+# ── text extraction ─────────────────────────────────────────────────────────
+def _looks_pdf(name: str, ctype: str, data: bytes) -> bool:
+    return (ctype or "").lower().find("pdf") >= 0 or name.lower().endswith(".pdf") or data[:5] == b"%PDF-"
+
+
+def extract_text(data: bytes, name: str, content_type: str) -> str:
+    """Best-effort text extraction. Returns "" when unsupported (caller
+    marks the resource so it is not silently treated as embedded)."""
+    name = name or ""
+    ctype = content_type or ""
+    try:
+        if _looks_pdf(name, ctype, data):
+            return _extract_pdf(data)
+        low = name.lower()
+        if low.endswith(".docx") or "openxmlformats" in ctype:
+            return _extract_docx(data)
+        if low.endswith(".doc") or ctype == "application/msword":
+            return _extract_doc(data)
+        if low.endswith((".txt", ".md", ".csv")) or ctype.startswith("text/"):
+            return data.decode("utf-8", "ignore")
+    except Exception as e:
+        logger.warning("[populi embed] extract failed for %s: %s", name, e)
+        return ""
+    logger.info("[populi embed] no extractor for %s (%s)", name, ctype)
+    return ""
+
+
+def _extract_pdf(data: bytes) -> str:
+    try:
+        import pdfplumber
+        out = []
+        with pdfplumber.open(BytesIO(data)) as pdf:
+            for pg in pdf.pages:
+                out.append(pg.extract_text() or "")
+        return "\n".join(out)
+    except Exception:
+        from pypdf import PdfReader
+        reader = PdfReader(BytesIO(data))
+        return "\n".join((pg.extract_text() or "") for pg in reader.pages)
+
+
+def _extract_docx(data: bytes) -> str:
+    import docx
+    d = docx.Document(BytesIO(data))
+    return "\n".join(p.text for p in d.paragraphs)
+
+
+def _extract_doc(data: bytes) -> str:
+    """Old binary .doc — use antiword/catdoc if present (added to the image),
+    else return "" (fail-closed, marked unsupported)."""
+    for tool in (["antiword", "-"], ["catdoc", "-"]):
+        try:
+            p = subprocess.run(tool, input=data, capture_output=True, timeout=30)
+            if p.returncode == 0 and p.stdout.strip():
+                return p.stdout.decode("utf-8", "ignore")
+        except FileNotFoundError:
+            continue
+        except Exception as e:
+            logger.warning("[populi embed] %s failed: %s", tool[0], e)
+    return ""
+
+
+def chunk_text(text: str) -> list[str]:
+    """Paragraph-aware fixed-size chunks with overlap."""
+    text = re.sub(r"[ \t]+", " ", (text or "")).strip()
+    if not text:
+        return []
+    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    chunks, cur = [], ""
+    for p in paras:
+        if len(cur) + len(p) + 1 <= CHUNK_CHARS:
+            cur = (cur + "\n" + p) if cur else p
+        else:
+            if cur:
+                chunks.append(cur)
+            # hard-split paragraphs longer than the window
+            while len(p) > CHUNK_CHARS:
+                chunks.append(p[:CHUNK_CHARS])
+                p = p[CHUNK_CHARS - CHUNK_OVERLAP:]
+            cur = p
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+# ── storage ─────────────────────────────────────────────────────────────────
+def ensure_chunk_index(email: str) -> None:
+    graph = get_student_graph(email)
+    try:
+        graph.query(
+            "CREATE VECTOR INDEX FOR (n:LMSChunk) ON (n.embedding) "
+            f"OPTIONS {{dimension:{EMBED_DIM}, similarityFunction:'cosine'}}"
+        )
+    except Exception:
+        pass  # already exists
+
+
+async def _download_bytes(mongo_id: str) -> Optional[bytes]:
+    bucket = AsyncIOMotorGridFSBucket(get_db(), bucket_name="populi_materials")
+    try:
+        stream = await bucket.open_download_stream(ObjectId(mongo_id))
+        return await stream.read()
+    except Exception as e:
+        logger.warning("[populi embed] gridfs read %s failed: %s", mongo_id, e)
+        return None
+
+
+async def embed_materials(email: str, offering_id: Optional[str] = None,
+                          *, retry: bool = False) -> dict:
+    """Embed downloaded resources that aren't embedded yet (4096-d).
+
+    Fail-closed: if the embedder isn't resident, resources are left/marked
+    ``embed_status='pending'`` and the summary says ``embedder_down`` — no
+    fabricated vectors, nothing lost (re-runnable once the model is swapped in).
+    """
+    graph = get_student_graph(email)
+    if not await embedder_ready():
+        # mark everything downloaded-but-unembedded as pending, honestly.
+        # Anchored at the Student root (belt) inside the per-student graph.
+        graph.query(
+            """
+            MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)
+                  -[:HAS_RESOURCE]->(r:LMSResource)
+            WHERE r.mongo_id IS NOT NULL
+              AND coalesce(r.embed_status,'') <> 'done'
+            SET r.embed_status = 'pending'
+            """, {"email": email})
+        return {"status": "embedder_down", "embedded": 0,
+                "detail": f"local embedder not resident ({EMBED_MODELS_URL}); "
+                          "run `model.sh embed` then re-run."}
+
+    ensure_chunk_index(email)
+    where_off = "AND c.lms_id = $off" if offering_id else ""
+    done_filter = "" if retry else "AND coalesce(r.embed_status,'') <> 'done'"
+    # Every match starts at the Student root — chunks provably branch down
+    # from the student (schema hard rule: Student isolation).
+    rows = graph.query(
+        f"""
+        MATCH (s:Student {{email:$email}})-[:ENROLLED_IN]->(c:LMSCourse)
+              -[:HAS_RESOURCE]->(r:LMSResource)
+        WHERE r.mongo_id IS NOT NULL {where_off} {done_filter}
+        RETURN r.lms_id AS fid, r.mongo_id AS mid, r.name AS name,
+               r.content_type AS ctype
+        """,
+        {"email": email, "off": offering_id} if offering_id else {"email": email},
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    embedded = skipped = failed = 0
+    for fid, mid, name, ctype in rows.result_set:
+        data = await _download_bytes(mid)
+        if not data:
+            failed += 1
+            continue
+        text = extract_text(data, name or "", ctype or "")
+        chunks = chunk_text(text)
+        anchor = ("MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)"
+                  "-[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid}) ")
+        if not chunks:
+            graph.query(
+                anchor + "SET r.embed_status='unsupported', r.embed_reason=$why, r.updated_at=$now",
+                {"email": email, "fid": fid, "why": "no extractable text", "now": now})
+            skipped += 1
+            continue
+        try:
+            vecs = await embed_texts(chunks, is_query=False)
+        except EmbedderDown as e:
+            logger.warning("[populi embed] %s", e)
+            graph.query(anchor + "SET r.embed_status='pending'", {"email": email, "fid": fid})
+            failed += 1
+            continue
+        # replace any prior chunks for this resource, then write fresh.
+        graph.query(
+            anchor + "MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk) DETACH DELETE ch",
+            {"email": email, "fid": fid})
+        payload = [{"cid": f"{fid}:{i}", "idx": i, "text": chunks[i], "vec": vecs[i]}
+                   for i in range(len(chunks))]
+        graph.query(
+            anchor +
+            """
+            UNWIND $chunks AS ch
+            MERGE (r)-[:HAS_CHUNK]->(k:LMSChunk {lms_id: ch.cid})
+            SET k.idx = ch.idx, k.text = ch.text, k.resource_id = $fid,
+                k.embedding = vecf32(ch.vec), k.dim = $dim, k.model = $model
+            """,
+            {"email": email, "fid": fid, "chunks": payload, "dim": EMBED_DIM, "model": EMBED_MODEL},
+        )
+        graph.query(
+            anchor +
+            "SET r.embed_status='done', r.chunk_count=$n, r.embed_dim=$dim, "
+            "r.embed_model=$model, r.embedded_at=$now, r.embed_reason=null",
+            {"email": email, "fid": fid, "n": len(chunks), "dim": EMBED_DIM,
+             "model": EMBED_MODEL, "now": now},
+        )
+        embedded += 1
+        logger.info("[populi embed] %s → %d chunks @ %dd", name, len(chunks), EMBED_DIM)
+    return {"status": "ok", "embedded": embedded, "skipped": skipped, "failed": failed}

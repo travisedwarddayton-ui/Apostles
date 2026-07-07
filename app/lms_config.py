@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Literal, TypedDict
 
 
-LmsType = Literal["canvas", "brightspace", "blackboard", "moodle", "d2l", "webcourses", "unknown"]
+LmsType = Literal["canvas", "brightspace", "blackboard", "moodle", "d2l", "webcourses", "populi", "unknown"]
 
 
 class LmsInfo(TypedDict):
@@ -106,6 +106,16 @@ def lms_for_university(university_domain: str | None) -> LmsInfo:
     """Return the LMS info for a university, with a generic fallback."""
     if university_domain and university_domain in LMS_BY_UNIVERSITY:
         return LMS_BY_UNIVERSITY[university_domain]
+    # Populi is multi-tenant: every school is <sub>.populiweb.com. Classify by
+    # suffix so any Populi school is recognised without a per-school entry.
+    if university_domain and university_domain.endswith("populiweb.com"):
+        return {
+            "type": "populi",
+            "domain": university_domain,
+            "url": f"https://{university_domain}",
+            "label": "Populi",
+            "api_base": "",
+        }
     return {
         "type": "unknown",
         "domain": university_domain or "",
