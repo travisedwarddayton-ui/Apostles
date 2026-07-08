@@ -34,10 +34,12 @@ from app.api.today import router as today_router
 from app.api.threads import router as threads_router
 from app.api.homework import router as homework_router
 from app.api.sync import router as sync_api_router
+from app.api.paper import router as paper_router
 from app.api.initiative import router as initiative_router
 from app.neo4j_driver import get_student_graph
 from app.config import settings
 from app.store import get_student_by_email
+from app.branding_config import branding_for_institution
 from app.graph.queries import get_courses, get_upcoming_deadlines
 from app.nudges.engine import generate_nudges
 
@@ -251,6 +253,7 @@ app.include_router(today_router,    prefix="/api", tags=["today"])
 app.include_router(threads_router,  prefix="/api", tags=["threads"])
 app.include_router(homework_router, prefix="/api", tags=["homework"])
 app.include_router(sync_api_router, prefix="/api", tags=["sync"])
+app.include_router(paper_router, prefix="/api", tags=["paper"])
 app.include_router(initiative_router, prefix="/api", tags=["initiative"])
 
 
@@ -291,8 +294,28 @@ async def course_page(offering_id: str, request: Request):
     resp = templates.TemplateResponse(
         "course.html",
         {"request": request, "student": student, "course": course,
-         "files": files, "offering_id": offering_id},
+         "files": files, "offering_id": offering_id,
+         "institution": branding_for_institution(student["domain"])},
     )
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/courses", response_class=HTMLResponse)
+async def courses_page(request: Request):
+    """Courses catalog — indigo 'study OS' design, cards driven by the Populi
+    LangGraph data (title/instructor/status/progress/term + captured cover art)."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    from app.populi.ingest import read_current_courses
+    courses = read_current_courses(email)
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    resp = templates.TemplateResponse(
+        "courses.html", {"request": request, "student": student, "courses": courses,
+                         "institution": branding_for_institution(student["domain"])})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -326,7 +349,41 @@ async def material_page(file_id: str, request: Request):
                "domain": email.split("@")[1] if "@" in email else ""}
     resp = templates.TemplateResponse(
         "material.html",
-        {"request": request, "student": student, "doc": doc})
+        {"request": request, "student": student, "doc": doc,
+         "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/paper/{assignment_id}", response_class=HTMLResponse)
+async def paper_page(assignment_id: str, request: Request):
+    """Paper generator for one assignment. Drafts a grounded first paper from
+    the assignment's requirements + the student's learning material (all
+    courses), via the homework LangGraphs. Student-anchored."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    graph = get_student_graph(email)
+    res = graph.query(
+        """
+        MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse)
+              -[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid})
+        RETURN a.title, coalesce(a.description,''), coalesce(a.due_date,''),
+               coalesce(a.points,''), c.lms_id, c.code, c.title
+        """, {"email": email, "aid": assignment_id})
+    if not res.result_set:
+        return RedirectResponse("/dashboard")
+    title, descr, due, points, off, code, ctitle = res.result_set[0]
+    assignment = {"id": assignment_id, "title": title or "Assignment",
+                  "description": descr or "", "due": due or "", "points": points or "",
+                  "offering_id": off, "course_code": code, "course_title": ctitle}
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    resp = templates.TemplateResponse(
+        "paper.html",
+        {"request": request, "student": student, "assignment": assignment,
+         "institution": branding_for_institution(student["domain"])})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -393,19 +450,18 @@ async def dashboard(request: Request):
     if not student.get("name"):
         student["name"] = email.split("@")[0]
 
-    courses = get_courses(email)
-    upcoming = get_upcoming_deadlines(email, days=7)
-    nudges = generate_nudges(email)
-
+    # The dashboard now IS the new indigo Courses design (the supplied mockup is
+    # the app's primary UI). Cards are LangGraph-driven; same template as /courses.
+    from app.populi.ingest import read_current_courses
+    student.setdefault("school", "School of Theology")
     response = templates.TemplateResponse(
-        "dashboard.html",
+        "courses.html",
         {
             "request": request,
             "student": student,
-            "sync_status": student.get("sync_status", "never_synced") or "never_synced",
-            "courses": courses,
-            "upcoming": upcoming,
-            "nudges": nudges,
+            "courses": read_current_courses(email),
+            "institution": branding_for_institution(
+                student.get("domain") or (email.split("@")[1] if "@" in email else "")),
         },
     )
     # The dashboard inlines its JS, so any browser-cached copy will pin stale

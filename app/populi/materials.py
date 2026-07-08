@@ -127,13 +127,37 @@ def _sanitize_html(html: str) -> str:
     return html
 
 
-async def render_document(email: str, file_id: str) -> dict | None:
+def _pdf_text_to_html(text: str) -> str:
+    """Reflow raw PDF text into readable paragraphs for the mobile reader:
+    hard-wrapped lines are merged; blank lines and short sentence-final
+    lines end a paragraph. Escaped — safe to inject."""
+    text = (text or "").replace("\r\n", "\n")
+    paras, cur = [], []
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line:
+            if cur:
+                paras.append(" ".join(cur))
+                cur = []
+            continue
+        cur.append(line)
+        if len(line) < 60 and line[-1:] in ".!?:”\"'":
+            paras.append(" ".join(cur))
+            cur = []
+    if cur:
+        paras.append(" ".join(cur))
+    return "\n".join("<p>" + _esc(p) + "</p>" for p in paras if p.strip())
+
+
+async def render_document(email: str, file_id: str, reader: bool = False) -> dict | None:
     """Render a material for readable in-app display, from the ORIGINAL bytes
     (not the normalized chunks). Returns:
       {mode:'pdf'}                      → right pane iframes /api/populi/file/{id}
       {mode:'html', html, name}         → docx (mammoth) / doc (antiword)
       {mode:'text', text, name}         → plain text / fallback
-    or None if the material isn't found."""
+    or None if the material isn't found.
+    reader=True additionally reflows text-bearing PDFs into {mode:'html'}
+    for the mobile reader; scanned/image-only PDFs still return {mode:'pdf'}."""
     got = await open_material(email, file_id)
     if not got:
         return None
@@ -142,6 +166,16 @@ async def render_document(email: str, file_id: str) -> dict | None:
     ctype = (ctype or "").lower()
 
     if "pdf" in ctype or low.endswith(".pdf") or data[:5] == b"%PDF-":
+        if reader:
+            try:
+                from app.populi.embed_materials import _extract_pdf
+                txt = _extract_pdf(data)
+                if len((txt or "").strip()) >= 200:
+                    html = _pdf_text_to_html(txt)
+                    if html:
+                        return {"mode": "html", "html": html, "name": name}
+            except Exception as e:
+                logger.warning("[materials] pdf reader render failed for %s: %s", name, e)
         return {"mode": "pdf", "name": name}
 
     # .docx → semantic HTML (headings, lists, bold, tables, inline images)

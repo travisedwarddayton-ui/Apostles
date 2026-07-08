@@ -81,6 +81,22 @@ async def _discover_courses(state: SyncAllState, config) -> dict:
     return {"courses": courses, "status": "logged_in"}
 
 
+async def _capture_images(state: SyncAllState, config) -> dict:
+    """Grab each course's Populi cover art (same session). Non-fatal."""
+    from app.populi.course_images import capture_one
+    ctx = config["configurable"]["ctx"]
+    base = _base(state["portal_url"])
+    for c in state.get("courses") or []:
+        off = c.get("offering_id")
+        if not off:
+            continue
+        try:
+            await capture_one(ctx["page"], ctx["context"], base, state["student_email"], off)
+        except Exception as e:
+            logger.warning("[populi sync-all] image capture %s failed: %s", off, e)
+    return {}
+
+
 async def _crawl_materials(state: SyncAllState, config) -> dict:
     ctx = config["configurable"]["ctx"]
     page = ctx["page"]
@@ -132,11 +148,13 @@ def build_graph():
     g = StateGraph(SyncAllState)
     g.add_node("login", _login)
     g.add_node("discover_courses", _discover_courses)
+    g.add_node("capture_images", _capture_images)
     g.add_node("crawl_materials", _crawl_materials)
     g.add_node("embed_step", _embed)
     g.set_entry_point("login")
     g.add_conditional_edges("login", _route_after_login, {"stop": END, "go": "discover_courses"})
-    g.add_edge("discover_courses", "crawl_materials")
+    g.add_edge("discover_courses", "capture_images")
+    g.add_edge("capture_images", "crawl_materials")
     g.add_edge("crawl_materials", "embed_step")
     g.add_edge("embed_step", END)
     return g.compile()

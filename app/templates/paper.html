@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{{ assignment.title }} — Paper — Apostles</title>
+{% include "_theme.html" %}
+<style>
+  .page{padding:22px 28px 90px;max-width:940px;margin:0 auto;width:100%}
+  .crumb{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#5B5B5B;margin-bottom:18px;flex-wrap:wrap}
+  .crumb a{color:#3B29FF}.crumb .sep{color:#C7C7C7}.crumb strong{color:#1B1B1B;font-weight:600}
+  .eyebrow{font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#3B29FF;margin-bottom:8px}
+  .ahead{background:#fff;border:1px solid #DFDFDF;border-radius:8px;padding:22px 24px;margin-bottom:18px}
+  .ahead h1{font-size:23px;font-weight:700;line-height:1.25;color:#101010}
+  .ahead .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .pill{font-size:12px;font-weight:500;padding:5px 12px;border-radius:20px;border:1px solid #DFDFDF;color:#5B5B5B}
+  .pill.due{background:#EDEBFF;border-color:#EDEBFF;color:#3B29FF;font-weight:600}
+  .req{margin-top:16px;border-top:1px solid #F0F0F0;padding-top:14px}
+  .req h4{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#8A8A8A;font-weight:700;margin-bottom:8px}
+  .req .txt{font-size:13.5px;line-height:1.6;color:#333;white-space:pre-wrap;max-height:220px;overflow-y:auto}
+  .req .none{color:#9A9A9A;font-style:italic}
+  .gen{background:#fff;border:1px solid #DFDFDF;border-radius:8px;overflow:hidden}
+  .genhead{padding:16px 24px;border-bottom:1px solid #EDEDED;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .genhead .t{font-size:15px;font-weight:700;color:#1B1B1B;display:flex;align-items:center;gap:8px}
+  .genhead .right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .banner{margin:14px 24px 0;background:#F0FBF4;border:1px solid #CDEBD9;border-radius:8px;padding:12px 14px;font-size:12.5px;line-height:1.6;color:#1A6E42}
+  .banner b{color:#125639}
+  .scope{margin:12px 24px 0;font-size:12px;color:#5B5B5B;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .scope select{border:1px solid #DFDFDF;border-radius:6px;padding:5px 8px;font-family:inherit;font-size:12.5px;color:#1B1B1B;background:#fff}
+  .progress{margin:14px 24px 0;font-size:12.5px;color:#5B5B5B}
+  .outline{margin:12px 24px 0;display:flex;flex-direction:column;gap:6px}
+  .oli{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid #ECECEC;border-radius:7px;background:#FAFAFA;font-size:13.5px;cursor:pointer}
+  .oli:hover{border-color:#c9c2ff}
+  .oli.active{border-color:#3B29FF;background:#F6F5FF}
+  .oli .num{width:22px;height:22px;flex:0 0 22px;border-radius:50%;background:#E7E7E7;color:#6B6B6B;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
+  .oli.approved .num{background:#1A9E5C;color:#fff}
+  .oli.draft .num{background:#3B29FF;color:#fff}
+  .oli .ti{flex:1;color:#1B1B1B;font-weight:600}
+  .oli .badge{font-size:10.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:#9A9A9A}
+  .oli.approved .badge{color:#1A9E5C}.oli.draft .badge{color:#3B29FF}
+  .work{margin:16px 24px 0}
+  .wtitle{font-size:12px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#8A8A8A;margin-bottom:8px}
+  .draftcard{border:1px solid #E6E3FF;background:#fff;border-radius:8px;padding:18px 20px}
+  .sheet{font-family:Georgia,'Times New Roman',serif;font-size:15.5px;line-height:1.75;color:#222}
+  .sheet h2{font-family:system-ui,sans-serif;font-size:1.24em;font-weight:700;color:#101010;margin:.2em 0 .5em}
+  .sheet p{margin:0 0 .85em}
+  .sheet .refs{margin-top:1.1em;border-top:1px solid #EEE;padding-top:.7em;font-size:12px;color:#8A8A8A}
+  .gtag{font-size:10.5px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;padding:2px 8px;border-radius:20px;margin-left:8px}
+  .gtag.grounded{background:#E7F7EE;color:#1A9E5C}.gtag.thin{background:#FEF3C7;color:#B45309}
+  .wactions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+  .revbox{margin-top:12px;display:none}
+  .revbox.on{display:block}
+  .revbox textarea{width:100%;border:1px solid #DFDFDF;border-radius:8px;padding:10px 12px;font-family:inherit;font-size:13px;resize:vertical;min-height:64px}
+  .prog-i{display:none;margin-top:12px;color:#8A8A8A;font-size:12.5px}
+  .prog-i.on{display:block}
+  .dot{display:inline-block;animation:blink 1.2s infinite;color:#3B29FF}.dot:nth-child(2){animation-delay:.2s}.dot:nth-child(3){animation-delay:.4s}
+  @keyframes blink{0%,60%,100%{opacity:.25}30%{opacity:1}}
+  .paper{margin:18px 24px 8px;border-top:1px solid #EDEDED;padding-top:16px}
+  .paper .sheet h2{margin-top:1.1em}
+  .paper .sheet p{text-indent:1.6em}
+  .paper .sheet h2 + p, .paper .sheet p:first-child{text-indent:0}
+  .sheet .bibentry{font-family:Georgia,serif;font-size:14px;line-height:1.55;margin:.1em 0 .55em;padding-left:1.7em;text-indent:-1.7em;color:#333}
+  .notice{margin:12px 24px;background:#FEF3C7;color:#92600A;border-radius:8px;padding:11px 14px;font-size:12.5px;line-height:1.5}
+  .edithint{margin-top:12px;font-size:11.5px;color:#9A9A9A;line-height:1.5}
+  .edithint b{color:#6B6B6B;font-weight:600}
+  .sheet [data-bi]{border-radius:3px;transition:background .12s}
+  .sheet [data-bi].busy{background:#F0EEFF;opacity:.6}
+  .ctxmenu{position:fixed;z-index:50;background:#fff;border:1px solid #E2E2E2;border-radius:10px;
+    box-shadow:0 8px 28px rgba(0,0,0,.16);padding:5px;min-width:210px;display:none}
+  .ctxmenu.on{display:block}
+  .ctxmenu .lbl{font-size:10px;letter-spacing:.6px;text-transform:uppercase;color:#9A9A9A;font-weight:700;padding:6px 10px 4px}
+  .ctxmenu .lbl .q{color:#3B29FF;font-weight:600;text-transform:none;letter-spacing:0}
+  .ctxmenu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:none;
+    padding:9px 10px;border-radius:7px;font-family:inherit;font-size:13px;color:#1B1B1B;cursor:pointer}
+  .ctxmenu button:hover{background:#F6F5FF;color:#3B29FF}
+  .ctxmenu button .ic{width:16px;text-align:center;color:#3B29FF}
+  @media(max-width:720px){.page{padding:16px 16px 70px}.ahead h1{font-size:20px}.wactions .btn{flex:1 1 auto;justify-content:center}}
+</style>
+</head>
+<body>
+<div class="ap-shell">
+  {% include "_topnav.html" %}
+  <div class="page">
+    <div class="crumb">
+      <a href="/dashboard">Dashboard</a><span class="sep">/</span>
+      <a href="/course/{{ assignment.offering_id }}">{{ assignment.course_code or 'Course' }}</a><span class="sep">/</span>
+      <strong>Paper</strong>
+    </div>
+
+    <section class="ahead">
+      <div class="eyebrow">Assignment{% if assignment.course_code %} · {{ assignment.course_code }}{% endif %}</div>
+      <h1>{{ assignment.title }}</h1>
+      <div class="meta">
+        {% if assignment.due %}<span class="pill due">Due {{ assignment.due }}</span>{% endif %}
+        {% if assignment.points %}<span class="pill">{{ assignment.points }} pts</span>{% endif %}
+        {% if assignment.course_title %}<span class="pill">{{ assignment.course_title }}</span>{% endif %}
+      </div>
+      <div class="req">
+        <h4>Requirements</h4>
+        {% if assignment.description %}<div class="txt">{{ assignment.description }}</div>
+        {% else %}<div class="txt none">No requirements text was captured for this assignment yet. The paper works from the title and your course material.</div>{% endif %}
+      </div>
+    </section>
+
+    <section class="gen">
+      <div class="genhead">
+        <div class="t">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3B29FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          Paper writer
+        </div>
+        <div class="right">
+          <a class="btn btn-ghost" id="dl-docx" style="display:none" href="#">Download .docx</a>
+          <a class="btn btn-ghost" id="dl-pdf" style="display:none" href="#">Download PDF</a>
+        </div>
+      </div>
+      <div class="banner">
+        <b>Written section by section — you approve each one.</b> Each section is drafted as real prose, grounded in your course material with sources, in your developing voice. Approve or revise a section, and the next is written. A draft you shape, not a finished submission.
+      </div>
+      <div class="scope">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1A9E5C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
+        <span>Grounded on your full library — every course, plus the shared Patristics corpus.</span>
+        <span id="boot-status" style="color:#8A8A8A"></span>
+      </div>
+
+      <div class="progress" id="progress" style="display:none"></div>
+      <div class="outline" id="outline"></div>
+      <div id="notice-slot"></div>
+      <div class="work" id="work" style="display:none"></div>
+      <div class="paper" id="paperwrap" style="display:none">
+        <div class="wtitle">Your paper so far</div>
+        <div class="sheet" id="sheet"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="ctxmenu" id="ctxmenu">
+  <div class="lbl">Edit “<span class="q" id="ctx-span"></span>”</div>
+  <button data-a="rephrase"><span class="ic">✎</span> Rephrase</button>
+  <button data-a="summarise"><span class="ic">✂</span> Summarise</button>
+  <button data-a="expand"><span class="ic">⤢</span> Expand</button>
+  <button data-a="connect"><span class="ic">🔗</span> Connect with sources</button>
+</div>
+
+<script>
+const AID = {{ assignment.id | tojson }};
+const $ = (id)=>document.getElementById(id);
+let PAPER = null;
+let VIEW_IDX = null;      // section shown in the workspace (null → the active one)
+function esc(s){return String(s==null?'':s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+function notice(m){$('notice-slot').innerHTML = m ? '<div class="notice">'+esc(m)+'</div>' : '';}
+
+function blocksHTML(blocks, si){
+  const tag=(si==null)?'':` data-si="${si}"`;
+  return (blocks||[]).map((b,bi)=>{
+    const t=esc(b.text||''); if(!t.trim()) return '';
+    const a=(si==null)?'':`${tag} data-bi="${bi}"`;
+    if((b.type||'')==='heading') return `<h2${a}>`+t+'</h2>';
+    return `<p${a}>`+t.replace(/\n/g,'<br>')+'</p>';
+  }).join('');
+}
+function refsHTML(cits){
+  const c=(cits||[]).filter(x=>x&&(x.material||x.course));
+  if(!c.length) return '';
+  const items=[...new Set(c.map(x=>x.material+(x.course?' — '+x.course:'')))];
+  return '<div class="refs">Sources drawn on: '+items.map(esc).join(' · ')+'</div>';
+}
+function activeIndex(){
+  if(!PAPER) return -1;
+  const i=PAPER.segments.findIndex(s=>s.status!=='approved');
+  return i===-1 ? PAPER.segments.length : i;
+}
+
+function renderOutline(){
+  const ol=$('outline'); if(!PAPER){ol.innerHTML='';return;}
+  const act=activeIndex(), view=(VIEW_IDX!=null?VIEW_IDX:act);
+  ol.innerHTML=PAPER.segments.map((s,i)=>{
+    const cls=s.status==='approved'?'approved':(s.status==='draft'?'draft':'');
+    const badge=s.status==='approved'?'Approved':(s.status==='draft'?'Draft':'Pending');
+    return `<div class="oli ${cls} ${i===view?'active':''}" data-i="${i}">
+      <span class="num">${s.status==='approved'?'✓':(i+1)}</span>
+      <span class="ti">${esc(s.title)}</span><span class="badge">${badge}</span></div>`;
+  }).join('');
+  ol.querySelectorAll('.oli').forEach(el=>el.addEventListener('click',()=>renderWork(parseInt(el.dataset.i,10))));
+  const done=PAPER.segments.filter(s=>s.status==='approved').length;
+  $('progress').style.display='block';
+  $('progress').textContent=`${PAPER.segments.length} sections · ${done} approved`;
+}
+
+function bibEntry(c){
+  if(c.kind==='patristic'){
+    let e='';
+    if(c.father) e+=c.father+'. ';
+    if(c.work) e+=c.work+'. ';
+    if(c.ref) e+='('+c.ref+').';
+    return e.trim() || (c.material||'Patristic source');
+  }
+  return c.material||'Course material';
+}
+function buildBib(){
+  const seen=new Set(), out=[];
+  PAPER.segments.filter(s=>s.status==='approved').forEach(s=>{
+    (s.citations||[]).forEach(c=>{ const e=bibEntry(c); const k=e.toLowerCase().trim(); if(e&&!seen.has(k)){seen.add(k);out.push(e);} });
+  });
+  return out.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));
+}
+function renderPaper(){
+  const approved=PAPER.segments.filter(s=>s.status==='approved');
+  if(!approved.length){ $('paperwrap').style.display='none'; $('dl-docx').style.display='none'; $('dl-pdf').style.display='none'; return; }
+  $('paperwrap').style.display='block';
+  let html=PAPER.segments.map((s,i)=> s.status==='approved'? blocksHTML(s.blocks,i):'').join('');
+  const bib=buildBib();
+  if(bib.length){ html+='<h2>Bibliography</h2>'+bib.map(e=>'<div class="bibentry">'+esc(e)+'</div>').join(''); }
+  $('sheet').innerHTML=html;
+  $('dl-docx').href='/api/paper/'+encodeURIComponent(AID)+'/export.docx'; $('dl-docx').style.display='inline-flex';
+  $('dl-pdf').href='/api/paper/'+encodeURIComponent(AID)+'/export.pdf'; $('dl-pdf').style.display='inline-flex';
+}
+
+function renderWork(viewIdx){
+  if(viewIdx!==undefined) VIEW_IDX=viewIdx;
+  renderOutline();
+  const w=$('work'); w.style.display='block';
+  const total=PAPER.segments.length, act=activeIndex();
+  let idx=(VIEW_IDX!=null)?VIEW_IDX:act;
+  if(idx>=total){
+    w.innerHTML='<div class="wtitle">Paper complete</div><div class="draftcard">All '+total+' sections are approved. Download the .docx above, then keep developing it in your own words.</div>';
+    return;
+  }
+  const seg=PAPER.segments[idx];
+  const intent=esc(PAPER.outline[idx]&&PAPER.outline[idx].intent||'');
+  const g=seg.grounding?`<span class="gtag ${seg.grounding==='grounded'?'grounded':'thin'}">${seg.grounding==='grounded'?'grounded':'thin grounding'}</span>`:'';
+  if(seg.status==='pending'){
+    if(idx===act){
+      w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total}</div>
+        <div class="draftcard"><h2 style="font-family:system-ui;font-size:17px;margin:0 0 6px">${esc(seg.title)}</h2>
+        <div style="color:#8A8A8A;font-size:13px;margin-bottom:12px">${intent}</div>
+        <div class="prog-i on"><span class="dot">●</span><span class="dot">●</span><span class="dot">●</span> drafting &amp; checking this section…</div></div>`;
+    } else {
+      w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total}</div>
+        <div class="draftcard"><h2 style="font-family:system-ui;font-size:17px;margin:0 0 6px">${esc(seg.title)}</h2>
+        <div style="color:#8A8A8A;font-size:13px">Written once you approve the earlier sections.</div></div>`;
+    }
+    return;
+  }
+  const approved=seg.status==='approved';
+  w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total} — ${approved?'approved':'review'} ${g}</div>
+    <div class="draftcard"><div class="sheet">${blocksHTML(seg.blocks, idx)}${refsHTML(seg.citations)}</div>
+    <div class="edithint">Right-click any word or selected phrase to <b>rephrase</b>, <b>summarise</b>, <b>expand</b>, or <b>connect it with sources</b>.</div>
+    <div class="wactions">
+      ${approved?'':'<button class="btn btn-primary" id="approve-btn">✓ Approve &amp; continue</button>'}
+      <button class="btn btn-ghost" id="rewrite-btn">↻ Regenerate</button>
+      <button class="btn btn-ghost" id="revise-btn">✎ Revise with a note</button>
+    </div>
+    <div class="revbox" id="revbox"><textarea id="rev" placeholder="What should change? e.g. 'go deeper on the Eucharist', 'make it shorter', 'use more from the Ignatius reading'…"></textarea>
+      <div class="wactions"><button class="btn btn-primary" id="rev-go">Apply revision</button></div></div>
+    <div class="prog-i" id="pi"><span class="dot">●</span><span class="dot">●</span><span class="dot">●</span> rewriting this section…</div></div>`;
+  if($('approve-btn')) $('approve-btn').addEventListener('click',()=>approveSegment(idx));
+  $('rewrite-btn').addEventListener('click',()=>writeSegment(idx));
+  $('revise-btn').addEventListener('click',()=>$('revbox').classList.toggle('on'));
+  $('rev-go').addEventListener('click',()=>writeSegment(idx,$('rev').value.trim()));
+}
+
+async function writeSegment(idx, feedback){
+  VIEW_IDX=idx;
+  const seg=PAPER.segments[idx];
+  if(seg.status==='pending'){ renderWork(idx); }
+  else { const pi=$('pi'); if(pi) pi.classList.add('on'); document.querySelectorAll('#work .btn').forEach(b=>b.disabled=true); }
+  notice('');
+  try{
+    const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/segment/'+idx,
+      {method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+       body:JSON.stringify({feedback:feedback||''})});
+    if(!r.ok){ notice('Could not write this section ('+r.status+'). The writer may be busy — try Regenerate.'); renderWork(idx); return; }
+    const d=await r.json(); PAPER.segments[idx]=d.segment;
+    renderWork(idx); renderPaper();
+  }catch(e){ notice('Something went wrong writing this section. Please try again.'); renderWork(idx); }
+}
+
+async function approveSegment(idx){
+  try{
+    const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/segment/'+idx+'/approve',{method:'POST',credentials:'same-origin'});
+    if(!r.ok){ notice('Could not approve ('+r.status+').'); return; }
+    const d=await r.json(); PAPER.segments=d.segments; VIEW_IDX=null;
+    renderPaper(); await advance();
+    window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});
+  }catch(e){ notice('Approve failed. Please try again.'); }
+}
+
+async function advance(){
+  const idx=activeIndex();
+  if(idx>=PAPER.segments.length){ renderWork(); return; }
+  const seg=PAPER.segments[idx];
+  if(seg.status==='pending') await writeSegment(idx);
+  else renderWork(idx);
+}
+
+async function ensureStarted(){
+  let r=await fetch('/api/paper/'+encodeURIComponent(AID),{credentials:'same-origin'});
+  if(r.ok){ PAPER=await r.json(); }
+  if(!PAPER || !(PAPER.outline&&PAPER.outline.length)){
+    $('boot-status').textContent='· planning your paper…';
+    r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/start',
+      {method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({scope:'all'})});
+    if(!r.ok){ $('boot-status').textContent=''; notice('Could not start the paper ('+r.status+').'); return false; }
+    PAPER=await r.json();
+  }
+  $('boot-status').textContent=''; return true;
+}
+
+// ── right-click word/phrase editing: rephrase · summarise · expand · connect ──
+const ctx=$('ctxmenu'); let ctxTarget=null;
+function wordAtPoint(x,y){
+  let range=null;
+  if(document.caretRangeFromPoint) range=document.caretRangeFromPoint(x,y);
+  else if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);
+    if(p){range=document.createRange();range.setStart(p.offsetNode,p.offset);range.collapse(true);}}
+  if(!range||range.startContainer.nodeType!==3) return '';
+  const text=range.startContainer.textContent, isW=c=>/[\w'’-]/.test(c);
+  let a=range.startOffset,b=range.startOffset;
+  while(a>0&&isW(text[a-1]))a--; while(b<text.length&&isW(text[b]))b++;
+  return text.slice(a,b).trim();
+}
+document.addEventListener('contextmenu',e=>{
+  const el=e.target.closest('.sheet [data-bi]'); if(!el) return;
+  const sel=(window.getSelection().toString()||'').trim();
+  const span=sel||wordAtPoint(e.clientX,e.clientY);
+  if(!span){ ctx.classList.remove('on'); return; }
+  e.preventDefault();
+  ctxTarget={si:parseInt(el.dataset.si,10), bi:parseInt(el.dataset.bi,10), span};
+  $('ctx-span').textContent = span.length>32? span.slice(0,32)+'…' : span;
+  ctx.style.left=Math.min(e.clientX, window.innerWidth-230)+'px';
+  ctx.style.top=Math.min(e.clientY, window.innerHeight-210)+'px';
+  ctx.classList.add('on');
+});
+document.addEventListener('click',()=>ctx.classList.remove('on'));
+document.addEventListener('scroll',()=>ctx.classList.remove('on'),true);
+ctx.querySelectorAll('button').forEach(btn=>btn.addEventListener('click',e=>{
+  e.stopPropagation(); ctx.classList.remove('on');
+  if(ctxTarget) applyEdit(ctxTarget, btn.dataset.a);
+}));
+
+async function applyEdit(t, action){
+  const seg=PAPER.segments[t.si]; if(!seg||!seg.blocks||!seg.blocks[t.bi]) return;
+  const block=seg.blocks[t.bi];
+  const el=document.querySelector(`.sheet [data-si="${t.si}"][data-bi="${t.bi}"]`);
+  if(el) el.classList.add('busy');
+  notice('');
+  try{
+    const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/rewrite-span',{
+      method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+      body:JSON.stringify({action, span:t.span, paragraph:block.text})});
+    if(!r.ok){ notice('Could not edit this text ('+r.status+'). The writer may be busy — try again.'); if(el)el.classList.remove('busy'); return; }
+    const d=await r.json(); const result=(d.result||'').trim();
+    if(!result){ if(el)el.classList.remove('busy'); return; }
+    if(block.text.trim()===t.span.trim()) block.text=result;
+    else if(block.text.indexOf(t.span)>=0) block.text=block.text.replace(t.span, result);
+    else block.text=block.text.replace(/\s*$/,'')+' '+result;
+    seg.word_count=undefined;
+    await fetch('/api/paper/'+encodeURIComponent(AID)+'/segment/'+t.si+'/blocks',{
+      method:'PUT',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+      body:JSON.stringify({blocks:seg.blocks})});
+    renderWork(); renderPaper();
+  }catch(err){ notice('Edit failed. Please try again.'); if(el)el.classList.remove('busy'); }
+}
+
+(async function boot(){
+  if(!(await ensureStarted())) return;
+  renderOutline(); renderPaper(); await advance();
+})();
+</script>
+</body>
+</html>

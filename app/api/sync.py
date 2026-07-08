@@ -260,8 +260,48 @@ async def populi_serve_file(file_id: str, request: Request):
     if not got:
         raise HTTPException(404, "Material not found or not downloaded yet.")
     data, name, ctype = got
+    safe = (name or "document").replace('"', "").replace("\n", " ")
+    disp = "attachment" if request.query_params.get("download") else "inline"
     return Response(content=data, media_type=ctype,
-                    headers={"Content-Disposition": f'inline; filename="{name}"'})
+                    headers={"Content-Disposition": f'{disp}; filename="{safe}"'})
+
+
+@router.get("/populi/course/{offering_id}/image")
+async def populi_course_image(offering_id: str, request: Request):
+    """Serve a course's Populi cover art from GridFS (in-app, never linked out).
+    404 when the course has no art — the UI then renders a themed fallback."""
+    from fastapi import Response
+    email = _student_email(request)
+    from app.populi.course_images import open_course_image
+    got = await open_course_image(email, offering_id)
+    if not got:
+        raise HTTPException(404, "No course image.")
+    data, ctype = got
+    return Response(content=data, media_type=ctype,
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/populi/course/{offering_id}/assignments")
+async def populi_course_assignments(offering_id: str, request: Request):
+    """List a course's assignments (Student-anchored). Each is clickable in the
+    course-detail UI → the paper generator (/paper/{assignment_lms_id})."""
+    email = _student_email(request)
+    graph = get_student_graph(email)
+    res = graph.query(
+        """
+        MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})
+              -[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        RETURN a.lms_id AS id, a.title AS title, a.due_date AS due,
+               coalesce(a.points, '') AS points, coalesce(a.status, '') AS status,
+               coalesce(a.description, '') AS descr
+        ORDER BY coalesce(a.due_date, '9999') ASC, a.title ASC
+        """,
+        {"email": email, "off": offering_id})
+    items = [{"id": r[0], "title": r[1] or "Assignment", "due": r[2] or "",
+              "points": r[3] or "", "status": r[4] or "",
+              "has_requirements": bool((r[5] or "").strip())}
+             for r in res.result_set]
+    return {"offering_id": offering_id, "assignments": items, "count": len(items)}
 
 
 @router.get("/populi/file/{file_id}/meta")
@@ -287,14 +327,15 @@ async def populi_file_meta(file_id: str, request: Request):
 
 
 @router.get("/populi/file/{file_id}/view")
-async def populi_file_view(file_id: str, request: Request):
+async def populi_file_view(file_id: str, request: Request, reader: bool = False):
     """Readable render of a non-PDF document for the viewer's right pane.
     Rebuilt from the ORIGINAL bytes (docx → semantic HTML via mammoth,
     old .doc → paragraphs) so structure/formatting survive — not the
-    normalized chunks. Returns {mode:'pdf'|'html'|'text', ...}."""
+    normalized chunks. Returns {mode:'pdf'|'html'|'text', ...}.
+    ?reader=1 also reflows text-bearing PDFs to HTML (mobile reader mode)."""
     email = _student_email(request)
     from app.populi.materials import render_document
-    doc = await render_document(email, file_id)
+    doc = await render_document(email, file_id, reader=reader)
     if not doc:
         raise HTTPException(404, "Document not found or not downloaded yet.")
     return {"file_id": file_id, **doc}
@@ -308,8 +349,20 @@ async def populi_file_chat(file_id: str, request: Request):
     question = (body.get("message") or body.get("question") or "").strip()
     if not question:
         raise HTTPException(400, "message required")
+    deep = bool(body.get("deep"))
+    history = body.get("history") or []
+    if not isinstance(history, list):
+        history = []
     from app.populi.doc_chat_graph import run_doc_chat
-    return await run_doc_chat(email, file_id, question)
+    return await run_doc_chat(email, file_id, question, deep=deep, history=history[-8:])
+
+
+@router.get("/populi/file/{file_id}/insights")
+async def populi_file_insights(file_id: str, request: Request):
+    """Auto-generated, clickable study insights for a document (patristic-aware)."""
+    email = _student_email(request)
+    from app.populi.doc_chat_graph import generate_insights
+    return {"insights": await generate_insights(email, file_id)}
 
 
 @router.post("/sync/courses")

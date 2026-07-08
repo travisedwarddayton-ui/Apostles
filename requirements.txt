@@ -64,3 +64,4 @@ ruff==0.6.0
 # LangGraph (PostAuthSync orchestration; see app/sync/post_auth_graph.py)
 langgraph==0.2.62
 langgraph-checkpoint-mongodb==0.1.0
+reportlab==4.2.5

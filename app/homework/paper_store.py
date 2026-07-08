@@ -1,0 +1,151 @@
+"""Per-assignment paper draft: outline + segment-by-segment approval state.
+
+Student-anchored: ``(:Student {email})-[:HAS_PAPER]->(:PaperDraft
+{assignment_lms_id})`` — one paper per assignment, idempotent. The paper grows
+segment by segment; each segment carries its own approval status so the writer
+only advances past sections the student has approved.
+
+Shape (JSON on the node):
+  outline_json  : [{title, intent}]                       (the sections)
+  segments_json : [{title, status, blocks, citations,     (parallel to outline)
+                    grounding, word_count}]
+      status ∈ pending | draft | approved
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+
+from app.neo4j_driver import get_student_graph
+
+logger = logging.getLogger(__name__)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _first(res):
+    return res.result_set[0] if res and res.result_set else None
+
+
+def load_paper(email: str, assignment_lms_id: str) -> dict | None:
+    g = get_student_graph(email)
+    row = _first(g.query(
+        """
+        MATCH (s:Student {email:$e})-[:HAS_PAPER]->(p:PaperDraft {assignment_lms_id:$aid})
+        RETURN p.title, p.course_lms_id, p.outline_json, p.segments_json,
+               coalesce(p.scope,'all'), p.updated_at
+        """, {"e": email, "aid": assignment_lms_id}))
+    if not row:
+        return None
+    outline = json.loads(row[2]) if row[2] else []
+    segments = json.loads(row[3]) if row[3] else []
+    return {"assignment_lms_id": assignment_lms_id, "title": row[0] or "",
+            "course_lms_id": row[1], "outline": outline, "segments": segments,
+            "scope": row[4] or "all", "updated_at": row[5]}
+
+
+def get_or_create_paper(email: str, assignment_lms_id: str,
+                        course_lms_id: str | None, title: str) -> dict:
+    existing = load_paper(email, assignment_lms_id)
+    if existing:
+        return existing
+    g = get_student_graph(email)
+    # Prove the assignment belongs to this student before creating (belt).
+    ok = _first(g.query(
+        "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(:LMSCourse)"
+        "-[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid}) RETURN a.lms_id",
+        {"e": email, "aid": assignment_lms_id}))
+    if not ok:
+        raise ValueError("assignment not found for this student")
+    now = _now()
+    g.query(
+        """
+        MATCH (s:Student {email:$e})
+        MERGE (s)-[:HAS_PAPER]->(p:PaperDraft {assignment_lms_id:$aid})
+        ON CREATE SET p.paper_id = $pid, p.title=$title, p.course_lms_id=$cid,
+                      p.outline_json='[]', p.segments_json='[]', p.scope='all',
+                      p.created_at=$now, p.updated_at=$now
+        """,
+        {"e": email, "aid": assignment_lms_id, "pid": f"paper-{assignment_lms_id}",
+         "title": title, "cid": course_lms_id, "now": now})
+    return load_paper(email, assignment_lms_id)
+
+
+def _save(email: str, assignment_lms_id: str, **fields) -> None:
+    g = get_student_graph(email)
+    sets = ", ".join(f"p.{k}=${k}" for k in fields)
+    params = {"e": email, "aid": assignment_lms_id, "now": _now(), **fields}
+    g.query(
+        f"MATCH (s:Student {{email:$e}})-[:HAS_PAPER]->(p:PaperDraft {{assignment_lms_id:$aid}}) "
+        f"SET {sets}, p.updated_at=$now", params)
+
+
+def save_outline(email: str, assignment_lms_id: str, outline: list, scope: str = "all") -> dict:
+    """Store the outline and (re)initialise the parallel segment slots, keeping
+    any already-approved segment whose title still matches."""
+    prev = load_paper(email, assignment_lms_id)
+    prev_by_title = {s.get("title"): s for s in (prev.get("segments") if prev else [])}
+    segments = []
+    for sec in outline:
+        t = sec.get("title") or "Section"
+        keep = prev_by_title.get(t)
+        if keep and keep.get("status") == "approved":
+            segments.append(keep)
+        else:
+            segments.append({"title": t, "status": "pending", "blocks": [],
+                             "citations": [], "grounding": "", "word_count": 0})
+    _save(email, assignment_lms_id,
+          outline_json=json.dumps(outline), segments_json=json.dumps(segments), scope=scope)
+    return load_paper(email, assignment_lms_id)
+
+
+def save_segment(email: str, assignment_lms_id: str, idx: int, segment: dict,
+                 status: str = "draft") -> dict:
+    paper = load_paper(email, assignment_lms_id)
+    if not paper or idx < 0 or idx >= len(paper["segments"]):
+        raise ValueError("bad segment index")
+    seg = paper["segments"][idx]
+    seg.update({"blocks": segment.get("blocks", []),
+                "citations": segment.get("citations", []),
+                "grounding": segment.get("grounding", ""),
+                "word_count": segment.get("word_count", 0),
+                "status": status})
+    paper["segments"][idx] = seg
+    _save(email, assignment_lms_id, segments_json=json.dumps(paper["segments"]))
+    return paper
+
+
+def save_segment_blocks(email: str, assignment_lms_id: str, idx: int, blocks: list) -> dict:
+    """Persist student-edited blocks for a section (right-click word edits).
+    Keeps the section's status/citations/grounding; only the prose changes.
+    Sanitises block shape and recomputes the word count."""
+    paper = load_paper(email, assignment_lms_id)
+    if not paper or idx < 0 or idx >= len(paper["segments"]):
+        raise ValueError("bad segment index")
+    clean = []
+    for b in blocks or []:
+        txt = str(b.get("text") or "").strip()
+        if not txt:
+            continue
+        if b.get("type") == "heading":
+            clean.append({"type": "heading", "level": int(b.get("level", 2) or 2), "text": txt})
+        else:
+            clean.append({"type": "paragraph", "text": txt})
+    seg = paper["segments"][idx]
+    seg["blocks"] = clean
+    seg["word_count"] = sum(len(b["text"].split()) for b in clean if b["type"] == "paragraph")
+    paper["segments"][idx] = seg
+    _save(email, assignment_lms_id, segments_json=json.dumps(paper["segments"]))
+    return paper
+
+
+def set_segment_status(email: str, assignment_lms_id: str, idx: int, status: str) -> dict:
+    paper = load_paper(email, assignment_lms_id)
+    if not paper or idx < 0 or idx >= len(paper["segments"]):
+        raise ValueError("bad segment index")
+    paper["segments"][idx]["status"] = status
+    _save(email, assignment_lms_id, segments_json=json.dumps(paper["segments"]))
+    return paper

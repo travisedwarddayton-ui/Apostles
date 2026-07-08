@@ -137,7 +137,8 @@ def read_current_courses(email: str) -> list[dict]:
             RETURN c.lms_id AS lms_id, c.code AS code, c.title AS title,
                    c.instructor AS instructor, c.term_start AS term_start,
                    c.term_end AS term_end, c.status AS status,
-                   c.progress AS progress, c.url AS url
+                   c.progress AS progress, c.url AS url,
+                   coalesce(c.image_status,'') AS image_status
             ORDER BY c.title
             """,
             {"email": email},
