@@ -44,6 +44,7 @@ playwright==1.49.0
 
 # PDF parsing (syllabus + course materials)
 pdfplumber==0.11.0
+pymupdf==1.28.0
 pypdf==5.1.0
 
 # DOCX + HTML parsing (course materials)

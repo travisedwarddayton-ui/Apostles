@@ -108,6 +108,19 @@ def extract_text(data: bytes, name: str, content_type: str) -> str:
     return ""
 
 
+# CID-keyed fonts without a ToUnicode map make pdfplumber/pypdf emit
+# "(cid:N)" placeholders instead of characters. PyMuPDF resolves these via
+# the font's own encoding, so it is the fallback when the primary extraction
+# comes back as placeholder soup.
+_CID_RE = re.compile(r"\(cid:\d+\)")
+
+
+def _cid_garbage(text: str) -> bool:
+    if not text.strip():
+        return False
+    return sum(len(m) for m in _CID_RE.findall(text)) > 0.05 * len(text)
+
+
 def _extract_pdf(data: bytes) -> str:
     try:
         import pdfplumber
@@ -115,11 +128,26 @@ def _extract_pdf(data: bytes) -> str:
         with pdfplumber.open(BytesIO(data)) as pdf:
             for pg in pdf.pages:
                 out.append(pg.extract_text() or "")
-        return "\n".join(out)
+        text = "\n".join(out)
     except Exception:
         from pypdf import PdfReader
         reader = PdfReader(BytesIO(data))
-        return "\n".join((pg.extract_text() or "") for pg in reader.pages)
+        text = "\n".join((pg.extract_text() or "") for pg in reader.pages)
+    if not _cid_garbage(text):
+        return text
+    try:
+        import fitz  # PyMuPDF
+        doc = fitz.open(stream=data, filetype="pdf")
+        retext = "\n".join(pg.get_text() for pg in doc)
+        if retext.strip() and not _cid_garbage(retext):
+            return retext
+    except Exception as e:
+        logger.warning("[populi embed] pymupdf fallback failed: %s", e)
+    # Fail closed: unusable placeholder soup is worse than no text — the
+    # embedder marks the resource unextractable and the reader falls back
+    # to the pdf.js viewer, which renders glyphs correctly regardless.
+    logger.warning("[populi embed] pdf text is CID garbage and fallback did not recover it")
+    return ""
 
 
 def _extract_docx(data: bytes) -> str:
