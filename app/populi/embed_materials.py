@@ -138,7 +138,11 @@ def _text_garbage(text: str) -> bool:
 
 def _ocr_pdf(data: bytes) -> str:
     """Rasterize with PyMuPDF and OCR with tesseract. Slow (seconds per
-    page, CPU) — ingestion-time only, never in a request path."""
+    page, CPU) — ingestion-time only, never in a request path.
+
+    Word-level confidence filter: tesseract reads non-text typography
+    (TOC dot leaders, rules, ornaments) as letter soup, but scores it
+    conf≈0 while genuine words score far higher — drop words below 10."""
     import fitz  # PyMuPDF
     import pytesseract
     from PIL import Image
@@ -147,7 +151,18 @@ def _ocr_pdf(data: bytes) -> str:
     for i, pg in enumerate(doc):
         pix = pg.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
         img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
-        out.append(pytesseract.image_to_string(img))
+        d = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
+        lines: list[list[str]] = []
+        prev_key = None
+        for j, word in enumerate(d["text"]):
+            if not word.strip() or float(d["conf"][j]) < 10:
+                continue
+            key = (d["block_num"][j], d["par_num"][j], d["line_num"][j])
+            if key != prev_key:
+                lines.append([])
+                prev_key = key
+            lines[-1].append(word)
+        out.append("\n".join(" ".join(w) for w in lines))
         if i % 10 == 0:
             logger.info("[populi embed] OCR page %d/%d", i + 1, doc.page_count)
     return "\n".join(out)
