@@ -28,12 +28,15 @@ Surfaces three things to the dashboard + study_coach agent:
 Used by the study_coach agent + a "weak spots" panel on the dashboard.
 """
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 
 from app.auth_utils import get_session_email
 from app.neo4j_driver import get_student_graph
 from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -270,17 +273,22 @@ async def concept_study_plan(name: str, request: Request):
         for w in weak_assignments
     ) or "- (no graded data yet)"
 
+    # Patristic grounding (HARD RULE: the shared corpus is always in context).
+    from app.patristics.coach_grounding import patristic_grounding
+    pat_block, _pat = await patristic_grounding(rec["name"], k=4)
+
     system = (
         "You are an academic study coach.  For one specific concept, output "
-        "a focused study plan.  Use ONLY the materials provided — never "
-        "invent a citation.  Output strict JSON, no prose, no fences."
+        "a focused study plan.  Use ONLY the materials and patristic passages "
+        "provided — never invent a citation.  Output strict JSON, no prose, no fences."
     )
     user = (
         f"Concept: {rec['name']}\n"
         f"Definition (from course materials): {description or '(none recorded)'}\n"
         f"\nWhere the student has struggled:\n{weak_block}\n"
         f"\nAvailable course materials linked to this concept:\n{materials_block}\n"
-        f"{_agency_block(email)}"
+        + (f"\n{pat_block}\n" if pat_block else "")
+        + f"{_agency_block(email)}"
         f"\nReturn JSON with these keys:\n"
         f"  - target_questions: array of 5 specific questions the student "
         f"should be able to answer to demonstrate mastery.  Sequence them "
@@ -429,21 +437,40 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
         LIMIT 200
         """, {"email": email, "name": name}))
 
-    citations: list[dict] = []
+    # ── Student-material grounding (top-K by cosine to the question) ──────────
+    student_citations: list[dict] = []
+    student_context = ""
+    grounding_mode = "semantic"
     if chunks:
         from app.chat.retrieval_query import compose_retrieval_query
+        # Semantic when a query-embedder is resident AND dimensions match the
+        # stored chunk vectors; otherwise fall back to lexical over the concept's
+        # own chunks. On the single 4090, Qwen-30B evicts the 8B embedder, so
+        # lexical is the *normal* live path — the Coach must degrade, not 503
+        # (mirrors doc_chat_graph's keyword fallback).
+        scored: list[dict] = []
         try:
             qvec = await _embed_question(
                 compose_retrieval_query(question, body.history))
-        except (httpx.HTTPError, KeyError) as e:
-            raise HTTPException(503, f"Embed service unavailable: {e}")
-        scored = [
-            {**dict(c), "score": _cosine(qvec, c.get("embedding") or [])}
-            for c in chunks
-        ]
+            scored = [
+                {**dict(c), "score": _cosine(qvec, c.get("embedding") or [])}
+                for c in chunks
+            ]
+            if not any(s["score"] for s in scored):
+                raise ValueError("no semantic signal (embedder dim mismatch or empty vectors)")
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            grounding_mode = "lexical"
+            logger.info("[coach chat] semantic unavailable (%s) — lexical fallback", e)
+            import re as _re
+            terms = _re.findall(r"[a-z]{3,}", question.lower())
+            scored = [
+                {**dict(c),
+                 "score": float(sum((c.get("text") or "").lower().count(t) for t in terms))}
+                for c in chunks
+            ]
         scored.sort(key=lambda x: x["score"], reverse=True)
         top = scored[: int(body.top_k)]
-        citations = [
+        student_citations = [
             {
                 "chunk_id": t["id"],
                 "material_title": t["material_title"],
@@ -453,53 +480,106 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
             }
             for t in top
         ]
-        context_blocks = "\n\n".join(
+        student_context = "\n\n".join(
             f"[Source: {t['material_title']}]\n{t['text']}"
             for t in top
         )
-    else:
-        # No chunks for this concept — ground on its description + tell Qwen
-        # to explain from first principles.
-        descriptions = [d for d in (concept["descriptions"] or []) if d]
-        context_blocks = (
-            f"(No course materials are extracted for this concept yet.)\n\n"
-            f"Working definition: {descriptions[0] if descriptions else '(none recorded)'}"
-        )
+
+    # ── Patristic grounding (HARD RULE: the Fathers are always in context) ────
+    from app.patristics.coach_grounding import (
+        patristic_grounding, patristic_citations, judge_faithfulness,
+    )
+    pat_block, pat_passages = await patristic_grounding(question, k=4)
+    pat_cites = patristic_citations(pat_passages)
+
+    # ── Real abstention (N12) — no "explain from first principles" ────────────
+    # If neither the student's own materials nor the shared corpus surface
+    # anything for this question, we say so honestly instead of inventing.
+    if not student_context and not pat_block:
+        return {
+            "ok": True,
+            "answer": (
+                f"I don't have any indexed material for “{concept['name']}” that "
+                f"speaks to this question yet. Once the course readings for this "
+                f"concept are processed I can ground an answer in them — for now "
+                f"I'd rather not guess."
+            ),
+            "citations": [],
+            "concept": concept["name"],
+            "grounded": False,
+            "abstained": True,
+            "faithfulness": {"verdict": "abstained", "unsupported": []},
+        }
+
+    context_blocks = "\n\n".join(b for b in (student_context, pat_block) if b)
+    citations = student_citations + pat_cites
 
     system = (
         "You are a study coach helping a college student master one specific "
-        "concept.  Use ONLY the retrieved context below — never invent a "
-        "citation or fact not present.  Be pedagogical: explain the underlying "
-        "idea, then give a concrete example.  When you cite, name the material "
-        "by its title.  If the context doesn't cover the question, say so "
-        "plainly and tell the student what to read.\n\n"
+        "concept.  Use ONLY the retrieved context below — course materials and "
+        "the shared patristic passages.  NEVER invent a fact, quotation, Father, "
+        "or citation not present in the context.  Be pedagogical: explain the "
+        "underlying idea, then give a concrete example.  When you cite, name the "
+        "source by its title/label exactly as shown.  If the context only "
+        "partially covers the question, answer what it supports and say plainly "
+        "what remains unanswered and what to read.\n\n"
         "Output ONLY a JSON object with key \"answer\" (string).  No reasoning, "
         "no preamble, no code fences."
     )
-    user_payload = (
-        f"Concept: {concept['name']}\n\n"
-        f"Retrieved context (course materials linked to this concept):\n---\n"
-        f"{context_blocks}\n---\n"
-        f"{_agency_block(email)}\n"
-        f"Student question: {question}\n\n"
-        f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
-    )
-    messages = [{"role": "system", "content": system}]
-    for h in (body.history or [])[-6:]:
-        if h.get("role") in ("user", "assistant") and h.get("content"):
-            messages.append({"role": h["role"], "content": h["content"]})
-    messages.append({"role": "user", "content": user_payload})
 
-    try:
-        bundle = await qwen_chat_json(messages, max_tokens=1500, temperature=0.3)
-    except QwenError as e:
-        raise HTTPException(503, f"Qwen unavailable: {e}")
+    def _build_messages(extra: str = "") -> list[dict]:
+        user_payload = (
+            f"Concept: {concept['name']}\n\n"
+            f"Retrieved context:\n---\n{context_blocks}\n---\n"
+            f"{_agency_block(email)}\n"
+            f"Student question: {question}\n"
+            f"{extra}\n"
+            f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
+        )
+        msgs = [{"role": "system", "content": system}]
+        for h in (body.history or [])[-6:]:
+            if h.get("role") in ("user", "assistant") and h.get("content"):
+                msgs.append({"role": h["role"], "content": h["content"]})
+        msgs.append({"role": "user", "content": user_payload})
+        return msgs
 
-    answer = (bundle.get("answer") if isinstance(bundle, dict) else "") or ""
+    async def _generate(extra: str = "") -> str:
+        try:
+            bundle = await qwen_chat_json(_build_messages(extra), max_tokens=1500, temperature=0.3)
+        except QwenError as e:
+            raise HTTPException(503, f"Qwen unavailable: {e}")
+        return ((bundle.get("answer") if isinstance(bundle, dict) else "") or "").strip()
+
+    # ── Generate → faithfulness gate (N9) → one stricter retry → downgrade ────
+    answer = await _generate()
+    verdict = await judge_faithfulness(answer, context_blocks)
+
+    if verdict["verdict"] == "unfaithful":
+        drop = "; ".join(verdict["unsupported"]) or "any claim not directly supported by the context"
+        answer = await _generate(
+            f"\nYour previous draft asserted claims the context does not support "
+            f"({drop}). Rewrite grounding EVERY claim strictly in the context; "
+            f"drop or explicitly flag anything you cannot support."
+        )
+        verdict = await judge_faithfulness(answer, context_blocks)
+
+    if verdict["verdict"] == "unfaithful":
+        # Downgrade, never commit unsupported prose. Hand back what we *can*
+        # ground: the sources, and an honest note.
+        answer = (
+            f"I can point you to the material on “{concept['name']}”, but I "
+            f"couldn't ground a full answer to this specific question without "
+            f"overstating what the sources say. See the cited passages below and "
+            f"tell me which part you'd like to go into."
+        )
+
     return {
         "ok": True,
-        "answer": answer.strip(),
+        "answer": answer,
         "citations": citations,
         "concept": concept["name"],
-        "fallback": not bool(citations),
+        "grounded": True,
+        "abstained": False,
+        "grounding": grounding_mode if student_context else "patristic-only",
+        "faithfulness": {"verdict": verdict["verdict"], "unsupported": verdict["unsupported"]},
     }

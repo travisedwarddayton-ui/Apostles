@@ -320,6 +320,23 @@ async def courses_page(request: Request):
     return resp
 
 
+@app.get("/coach", response_class=HTMLResponse)
+async def coach_page(request: Request):
+    """Study Coach — concept mastery grounded in the student's course materials
+    + the shared patristic corpus. Drives app/api/coach.py + app/api/concepts.py."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    resp = templates.TemplateResponse(
+        "coach.html", {"request": request, "student": student,
+                       "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.get("/material/{file_id}", response_class=HTMLResponse)
 async def material_page(file_id: str, request: Request):
     """Two-pane document workspace: grounded chat (left) + the document (right).
