@@ -169,7 +169,19 @@ async def render_document(email: str, file_id: str, reader: bool = False) -> dic
         if reader:
             try:
                 from app.populi.embed_materials import _extract_pdf
+                # No OCR here — this is a request path. Unmappable-font PDFs
+                # return "" and we reflow from the stored chunks instead
+                # (ingestion OCRs those), else fall back to the pdf.js viewer.
                 txt = _extract_pdf(data)
+                if len((txt or "").strip()) < 200:
+                    rows = get_student_graph(email).query(
+                        """
+                        MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)
+                              -[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid})
+                              -[:HAS_CHUNK]->(c:LMSChunk)
+                        RETURN c.text ORDER BY c.idx
+                        """, {"email": email, "fid": file_id})
+                    txt = "\n".join(t for (t,) in rows.result_set if t)
                 if len((txt or "").strip()) >= 200:
                     html = _pdf_text_to_html(txt)
                     if html:

@@ -86,14 +86,16 @@ def _looks_pdf(name: str, ctype: str, data: bytes) -> bool:
     return (ctype or "").lower().find("pdf") >= 0 or name.lower().endswith(".pdf") or data[:5] == b"%PDF-"
 
 
-def extract_text(data: bytes, name: str, content_type: str) -> str:
+def extract_text(data: bytes, name: str, content_type: str, *, ocr: bool = False) -> str:
     """Best-effort text extraction. Returns "" when unsupported (caller
-    marks the resource so it is not silently treated as embedded)."""
+    marks the resource so it is not silently treated as embedded).
+    ``ocr=True`` allows the slow tesseract rung for unmappable-font PDFs —
+    ingestion-time only."""
     name = name or ""
     ctype = content_type or ""
     try:
         if _looks_pdf(name, ctype, data):
-            return _extract_pdf(data)
+            return _extract_pdf(data, ocr=ocr)
         low = name.lower()
         if low.endswith(".docx") or "openxmlformats" in ctype:
             return _extract_docx(data)
@@ -108,20 +110,50 @@ def extract_text(data: bytes, name: str, content_type: str) -> str:
     return ""
 
 
-# CID-keyed fonts without a ToUnicode map make pdfplumber/pypdf emit
-# "(cid:N)" placeholders instead of characters. PyMuPDF resolves these via
-# the font's own encoding, so it is the fallback when the primary extraction
-# comes back as placeholder soup.
+# PDFs whose fonts lack a ToUnicode map extract as garbage: pdfplumber/pypdf
+# emit "(cid:N)" placeholder strings, PyMuPDF emits the raw glyph ids as
+# control/private-use codepoints. Both are unusable; when the mapping simply
+# doesn't exist in the file, only OCR can recover real text (the glyph
+# *drawings* are fine — pdf.js renders such documents correctly).
 _CID_RE = re.compile(r"\(cid:\d+\)")
 
 
-def _cid_garbage(text: str) -> bool:
+def _text_garbage(text: str) -> bool:
+    """True when extracted text is placeholder/mojibake soup rather than
+    prose: dense "(cid:N)" strings, or dense control / private-use-area /
+    replacement characters."""
     if not text.strip():
         return False
-    return sum(len(m) for m in _CID_RE.findall(text)) > 0.05 * len(text)
+    if sum(len(m) for m in _CID_RE.findall(text)) > 0.05 * len(text):
+        return True
+    import unicodedata
+    bad = sum(
+        1 for ch in text
+        if ch == "�"
+        or 0xE000 <= ord(ch) <= 0xF8FF
+        or (ch not in "\n\t\r\x0c" and unicodedata.category(ch).startswith("C"))
+    )
+    return bad > 0.05 * len(text)
 
 
-def _extract_pdf(data: bytes) -> str:
+def _ocr_pdf(data: bytes) -> str:
+    """Rasterize with PyMuPDF and OCR with tesseract. Slow (seconds per
+    page, CPU) — ingestion-time only, never in a request path."""
+    import fitz  # PyMuPDF
+    import pytesseract
+    from PIL import Image
+    doc = fitz.open(stream=data, filetype="pdf")
+    out = []
+    for i, pg in enumerate(doc):
+        pix = pg.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
+        img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+        out.append(pytesseract.image_to_string(img))
+        if i % 10 == 0:
+            logger.info("[populi embed] OCR page %d/%d", i + 1, doc.page_count)
+    return "\n".join(out)
+
+
+def _extract_pdf(data: bytes, *, ocr: bool = False) -> str:
     try:
         import pdfplumber
         out = []
@@ -133,20 +165,28 @@ def _extract_pdf(data: bytes) -> str:
         from pypdf import PdfReader
         reader = PdfReader(BytesIO(data))
         text = "\n".join((pg.extract_text() or "") for pg in reader.pages)
-    if not _cid_garbage(text):
+    if not _text_garbage(text):
         return text
     try:
         import fitz  # PyMuPDF
         doc = fitz.open(stream=data, filetype="pdf")
         retext = "\n".join(pg.get_text() for pg in doc)
-        if retext.strip() and not _cid_garbage(retext):
+        if retext.strip() and not _text_garbage(retext):
             return retext
     except Exception as e:
         logger.warning("[populi embed] pymupdf fallback failed: %s", e)
-    # Fail closed: unusable placeholder soup is worse than no text — the
-    # embedder marks the resource unextractable and the reader falls back
-    # to the pdf.js viewer, which renders glyphs correctly regardless.
-    logger.warning("[populi embed] pdf text is CID garbage and fallback did not recover it")
+    if ocr:
+        try:
+            logger.warning("[populi embed] pdf text unmappable — OCR recovery started")
+            retext = _ocr_pdf(data)
+            if retext.strip() and not _text_garbage(retext):
+                return retext
+        except Exception as e:
+            logger.warning("[populi embed] OCR fallback failed: %s", e)
+    # Fail closed: garbage is worse than no text — the embedder marks the
+    # resource unextractable and the reader falls back to the pdf.js viewer,
+    # which renders the glyphs correctly regardless.
+    logger.warning("[populi embed] pdf text is unmappable glyph soup; returning no text (ocr=%s)", ocr)
     return ""
 
 
@@ -262,7 +302,7 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
         if not data:
             failed += 1
             continue
-        text = extract_text(data, name or "", ctype or "")
+        text = extract_text(data, name or "", ctype or "", ocr=True)
         chunks = chunk_text(text)
         anchor = ("MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)"
                   "-[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid}) ")
