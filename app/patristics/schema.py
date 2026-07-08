@@ -146,6 +146,35 @@ def upsert_chunks(work_slug: str, father_slug: str, chunks: list[dict]) -> int:
     return len(payload)
 
 
+async def ingest_chunks(
+    work_slug: str,
+    father_slug: str,
+    chunks: list[dict],
+    *,
+    extract: bool = True,
+    tradition: str = "eastern_orthodox",
+) -> dict:
+    """Ingest patristic chunks AND build their concept layer in one call.
+
+    This is the entrypoint new-material loaders should use instead of
+    ``upsert_chunks`` directly, so concept extraction runs AUTOMATICALLY on every
+    ingest (parity with the coursework path). Both halves are idempotent:
+      * upsert MERGEs each chunk by id (re-ingest overwrites text, no dupes);
+      * extraction is guarded by the per-chunk content hash (unchanged text is
+        skipped without re-hitting the LLM), so re-ingesting identical material
+        is a cheap no-op.
+    Returns ``{"upserted": n, "extraction": <sweep summary or None>}``.
+    """
+    n = upsert_chunks(work_slug, father_slug, chunks)
+    result: dict = {"upserted": n, "extraction": None}
+    if extract and chunks:
+        # pass the exact ids we just wrote; the hash-guard makes this idempotent
+        from app.patristics.extraction import sweep
+        ids = [f"{work_slug}:{c['ordinal']}" for c in chunks]
+        result["extraction"] = await sweep(chunk_ids=ids, tradition=tradition)
+    return result
+
+
 def keyword_search(query: str, k: int = 6) -> list[dict]:
     """Keyword retrieval over the corpus. Returns passages tagged with the
     Father/Work so a paper cites the source, not 'course material'. Semantic

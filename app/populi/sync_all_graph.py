@@ -52,6 +52,7 @@ class SyncAllState(TypedDict):
     courses: list
     materials: dict        # offering_id -> {"files": [...], "stored": [...]}
     embed: dict
+    concepts: dict
     do_embed: bool
     error: Optional[str]
 
@@ -138,6 +139,19 @@ async def _embed(state: SyncAllState, config) -> dict:
     return {"embed": res}
 
 
+async def _extract_concepts(state: SyncAllState, config) -> dict:
+    """Build the concept layer the Coach reads (self-heals the student_email
+    belt, extracts per-resource concepts, writes :LMSConcept/:Concept chain).
+    Idempotent per-resource content hash — safe on every sync. Non-fatal."""
+    from app.sync.populi_concept_extraction import extract_populi_concepts
+    try:
+        res = await extract_populi_concepts(state["student_email"])
+    except Exception as e:
+        logger.warning("[populi sync-all] concept step failed: %s", e)
+        res = {"status": "error", "detail": str(e)[:200]}
+    return {"concepts": res}
+
+
 def _route_after_login(state: SyncAllState) -> str:
     if state.get("mfa_required") or state.get("status") == "login_failed":
         return "stop"
@@ -151,12 +165,14 @@ def build_graph():
     g.add_node("capture_images", _capture_images)
     g.add_node("crawl_materials", _crawl_materials)
     g.add_node("embed_step", _embed)
+    g.add_node("extract_concepts", _extract_concepts)
     g.set_entry_point("login")
     g.add_conditional_edges("login", _route_after_login, {"stop": END, "go": "discover_courses"})
     g.add_edge("discover_courses", "capture_images")
     g.add_edge("capture_images", "crawl_materials")
     g.add_edge("crawl_materials", "embed_step")
-    g.add_edge("embed_step", END)
+    g.add_edge("embed_step", "extract_concepts")
+    g.add_edge("extract_concepts", END)
     return g.compile()
 
 
@@ -188,7 +204,8 @@ async def run_populi_sync_all(
             final = await build_graph().ainvoke(
                 {"student_email": student_email, "portal_url": portal_url,
                  "status": "starting", "mfa_required": False, "courses": [],
-                 "materials": {}, "embed": {}, "do_embed": do_embed, "error": None},
+                 "materials": {}, "embed": {}, "concepts": {}, "do_embed": do_embed,
+                 "error": None},
                 config={"configurable": {"ctx": ctx}},
             )
             n_files = sum(len(v.get("stored") or []) for v in (final.get("materials") or {}).values())
@@ -200,6 +217,7 @@ async def run_populi_sync_all(
                 "materials": final.get("materials", {}),
                 "files_stored": n_files,
                 "embed": final.get("embed", {}),
+                "concepts": final.get("concepts", {}),
                 "error": final.get("error"),
             }
         finally:
