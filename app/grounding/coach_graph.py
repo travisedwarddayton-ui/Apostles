@@ -37,6 +37,7 @@ from app.neo4j_driver import get_student_graph
 from app.falkordb_helpers import rows_to_dicts
 from app.qwen import chat_json as qwen_chat_json, QwenError
 from app.patristics.schema import semantic_search
+from app.config import settings
 from app.patristics.coach_grounding import judge_faithfulness
 from app.grounding.sources import tradition_label, order_traditions
 
@@ -338,6 +339,20 @@ async def generate(state: CoachState) -> dict:
 
 async def judge(state: CoachState) -> dict:
     verdict = await judge_faithfulness(state.get("answer", ""), state["context_blocks"])
+    # Cheap independent faithfulness gate (HHEM-2.1-open, 110M, CPU). Additive and
+    # fail-open: it can only make the gate STRICTER — flipping an LLM-passed answer
+    # to "unfaithful" when its consistency with the retrieved context is clearly low
+    # (→ existing retry/downgrade path). Never blocks on its own error/None.
+    from app.grounding.faithfulness_hhem import score_faithfulness
+    hhem = await score_faithfulness(state["context_blocks"], state.get("answer", ""))
+    if hhem is not None:
+        verdict = {**verdict, "hhem": round(hhem, 4)}
+        if hhem < settings.hhem_threshold and verdict.get("verdict") != "unfaithful":
+            logger.info("[coach] HHEM gate flip: consistency %.3f < %.2f — marking unfaithful",
+                        hhem, settings.hhem_threshold)
+            verdict = {**verdict, "verdict": "unfaithful",
+                       "unsupported": (verdict.get("unsupported") or [])
+                       + [f"low context-consistency ({hhem:.2f})"]}
     return {"verdict": verdict}
 
 

@@ -43,6 +43,15 @@ class Settings(BaseSettings):
     kroki_url: str = 'http://kroki:8000'
     diagrams_enabled: bool = True
 
+    # HHEM-2.1-open faithfulness gate (110M cross-encoder, CPU) layered on the Coach
+    # LLM judge. Independent, cheap (~84ms), fail-open. An answer scoring below
+    # hhem_threshold against its retrieved context is treated as unfaithful (triggers
+    # the existing retry→downgrade path). Conservative threshold to avoid blocking
+    # borderline-but-grounded answers; tune from logs.
+    hhem_gate_enabled: bool = True
+    hhem_model: str = 'vectara/hallucination_evaluation_model'
+    hhem_threshold: float = 0.3
+
     class Config:
         env_file = ".env"
 
