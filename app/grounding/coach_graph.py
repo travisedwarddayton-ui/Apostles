@@ -6,6 +6,12 @@ saved source selection). This graph reads the ACTIVE sources (institution-availa
 those pools — nothing more. Uncheck the Eastern Fathers and that corpus vanishes
 from retrieval, the prompt, and the citations; no code branch per denomination.
 
+When more than one *tradition* is active the answer is produced as SEPARATE
+per-tradition sections (Eastern / Western / …) plus a synthesis, so the East and
+West responses render as distinct, colour-coded panels rather than one blended
+blob. Every substantive theological claim carries a short verbatim quotation and a
+Turabian-formatted source, so each claim can be traced and interrogated.
+
 Flow (genuine generate → evaluate → refine, per the patristic-lens contract):
 
     resolve_sources → retrieve → assemble → ┬─(no grounding)→ abstain → END
@@ -20,6 +26,7 @@ LLM-judge (app.patristics.coach_grounding.judge_faithfulness) gates every answer
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any, TypedDict
@@ -30,13 +37,14 @@ from app.neo4j_driver import get_student_graph
 from app.falkordb_helpers import rows_to_dicts
 from app.qwen import chat_json as qwen_chat_json, QwenError
 from app.patristics.schema import semantic_search
-from app.patristics.context import HEADER as PATRISTIC_HEADER
 from app.patristics.coach_grounding import judge_faithfulness
-from app.homework.paper_grounding import cite_label
+from app.grounding.sources import tradition_label, order_traditions
 
 logger = logging.getLogger(__name__)
 
 CORPUS_K = 4
+
+_EXT_RE = re.compile(r"\.(pdf|docx?|txt|md|pptx?|rtf)$", re.I)
 
 
 class CoachState(TypedDict, total=False):
@@ -47,21 +55,43 @@ class CoachState(TypedDict, total=False):
     top_k: int
     # resolved config
     sources: list[dict]            # [{key,label,kind,graph_name,tradition}]
+    traditions: list[dict]         # [{id,label}] — active corpus traditions, ordered
     # retrieval
     student_context: str
-    student_citations: list[dict]
     corpus_context: str
-    corpus_citations: list[dict]
     context_blocks: str
     citations: list[dict]
     agency: str
     # generation / gate
     retried: bool
     retry_extra: str
-    answer: str
+    answer: str                    # flat text (history + judge)
+    sections: list[dict]           # [{tradition,label,body}] when multi-tradition
+    synthesis: str
     verdict: dict
     # output
     result: dict
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _turabian(c: dict) -> str:
+    """A Turabian-style reference from the metadata we actually have — never
+    fabricating publisher/year we don't hold. Patristic: 'Author, Work locator.';
+    coursework: the cleaned document title."""
+    if c.get("kind") == "patristic":
+        parts = [x for x in (c.get("father"), c.get("work")) if x]
+        base = ", ".join(parts) if parts else (c.get("material_title") or "Patristic source")
+        ref = f" {c['ref']}" if c.get("ref") else ""
+        return (base + ref).strip().rstrip(".") + "."
+    title = _EXT_RE.sub("", c.get("material_title") or "Course material")
+    return title.strip().rstrip(".") + "."
+
+
+def _cite_label_from_passage(p: dict) -> str:
+    parts = [x for x in (p.get("father"), p.get("work")) if x]
+    base = ", ".join(parts) if parts else (p.get("material") or "Patristic source")
+    return base + (f" {p['ref']}" if p.get("ref") else "")
 
 
 # ── nodes ─────────────────────────────────────────────────────────────────────
@@ -69,11 +99,19 @@ class CoachState(TypedDict, total=False):
 async def resolve_sources(state: CoachState) -> dict:
     from app.grounding.institution import active_sources_for
     active = await active_sources_for(state["email"])
-    return {"sources": [
-        {"key": s.key, "label": s.label, "kind": s.kind,
-         "graph_name": s.graph_name, "tradition": s.tradition}
-        for s in active
-    ]}
+    trad_ids: list[str] = []
+    for s in active:
+        if s.tradition and s.tradition not in trad_ids:
+            trad_ids.append(s.tradition)
+    traditions = [{"id": t, "label": tradition_label(t)} for t in order_traditions(trad_ids)]
+    return {
+        "sources": [
+            {"key": s.key, "label": s.label, "kind": s.kind,
+             "graph_name": s.graph_name, "tradition": s.tradition}
+            for s in active
+        ],
+        "traditions": traditions,
+    }
 
 
 def _score_lexical(question: str, chunks: list[dict], top_k: int) -> list[dict]:
@@ -90,11 +128,10 @@ async def retrieve(state: CoachState) -> dict:
     """Fan retrieval out over ONLY the active sources."""
     email, question = state["email"], state["question"]
     top_k = int(state.get("top_k") or 8)
-    src_keys = {s["key"] for s in state.get("sources", [])}
 
-    student_context, student_citations = "", []
+    student_context = ""
+    citations: list[dict] = []
     corpus_blocks: list[str] = []
-    corpus_citations: list[dict] = []
 
     for s in state.get("sources", []):
         if s["kind"] == "coursework":
@@ -110,11 +147,14 @@ async def retrieve(state: CoachState) -> dict:
             if not chunks:
                 continue
             top = _score_lexical(question, chunks, top_k)
-            student_citations = [{
-                "chunk_id": t["id"], "material_title": t["material_title"],
-                "source": "coursework", "source_key": "coursework",
-                "score": round(t["score"], 4), "preview": (t["text"] or "")[:200],
-            } for t in top]
+            for t in top:
+                citations.append({
+                    "chunk_id": t["id"], "material_title": t["material_title"],
+                    "source": "coursework", "source_key": "coursework",
+                    "tradition": None, "tradition_label": tradition_label(None),
+                    "kind": "coursework",
+                    "score": round(t["score"], 4), "preview": (t["text"] or "")[:200],
+                })
             student_context = "\n\n".join(
                 f"[Source: {t['material_title']}]\n{t['text']}" for t in top)
 
@@ -126,31 +166,34 @@ async def retrieve(state: CoachState) -> dict:
                 passages = []
             if not passages:
                 continue
-            header = (PATRISTIC_HEADER if s["key"] == "patristic_eastern"
-                      else f"SHARED REFERENCE — {s['label']} (cite any you use with the "
-                           f"exact label shown, and NEVER invent a source, work, or quotation):")
+            tlabel = tradition_label(s.get("tradition"))
+            header = (f"[TRADITION: {s.get('tradition') or s['key']} — {tlabel}] "
+                      f"shared reference passages (cite any you use with the exact label "
+                      f"shown; NEVER invent a source, work, or quotation):")
             lines = [header]
             for p in passages:
-                lines.append(f"\n(cite in text as: {cite_label(p)})\n{(p.get('text') or '').strip()}")
+                label = _cite_label_from_passage(p)
+                lines.append(f"\n(cite in text as: {label})\n{(p.get('text') or '').strip()}")
+                citations.append({
+                    "chunk_id": p.get("ref") or "",
+                    "material_title": label,
+                    "source": s["key"], "source_key": s["key"],
+                    "tradition": s.get("tradition"), "tradition_label": tlabel,
+                    "kind": p.get("kind") or "patristic",
+                    "father": p.get("father") or "", "work": p.get("work") or "",
+                    "ref": p.get("ref") or "",
+                    "score": round(float(p.get("score") or 0.0), 4),
+                    "preview": (p.get("text") or "")[:200],
+                })
             corpus_blocks.append("\n".join(lines))
-            corpus_citations.extend({
-                "chunk_id": p.get("ref") or "",
-                "material_title": cite_label(p),
-                "source": s["key"], "source_key": s["key"],
-                "tradition": s.get("tradition"),
-                "score": round(float(p.get("score") or 0.0), 4),
-                "preview": (p.get("text") or "")[:200],
-            } for p in passages)
 
     corpus_context = "\n\n".join(corpus_blocks)
     context_blocks = "\n\n".join(b for b in (student_context, corpus_context) if b)
     return {
         "student_context": student_context,
-        "student_citations": student_citations,
         "corpus_context": corpus_context,
-        "corpus_citations": corpus_citations,
         "context_blocks": context_blocks,
-        "citations": student_citations + corpus_citations,
+        "citations": citations,
     }
 
 
@@ -175,36 +218,64 @@ async def abstain(state: CoachState) -> dict:
         "answer": ("None of your enabled sources have material that speaks to this "
                    "yet — rather than guess, I'd point you to sync your courses, ask "
                    "about a topic they cover, or enable more reference sources."),
-        "citations": [], "grounded": False, "abstained": True,
+        "citations": [], "references": [], "sections": [], "synthesis": "",
+        "grounded": False, "abstained": True,
         "sources_used": [s["key"] for s in state.get("sources", [])],
         "faithfulness": {"verdict": "abstained", "unsupported": []},
     }}
 
 
-def _system_prompt(sources: list[dict]) -> str:
-    names = ", ".join(s["label"] for s in sources) or "the retrieved context"
+_QUOTE_RULE = (
+    "Support each substantive theological claim with a SHORT verbatim quotation "
+    "(≤25 words, in double quotes) taken word-for-word from the passages, and "
+    "name its source inline exactly as its '(cite in text as: ...)' label shows. "
+    "NEVER invent a quotation, source, Father, work, or citation."
+)
+
+
+def _base_system() -> str:
     return (
         "You are a study coach for a college theology student.  Ground your answer "
-        f"ONLY in the retrieved context below, which is drawn from: {names}.  NEVER "
-        "invent a fact, quotation, Father, work, or citation not present in the "
-        "context.  Be pedagogical: explain the idea, then a concrete example, and "
-        "connect it across the student's courses when the context supports it.  When "
-        "you cite, name the source by its title/label exactly as shown.  If different "
-        "sources frame an idea differently, present that as complementary "
-        "granularity where they agree and note honestly where they genuinely differ "
-        "— never flatten one into the other.  If the context only partially covers "
-        "the question, answer what it supports and say plainly what's missing.\n\n"
+        "ONLY in the retrieved context below.  Be pedagogical: explain the idea, then "
+        "a concrete example.  " + _QUOTE_RULE + "\n\n"
+    )
+
+
+def _system_prompt(state: CoachState) -> str:
+    traditions = state.get("traditions") or []
+    if len(traditions) >= 1 and state.get("corpus_context"):
+        order = "; ".join(f'"{t["id"]}" ({t["label"]})' for t in traditions)
+        return (
+            _base_system() +
+            "The student has enabled more than one tradition, so answer each "
+            "SEPARATELY.  Output ONLY a JSON object of the form "
+            '{"sections":[{"tradition":"<id>","body":"<answer>"}],"synthesis":"<text>"}.  '
+            f"Produce EXACTLY one section per tradition, in this order: {order}.  "
+            "Ground each section ONLY in that tradition's passages (each shared block "
+            "is tagged [TRADITION: <id> — <label>]) plus the student's own course "
+            "materials where they pertain.  In the synthesis, say where the traditions "
+            "frame the idea at complementary levels of granularity versus where they "
+            "genuinely differ — irenic by default, honest about real divergence; never "
+            "flatten one into the other.  No reasoning, no preamble, no code fences."
+        )
+    return (
+        _base_system() +
+        "Connect the idea across the student's courses when the context supports it. "
+        "If the context only partially covers the question, answer what it supports "
+        "and say plainly what's missing.\n\n"
         "Output ONLY a JSON object with key \"answer\" (string).  No reasoning, no "
         "preamble, no code fences."
     )
 
 
 def _messages(state: CoachState, extra: str = "") -> list[dict]:
+    structured = bool(state.get("traditions")) and bool(state.get("corpus_context"))
+    ask = ('Respond with ONLY: {"sections":[{"tradition":"...","body":"..."}],"synthesis":"..."}'
+           if structured else 'Respond with ONLY a JSON object: {"answer": "..."}')
     payload = (f"Retrieved context:\n---\n{state['context_blocks']}\n---\n"
                f"{state.get('agency') or ''}\n"
-               f"Student question: {state['question']}\n{extra}\n"
-               f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}")
-    msgs = [{"role": "system", "content": _system_prompt(state.get("sources", []))}]
+               f"Student question: {state['question']}\n{extra}\n{ask}")
+    msgs = [{"role": "system", "content": _system_prompt(state)}]
     for h in (state.get("history") or [])[-6:]:
         if h.get("role") in ("user", "assistant") and h.get("content"):
             msgs.append({"role": h["role"], "content": h["content"]})
@@ -212,17 +283,53 @@ def _messages(state: CoachState, extra: str = "") -> list[dict]:
     return msgs
 
 
+def _parse_sections(bundle: Any, traditions: list[dict]) -> tuple[list[dict], str]:
+    """Validate the model's structured output → ([{tradition,label,body}], synthesis).
+    Keeps only sections whose tradition is actually active; drops empties."""
+    if not isinstance(bundle, dict):
+        return [], ""
+    label_by_id = {t["id"]: t["label"] for t in traditions}
+    active_ids = list(label_by_id)
+    out: list[dict] = []
+    for sec in (bundle.get("sections") or []):
+        if not isinstance(sec, dict):
+            continue
+        tid = str(sec.get("tradition") or "").strip()
+        body = str(sec.get("body") or "").strip()
+        if tid in label_by_id and body:
+            out.append({"tradition": tid, "label": label_by_id[tid], "body": body})
+    # preserve the intended tradition order
+    out.sort(key=lambda s: active_ids.index(s["tradition"]))
+    synthesis = str(bundle.get("synthesis") or "").strip()
+    return out, synthesis
+
+
+def _flatten(sections: list[dict], synthesis: str) -> str:
+    parts = [f"[{s['label']}]\n{s['body']}" for s in sections]
+    if synthesis:
+        parts.append(f"[Synthesis]\n{synthesis}")
+    return "\n\n".join(parts)
+
+
 async def generate(state: CoachState) -> dict:
+    structured = bool(state.get("traditions")) and bool(state.get("corpus_context"))
     try:
         bundle = await qwen_chat_json(
             _messages(state, state.get("retry_extra", "")),
-            max_tokens=1500, temperature=0.3)
+            max_tokens=2000, temperature=0.3)
     except QwenError as e:
-        # surface as a downgrade rather than raising through the graph
-        return {"answer": "", "verdict": {"verdict": "unverified",
-                "unsupported": [], "reason": f"qwen unavailable: {e}"}}
+        return {"answer": "", "sections": [], "synthesis": "",
+                "verdict": {"verdict": "unverified", "unsupported": [],
+                            "reason": f"qwen unavailable: {e}"}}
+
+    if structured:
+        sections, synthesis = _parse_sections(bundle, state.get("traditions", []))
+        if sections:
+            return {"sections": sections, "synthesis": synthesis,
+                    "answer": _flatten(sections, synthesis)}
+        # fell back to unstructured — salvage any plain answer string
     answer = ((bundle.get("answer") if isinstance(bundle, dict) else "") or "").strip()
-    return {"answer": answer}
+    return {"answer": answer, "sections": [], "synthesis": ""}
 
 
 async def judge(state: CoachState) -> dict:
@@ -242,14 +349,50 @@ def prep_retry(state: CoachState) -> dict:
         or "any claim not supported by the context"
     return {"retried": True, "retry_extra": (
         f"\nYour previous draft asserted unsupported claims ({drop}). Rewrite "
-        f"grounding EVERY claim strictly in the context; drop anything you cannot support.")}
+        f"grounding EVERY claim strictly in the context; drop anything you cannot "
+        f"support, and keep every quotation verbatim from the passages.")}
+
+
+def _build_references(citations: list[dict], traditions: list[dict]) -> list[dict]:
+    """Turabian references grouped by tradition (deduped), in tradition order then
+    the student's own materials last — so each claim's source is interrogable."""
+    order = [t["id"] for t in traditions]
+    groups: dict[str, dict] = {}
+    for c in citations:
+        tid = c.get("tradition")   # None → coursework
+        g = groups.setdefault(tid, {
+            "tradition": tid,
+            "label": c.get("tradition_label") or tradition_label(tid),
+            "entries": [], "_seen": set(),
+        })
+        entry = _turabian(c)
+        key = entry.lower()
+        if entry and key not in g["_seen"]:
+            g["_seen"].add(key)
+            g["entries"].append({"entry": entry, "preview": c.get("preview") or "",
+                                 "source": c.get("source_key")})
+
+    def rank(tid):
+        if tid is None:
+            return (2, 0)               # coursework last
+        return (1, order.index(tid)) if tid in order else (1, 99)
+
+    out = []
+    for tid in sorted(groups, key=rank):
+        g = groups[tid]
+        out.append({"tradition": g["tradition"], "label": g["label"], "entries": g["entries"]})
+    return out
 
 
 def finalize(state: CoachState) -> dict:
     return {"result": {
         "ok": True,
         "answer": state.get("answer", ""),
+        "sections": state.get("sections", []),
+        "synthesis": state.get("synthesis", ""),
+        "traditions": state.get("traditions", []),
         "citations": state.get("citations", []),
+        "references": _build_references(state.get("citations", []), state.get("traditions", [])),
         "grounded": True, "abstained": False,
         "sources_used": [s["key"] for s in state.get("sources", [])],
         "grounding": "coursework+corpus" if state.get("student_context") else "corpus-only",
@@ -263,9 +406,12 @@ def downgrade(state: CoachState) -> dict:
     return {"result": {
         "ok": True,
         "answer": ("I couldn't ground a full answer to that without overstating what "
-                   "your enabled sources actually say. See the cited passages below — "
+                   "your enabled sources actually say. See the cited sources below — "
                    "tell me which part to dig into and I'll stay closer to the text."),
+        "sections": [], "synthesis": "",
+        "traditions": state.get("traditions", []),
         "citations": state.get("citations", []),
+        "references": _build_references(state.get("citations", []), state.get("traditions", [])),
         "grounded": True, "abstained": False,
         "sources_used": [s["key"] for s in state.get("sources", [])],
         "grounding": "downgraded",
@@ -323,6 +469,7 @@ async def run_coach(email: str, question: str,
         "retried": False, "retry_extra": "",
     })
     return state.get("result") or {
-        "ok": True, "answer": "", "citations": [], "grounded": False,
-        "abstained": True, "faithfulness": {"verdict": "unverified", "unsupported": []},
+        "ok": True, "answer": "", "citations": [], "references": [], "sections": [],
+        "synthesis": "", "grounded": False, "abstained": True,
+        "faithfulness": {"verdict": "unverified", "unsupported": []},
     }

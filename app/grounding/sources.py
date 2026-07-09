@@ -68,6 +68,34 @@ _REGISTRY: dict[str, Source] = {
 }
 
 
+# Tradition display metadata (drives the East/West visual split + section order).
+# Data, not branches: a new corpus tradition is a row here, never an `if`.
+# Order follows the Orthodox-first taxonomy ([[project-apostles-patristic-taxonomy]]).
+TRADITION_ORDER = [
+    "eastern_orthodox", "oriental_orthodox", "roman_catholic", "reformed", "lutheran",
+]
+TRADITION_LABELS = {
+    "eastern_orthodox": "Eastern · Orthodox",
+    "oriental_orthodox": "Oriental Orthodox",
+    "roman_catholic": "Western · Scholastic",
+    "reformed": "Reformed",
+    "lutheran": "Lutheran",
+}
+
+
+def tradition_label(t: str | None) -> str:
+    if not t:
+        return "Your course materials"
+    return TRADITION_LABELS.get(t, t.replace("_", " ").title())
+
+
+def order_traditions(traditions: list[str]) -> list[str]:
+    return sorted(
+        traditions,
+        key=lambda t: TRADITION_ORDER.index(t) if t in TRADITION_ORDER else 99,
+    )
+
+
 def all_sources() -> list[Source]:
     return list(_REGISTRY.values())
 
