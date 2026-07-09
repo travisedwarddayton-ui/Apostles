@@ -320,6 +320,49 @@ async def courses_page(request: Request):
     return resp
 
 
+@app.get("/assignments", response_class=HTMLResponse)
+async def assignments_page(request: Request):
+    """Every assignment the student has, grouped by course (Student-anchored)."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    graph = get_student_graph(email)
+    res = graph.query(
+        """
+        MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse)
+              -[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        RETURN c.lms_id AS course_id, coalesce(c.code,'') AS code,
+               coalesce(c.title,'Course') AS course_title,
+               a.lms_id AS id, coalesce(a.title,'Assignment') AS title,
+               coalesce(a.due_date,'') AS due,
+               coalesce(a.points_possible, a.points, '') AS points,
+               coalesce(a.status,'') AS status, a.submission_score AS score
+        ORDER BY course_title ASC, coalesce(a.due_date,'9999') ASC, title ASC
+        """, {"email": email})
+    groups: dict = {}
+    order: list = []
+    for cid, code, ctitle, aid, title, due, points, status, score in res.result_set:
+        key = cid or ctitle
+        if key not in groups:
+            groups[key] = {"course_id": cid, "code": code, "title": ctitle, "assignments": []}
+            order.append(key)
+        graded = score is not None and str(score).strip() != ""
+        groups[key]["assignments"].append({
+            "id": aid, "title": title, "due": due, "points": points,
+            "status": status, "score": score, "graded": graded})
+    grouped = [groups[k] for k in order]
+    total = sum(len(g["assignments"]) for g in grouped)
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    resp = templates.TemplateResponse(
+        "assignments.html",
+        {"request": request, "student": student, "groups": grouped, "total": total,
+         "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.get("/coach", response_class=HTMLResponse)
 async def coach_page(request: Request):
     """Study Coach — concept mastery grounded in the student's course materials
