@@ -392,12 +392,14 @@ from pydantic import BaseModel as _BaseModel
 class _DiagramBody(_BaseModel):
     text: str
     title: str | None = None
+    mobile: bool = False
 
 
 @router.post("/coach/diagram")
 async def coach_diagram(body: _DiagramBody, request: Request):
-    """Parameterised concept-diagram service — turn any grounded explanation into a
-    C4 diagram. Shared by the Coach and the document reader. Fails open (ok:false)."""
+    """Parameterised concept-diagram service — turn any grounded explanation into a mind
+    map. ``mobile`` selects the portrait (tall/narrow) variant. Shared by the Coach and
+    the document reader. Fails open (ok:false)."""
     email = _student_email(request)
     if not email:
         raise HTTPException(401, "Not authenticated")
@@ -405,7 +407,8 @@ async def coach_diagram(body: _DiagramBody, request: Request):
     if not text:
         return {"ok": False}
     from app.grounding.diagram import concept_diagram
-    return await concept_diagram(text, title=(body.title or "Concept")[:80])
+    return await concept_diagram(text, title=(body.title or "Concept")[:80],
+                                 mobile=bool(body.mobile))
 
 
 @router.get("/coach/topics")

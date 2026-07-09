@@ -79,6 +79,14 @@
     border:1px solid #E6E3FF;border-radius:10px;padding:12px 14px;font:inherit;font-size:13.5px;font-weight:700;
     color:#3B29FF;cursor:pointer}
   .cdia-openbtn:hover{background:#F3F1FF}
+  /* always-open inline diagram (no click needed to see it) */
+  .cdia .cdia-cap{display:flex;align-items:center;justify-content:space-between;padding:9px 13px;font-size:12.5px;
+    font-weight:700;color:#3B29FF;background:#FBFAFF;border:1px solid #E6E3FF;border-bottom:none;border-radius:10px 10px 0 0}
+  .cdia .cdia-cap .cdia-fs{border:none;background:none;font:inherit;font-size:11.5px;font-weight:600;color:#6D5BE0;cursor:pointer;padding:0}
+  .cdia .cdia-cap .cdia-fs:hover{color:#3B29FF}
+  .cdia .cdia-body{border:1px solid #E6E3FF;border-radius:0 0 10px 10px}
+  /* mobile serves a portrait (tall/narrow) variant that fits the screen width fully */
+  @media(max-width:820px){ .cdia .cdia-body img{max-width:100%;height:auto} }
   /* fullscreen lightbox */
   .dlb{position:fixed;inset:0;z-index:9999;background:rgba(10,10,20,.9);display:flex;align-items:center;justify-content:center}
   .dlb[hidden]{display:none}
@@ -314,20 +322,17 @@ async function attachDiagram(container, title, text){
   box.innerHTML = '<div class="cdia-head"><span class="spin"></span> sketching a concept diagram…</div>';
   container.appendChild(box); stream.scrollTop = stream.scrollHeight;
   try{
+    const isMobile = window.matchMedia('(max-width:820px)').matches;
     const d = await fetch('/api/coach/diagram', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({title: (title||'Concept').slice(0,80), text})}).then(r=>r.json());
+      body: JSON.stringify({title: (title||'Concept').slice(0,80), text, mobile: isMobile})}).then(r=>r.json());
     if(!(d && d.ok && d.data_uri)){ box.remove(); return; }
     const uri = d.data_uri;
-    if(window.matchMedia('(max-width:820px)').matches){
-      // mobile: a tap-card that opens the diagram at native mobile dimensions
-      box.innerHTML = '<button class="cdia-openbtn" type="button">◫ View concept diagram <span>⛶</span></button>';
-      box.querySelector('button').onclick = ()=> openLightbox(uri);
-    } else {
-      box.innerHTML = '<details open><summary>◫ Concept diagram<span class="cdia-fs">⛶ fullscreen</span></summary>'
-        + '<div class="cdia-body"><img src="' + uri + '" alt="concept diagram" loading="lazy"></div></details>';
-      box.querySelector('img').onclick = ()=> openLightbox(uri);
-      box.querySelector('.cdia-fs').onclick = e=>{ e.preventDefault(); openLightbox(uri); };
-    }
+    // always render the diagram open inline (mobile + desktop) — no click to reveal it
+    box.innerHTML = '<div class="cdia-cap">◫ Concept diagram'
+      + '<button class="cdia-fs" type="button">⛶ fullscreen</button></div>'
+      + '<div class="cdia-body"><img src="' + uri + '" alt="concept diagram" loading="lazy"></div>';
+    box.querySelector('img').onclick = ()=> openLightbox(uri);
+    box.querySelector('.cdia-fs').onclick = ()=> openLightbox(uri);
     stream.scrollTop = stream.scrollHeight;
   }catch(_){ box.remove(); }
 }

@@ -31,16 +31,25 @@ from app.qwen import chat_json, QwenError
 logger = logging.getLogger(__name__)
 
 _CACHE = "coach_diagrams"
-_HEADER = (
-    "@startmindmap\n"
-    "<style>\n"
-    "mindmapDiagram {\n"
-    "  node { BackgroundColor #FFF8E7; LineColor #8B6B2E; }\n"
-    "  :depth(0) { BackgroundColor #E7D8B0; }\n"
-    "  :depth(1) { BackgroundColor #F3E9D2; }\n"
-    "}\n"
-    "</style>\n"
-)
+
+
+def _style(extra: str = "") -> str:
+    return (
+        "<style>\n"
+        "mindmapDiagram {\n"
+        "  node { BackgroundColor #FFF8E7; LineColor #8B6B2E;" + extra + " }\n"
+        "  :depth(0) { BackgroundColor #E7D8B0; }\n"
+        "  :depth(1) { BackgroundColor #F3E9D2; }\n"
+        "}\n"
+        "</style>\n"
+    )
+
+
+# Desktop = wide (landscape). Mobile = a portrait-optimised variant: MaximumWidth
+# wraps node text into narrow, tall boxes so the whole map is taller-than-wide and
+# fits a phone screen fitted to its width (no horizontal scroll, no tap to reveal).
+_HEADER = "@startmindmap\n" + _style()
+_HEADER_M = "@startmindmap\n" + _style(" MaximumWidth 120; FontSize 15;")
 _FOOTER = "@endmindmap"
 
 _SYSTEM = (
@@ -70,7 +79,8 @@ _SYSTEM = (
 )
 
 
-def _key(text: str, style: str = "mind") -> str:
+def _key(text: str, mobile: bool = False) -> str:
+    style = "mind_m" if mobile else "mind"
     norm = re.sub(r"\s+", " ", (text or "").strip().lower())
     return hashlib.sha256(f"{style}|{norm}".encode("utf-8")).hexdigest()
 
@@ -99,9 +109,10 @@ def _sanitize_body(body: str) -> str:
     return "\n".join(out).strip()
 
 
-def _wrap(title: str, body: str) -> str:
+def _wrap(title: str, body: str, mobile: bool = False) -> str:
     t = re.sub(r"\s+", " ", (title or "Concept")).strip()[:60] or "Concept"
-    return f"{_HEADER}* {t}\n{body}\n{_FOOTER}"
+    header = _HEADER_M if mobile else _HEADER
+    return f"{header}* {t}\n{body}\n{_FOOTER}"
 
 
 async def _gen_body(title: str, text: str, fix_error: str | None = None) -> str:
@@ -139,16 +150,17 @@ async def _render_kroki(puml: str) -> tuple[bool, str]:
     return False, (r.text or "")[:300]
 
 
-async def concept_diagram(text: str, title: str = "Concept") -> dict:
-    """Return {ok, data_uri, cached} for a mind map of the explanation. Fails OPEN
-    ({ok: False}) — a diagram is never allowed to break an explanation."""
+async def concept_diagram(text: str, title: str = "Concept", mobile: bool = False) -> dict:
+    """Return {ok, data_uri, cached} for a mind map of the explanation. ``mobile`` picks
+    the portrait-optimised (tall/narrow) variant. Fails OPEN ({ok: False}) — a diagram is
+    never allowed to break an explanation."""
     if not settings.diagrams_enabled:
         return {"ok": False, "disabled": True}
     text = (text or "").strip()
     if len(text) < 40:                       # too little to model meaningfully
         return {"ok": False}
 
-    key = _key(text)
+    key = _key(text, mobile)
     try:
         hit = await _db()[_CACHE].find_one({"_id": key})
     except Exception:
@@ -159,11 +171,11 @@ async def concept_diagram(text: str, title: str = "Concept") -> dict:
     body = await _gen_body(title, text)
     if not body:
         return {"ok": False}
-    ok, out = await _render_kroki(_wrap(title, body))
+    ok, out = await _render_kroki(_wrap(title, body, mobile))
     if not ok:                                # one repair pass with the error
         body = await _gen_body(title, text, fix_error=out)
         if body:
-            ok, out = await _render_kroki(_wrap(title, body))
+            ok, out = await _render_kroki(_wrap(title, body, mobile))
     if not ok:
         logger.warning("[diagram] render failed after retry: %s", out[:140])
         return {"ok": False}
