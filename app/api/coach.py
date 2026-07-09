@@ -580,22 +580,18 @@ class _CoachChatBody(_BaseModel):
 async def coach_chat(body: _CoachChatBody, request: Request):
     """Concept-agnostic study-coach chat — the PRIMARY Coach surface.
 
-    A single GPT-style chat window: the student asks anything, and we ground the
-    answer across ALL of their course materials (every course/concept) plus the
-    shared patristic corpus — no concept has to be selected first. The concept
-    graph works behind the scenes for retrieval; it is not navigation.
+    A single GPT-style chat window: the student asks anything, and the Coach
+    LangGraph (app.grounding.coach_graph) grounds the answer across the student's
+    ACTIVE sources only — their course materials plus whichever reference corpora
+    they've enabled via the source checkboxes (GET/PUT /coach/config). A student
+    who unchecks the Eastern Fathers gets no Orthodox grounding or citations.
 
-    Same discipline as the per-concept chat: patristic overlay (HARD RULE),
-    real abstention when nothing grounds, an LLM-judge faithfulness gate with one
-    stricter retry then downgrade-never-commit, and citations. The per-concept
-    endpoints remain for deep-dives built on top of this.
+    Discipline lives in the graph: source-scoped retrieval, real abstention when
+    nothing grounds, an LLM-judge faithfulness gate with one stricter retry then
+    downgrade-never-commit, and per-source citations. The per-concept endpoints
+    remain for deep-dives built on top of this.
     """
-    import httpx
-    from app.qwen import chat_json as qwen_chat_json, QwenError
-    from app.api.lms import _embed_question, _cosine
-    from app.patristics.coach_grounding import (
-        patristic_grounding, patristic_citations, judge_faithfulness,
-    )
+    from app.grounding.coach_graph import run_coach
 
     email = _student_email(request)
     if not email:
@@ -604,107 +600,31 @@ async def coach_chat(body: _CoachChatBody, request: Request):
     if not question:
         raise HTTPException(400, "Empty question")
 
-    graph = get_student_graph(email)
+    return await run_coach(email, question, history=body.history, top_k=int(body.top_k))
 
-    # Lexical retrieval over the student's whole corpus. We deliberately do NOT
-    # SELECT c.embedding (pulling 4096-d vectors cost ~4s/msg) and do NOT call the
-    # legacy :8089 query-embedder (retired; a dead connection hangs the full 30s
-    # httpx timeout). Real semantic retrieval is a future task on the 8B/4096-d
-    # embedder via gpu-swap — not this dead 384-d path.
-    grounding_mode = "lexical"
-    chunks = rows_to_dicts(graph.query("""
-        MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk {student_email: $email})
-        WHERE m:LMSResource OR m:LMSAssignment
-        RETURN c.id AS id, c.text AS text,
-               coalesce(m.title, m.name) AS material_title, labels(m)[0] AS source
-        LIMIT 5000
-        """, {"email": email}))
 
-    student_citations: list[dict] = []
-    student_context = ""
-    if chunks:
-        import re as _re
-        terms = _re.findall(r"[a-z]{3,}", question.lower())
-        scored = [{**dict(c),
-                   "score": float(sum((c.get("text") or "").lower().count(t) for t in terms))}
-                  for c in chunks]
-        scored.sort(key=lambda x: x["score"], reverse=True)
-        top = [t for t in scored[: int(body.top_k)] if t["score"] > 0] or scored[: int(body.top_k)]
-        student_citations = [{
-            "chunk_id": t["id"], "material_title": t["material_title"], "source": t["source"],
-            "score": round(t["score"], 4), "preview": (t["text"] or "")[:200],
-        } for t in top]
-        student_context = "\n\n".join(f"[Source: {t['material_title']}]\n{t['text']}" for t in top)
+class _CoachConfigBody(_BaseModel):
+    enabled: list[str]
 
-    # ── Patristic grounding (HARD RULE: the Fathers are always in context) ────
-    pat_block, pat_passages = await patristic_grounding(question, k=4)
-    pat_cites = patristic_citations(pat_passages)
 
-    # ── Real abstention (N12) ─────────────────────────────────────────────────
-    if not student_context and not pat_block:
-        return {
-            "ok": True,
-            "answer": ("I don't have any of your indexed course material or corpus "
-                       "passages that speak to this yet — rather than guess, I'd point "
-                       "you to sync your courses or ask about a topic they cover."),
-            "citations": [], "grounded": False, "abstained": True,
-            "faithfulness": {"verdict": "abstained", "unsupported": []},
-        }
+@router.get("/coach/config")
+async def coach_config(request: Request):
+    """The source checkboxes for this student: every source their institution
+    makes available, with current checked/locked state + the resolved institution."""
+    from app.grounding.institution import coach_config_view
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    return await coach_config_view(email)
 
-    context_blocks = "\n\n".join(b for b in (student_context, pat_block) if b)
-    citations = student_citations + pat_cites
 
-    system = (
-        "You are a study coach for a college theology student.  Use ONLY the "
-        "retrieved context below — the student's own course materials and the "
-        "shared patristic passages.  NEVER invent a fact, quotation, Father, or "
-        "citation not present.  Be pedagogical: explain the idea, then a concrete "
-        "example, and connect it across their courses when the context supports it. "
-        "When you cite, name the source by its title/label exactly as shown.  If the "
-        "context only partially covers the question, answer what it supports and say "
-        "plainly what's missing and what to read.\n\n"
-        "Output ONLY a JSON object with key \"answer\" (string).  No reasoning, no "
-        "preamble, no code fences."
-    )
-
-    def _messages(extra: str = "") -> list[dict]:
-        payload = (f"Retrieved context:\n---\n{context_blocks}\n---\n"
-                   f"{_agency_block(email)}\n"
-                   f"Student question: {question}\n{extra}\n"
-                   f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}")
-        msgs = [{"role": "system", "content": system}]
-        for h in (body.history or [])[-6:]:
-            if h.get("role") in ("user", "assistant") and h.get("content"):
-                msgs.append({"role": h["role"], "content": h["content"]})
-        msgs.append({"role": "user", "content": payload})
-        return msgs
-
-    async def _generate(extra: str = "") -> str:
-        try:
-            bundle = await qwen_chat_json(_messages(extra), max_tokens=1500, temperature=0.3)
-        except QwenError as e:
-            raise HTTPException(503, f"Qwen unavailable: {e}")
-        return ((bundle.get("answer") if isinstance(bundle, dict) else "") or "").strip()
-
-    answer = await _generate()
-    verdict = await judge_faithfulness(answer, context_blocks)
-    if verdict["verdict"] == "unfaithful":
-        drop = "; ".join(verdict["unsupported"]) or "any claim not supported by the context"
-        answer = await _generate(
-            f"\nYour previous draft asserted unsupported claims ({drop}). Rewrite "
-            f"grounding EVERY claim strictly in the context; drop anything you cannot support.")
-        verdict = await judge_faithfulness(answer, context_blocks)
-    if verdict["verdict"] == "unfaithful":
-        answer = ("I couldn't ground a full answer to that without overstating what your "
-                  "materials and the sources actually say. See the cited passages below — "
-                  "tell me which part to dig into and I'll stay closer to the text.")
-
-    return {
-        "ok": True,
-        "answer": answer,
-        "citations": citations,
-        "grounded": True,
-        "abstained": False,
-        "grounding": grounding_mode if student_context else "patristic-only",
-        "faithfulness": {"verdict": verdict["verdict"], "unsupported": verdict["unsupported"]},
-    }
+@router.put("/coach/config")
+async def set_coach_config(body: _CoachConfigBody, request: Request):
+    """Persist the student's source selection. Only institution-available keys are
+    stored; locked sources (their own coursework) are always forced on."""
+    from app.grounding.institution import set_student_enabled_sources, coach_config_view
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    await set_student_enabled_sources(email, body.enabled or [])
+    return await coach_config_view(email)

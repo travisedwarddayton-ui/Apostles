@@ -1,0 +1,135 @@
+"""Source registry — the data-driven catalog of grounding pools.
+
+A **Source** is a pool the Coach can ground an answer in. It is *data*, not
+control flow: adding a Reformed or Lutheran corpus is a new registry row, never an
+``if denomination == ...`` branch (NO OVERFITTING). Two kinds:
+
+  * ``coursework`` — the student's OWN entitled reading material (their per-student
+    graph today; the institution shared corpus after the dedup migration). Always
+    private to the student.
+  * ``corpus`` — a shared, same-shape reference corpus in its own FalkorDB graph
+    (``patristic_data``, ``western_data``, future ``reformed_data`` …), searched
+    via app.patristics.schema.semantic_search(graph_name=...).
+
+The institution config decides which sources are *available* + default-on (the
+ceiling); the student's saved selection decides which are *enabled*. Active =
+available ∩ enabled. This module owns the catalog + the resolver that intersects
+the two dials; it does no retrieval itself (the Coach graph does).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Source:
+    key: str                 # stable id persisted in student config — never rename
+    label: str               # UI checkbox label
+    kind: str                # "coursework" | "corpus"
+    description: str = ""     # one line under the checkbox
+    graph_name: str | None = None   # corpus graph; None for coursework
+    tradition: str | None = None     # eastern_orthodox | roman_catholic | reformed | ...
+    default_on: bool = True   # checked by default (institution can override)
+    locked: bool = False      # student cannot untick (e.g. their own coursework)
+
+
+# The catalog. Order = display order. Keys are a persistence contract.
+# Institutions expose a SUBSET of these (or add their own corpus rows via config);
+# the individual/D2C default is "everything available, coursework locked on".
+_REGISTRY: dict[str, Source] = {
+    s.key: s for s in [
+        Source(
+            key="coursework",
+            label="My course materials",
+            kind="coursework",
+            description="Your own assigned readings, assignments, and notes.",
+            default_on=True,
+            locked=True,   # a student always grounds in their own materials
+        ),
+        Source(
+            key="patristic_eastern",
+            label="Eastern Church Fathers (Orthodox)",
+            kind="corpus",
+            description="Philokalia, St John Chrysostom, and the Greek Fathers.",
+            graph_name="patristic_data",
+            tradition="eastern_orthodox",
+            default_on=True,
+        ),
+        Source(
+            key="western_scholastic",
+            label="Western Scholastics (Aquinas)",
+            kind="corpus",
+            description="Thomas Aquinas, Summa Theologica — the Latin/scholastic West.",
+            graph_name="western_data",
+            tradition="roman_catholic",
+            default_on=True,
+        ),
+    ]
+}
+
+
+def all_sources() -> list[Source]:
+    return list(_REGISTRY.values())
+
+
+def get_source(key: str) -> Source | None:
+    return _REGISTRY.get(key)
+
+
+def available_keys(available: list[str] | None) -> list[str]:
+    """The institution's available-source keys, filtered to ones we actually know
+    about. ``None`` (unconfigured institution / D2C) → every registered source."""
+    if available is None:
+        return [s.key for s in all_sources()]
+    known = set(_REGISTRY)
+    return [k for k in available if k in known]
+
+
+def resolve_active(
+    available: list[str] | None,
+    enabled: list[str] | None,
+) -> list[Source]:
+    """Active grounding sources = available ∩ enabled, plus every locked source
+    (a student can never turn their own coursework off).
+
+    - ``available``: institution ceiling (None → all registered sources).
+    - ``enabled``: the student's checked boxes (None → the institution/registry
+      defaults, i.e. every available source whose ``default_on`` is True).
+    """
+    avail = available_keys(available)
+    avail_set = set(avail)
+
+    if enabled is None:
+        chosen = {k for k in avail if _REGISTRY[k].default_on}
+    else:
+        chosen = {k for k in enabled if k in avail_set}
+
+    # locked sources are forced on whenever the institution makes them available
+    for k in avail:
+        if _REGISTRY[k].locked:
+            chosen.add(k)
+
+    return [_REGISTRY[k] for k in avail if k in chosen]
+
+
+def config_view(
+    available: list[str] | None,
+    enabled: list[str] | None,
+) -> list[dict]:
+    """Shape for the UI: every available source with its current checked state and
+    whether it is locked. Drives the checkbox panel."""
+    avail = available_keys(available)
+    active = {s.key for s in resolve_active(available, enabled)}
+    out: list[dict] = []
+    for k in avail:
+        s = _REGISTRY[k]
+        out.append({
+            "key": s.key,
+            "label": s.label,
+            "description": s.description,
+            "kind": s.kind,
+            "tradition": s.tradition,
+            "checked": k in active,
+            "locked": s.locked,
+        })
+    return out

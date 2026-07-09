@@ -53,6 +53,20 @@
   .hint{text-align:center;color:#9A9A9A;font-size:11px;margin-top:8px}
   .spin{display:inline-block;width:13px;height:13px;border:2px solid #C9C2FF;border-top-color:#3B29FF;border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
   @keyframes sp{to{transform:rotate(360deg)}}
+  /* source checkboxes */
+  .srcbar{position:relative;align-self:flex-end;padding:10px 20px 0}
+  .srctoggle{background:#fff;border:1px solid #DFDFDF;border-radius:20px;padding:5px 13px;font-size:12px;color:#241B6B;cursor:pointer}
+  .srctoggle:hover{border-color:#3B29FF}
+  .srcpanel{position:absolute;right:20px;top:40px;z-index:40;width:322px;background:#fff;border:1px solid #E2E2E2;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.12);padding:14px}
+  .srchead{font-size:12px;font-weight:700;color:#101010;margin-bottom:11px}
+  .srchead span{font-weight:500;color:#8A8A8A}
+  .srclist{display:flex;flex-direction:column;gap:11px}
+  .srcrow{display:flex;gap:9px;align-items:flex-start;cursor:pointer}
+  .srcrow input{margin-top:2px;width:15px;height:15px;accent-color:#3B29FF;flex-shrink:0}
+  .srcrow .l{font-size:13px;font-weight:600;color:#1B1B1B;display:block}
+  .srcrow .d{font-size:11.5px;color:#7A7A7A;margin-top:1px;display:block}
+  .srcrow.locked{opacity:.6;cursor:default}
+  .srcfoot{font-size:11px;color:#9A9A9A;margin-top:12px;border-top:1px solid #EEE;padding-top:9px}
   @media(max-width:820px){
     header.nav{flex-wrap:wrap;height:auto;gap:10px 14px;padding:10px 16px}
     .brand .name{font-size:18px}.brand .brandlogo{height:32px}
@@ -81,6 +95,14 @@
 
   <div class="wrap">
     <div class="chat">
+      <div class="srcbar">
+        <button class="srctoggle" id="srcToggle" aria-expanded="false">⚙ Reference sources</button>
+        <div class="srcpanel" id="srcPanel" hidden>
+          <div class="srchead">What the coach may draw on <span id="srcInst"></span></div>
+          <div id="srcList" class="srclist">Loading…</div>
+          <div class="srcfoot">Uncheck a tradition to keep it out of your answers and citations.</div>
+        </div>
+      </div>
       <div class="stream" id="stream">
         <div class="intro" id="intro">
           <h1>Study Coach</h1>
@@ -144,8 +166,8 @@ async function ask(q){
   const ans = d.answer || '';
   HISTORY.push({role:'assistant', content:ans});
   const cites = (d.citations||[]).map(c=>{
-    const pat = c.source==='patristic';
-    return `<span class="cite${pat?' pat':''}" title="${esc((c.preview||'').slice(0,160))}">${pat?'✝ ':''}${esc(c.material_title||'source')}</span>`;
+    const ref = c.source && c.source!=='coursework';   // any enabled reference corpus
+    return `<span class="cite${ref?' pat':''}" title="${esc((c.preview||'').slice(0,160))}">${ref?'✝ ':''}${esc(c.material_title||'source')}</span>`;
   }).join('');
   const f = d.faithfulness||{}, mode = d.grounding||'';
   let chip = '';
@@ -163,6 +185,39 @@ qbox.addEventListener('input', ()=>{ qbox.style.height='auto'; qbox.style.height
 qbox.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); ask(qbox.value); } });
 document.getElementById('sendBtn').addEventListener('click', ()=>ask(qbox.value));
 document.querySelectorAll('.starter').forEach(el=>el.addEventListener('click', ()=>ask(el.textContent)));
+
+// ── reference-source checkboxes ──────────────────────────────────────────────
+const srcPanel=document.getElementById('srcPanel'), srcToggle=document.getElementById('srcToggle');
+const srcList=document.getElementById('srcList'), srcInst=document.getElementById('srcInst');
+async function loadSources(){
+  try{
+    const c = await fetch('/api/coach/config').then(r=>r.json());
+    srcInst.textContent = c.display_name ? '· '+c.display_name : '';
+    srcList.innerHTML='';
+    (c.sources||[]).forEach(s=>{
+      const row=document.createElement('label');
+      row.className='srcrow'+(s.locked?' locked':'');
+      row.innerHTML=`<input type="checkbox" ${s.checked?'checked':''} ${s.locked?'disabled':''} data-key="${esc(s.key)}">`
+        +`<span><span class="l">${esc(s.label)}</span><span class="d">${esc(s.description||'')}</span></span>`;
+      srcList.appendChild(row);
+    });
+    srcList.querySelectorAll('input:not([disabled])').forEach(i=>i.addEventListener('change', saveSources));
+  }catch(e){ srcList.textContent='Could not load sources.'; }
+}
+async function saveSources(){
+  const enabled=[...srcList.querySelectorAll('input')].filter(i=>i.checked).map(i=>i.dataset.key);
+  try{ await fetch('/api/coach/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})}); }catch(e){}
+}
+srcToggle.addEventListener('click',()=>{
+  const open=srcPanel.hasAttribute('hidden');
+  if(open){ srcPanel.removeAttribute('hidden'); loadSources(); } else { srcPanel.setAttribute('hidden',''); }
+  srcToggle.setAttribute('aria-expanded', open?'true':'false');
+});
+document.addEventListener('click',e=>{
+  if(!srcPanel.hasAttribute('hidden') && !e.target.closest('.srcbar')){
+    srcPanel.setAttribute('hidden',''); srcToggle.setAttribute('aria-expanded','false');
+  }
+});
 </script>
 </body>
 </html>
