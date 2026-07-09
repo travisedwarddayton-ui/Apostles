@@ -26,7 +26,7 @@ from app.qwen import chat_json, QwenError
 logger = logging.getLogger(__name__)
 
 _CACHE = "coach_diagrams"
-_HEADER = "@startuml\n!include <C4/C4_Container>\nLAYOUT_TOP_DOWN()\n"
+_HEADER = "@startuml\n!include <C4/C4_Container>\nLAYOUT_TOP_DOWN()\nHIDE_STEREOTYPE()\n"
 
 _SYSTEM = (
     "You convert a grounded explanation into a C4-PlantUML diagram that models the "
