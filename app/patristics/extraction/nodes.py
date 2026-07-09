@@ -109,8 +109,35 @@ _E2_SYS = (
     "'hypostatic union'), a one-sentence definition, and a short VERBATIM supporting "
     "quote copied from the passage. Output JSON: "
     '{"concepts":[{"name":"...","definition":"...","quote":"..."}]}. '
+    "Keep each definition to one sentence and each quote short. "
     "If no clear theological concept is present, return {\"concepts\":[]}."
 )
+
+
+# Grammar-constrained decoding for E2 (vLLM json_schema). Guarantees output is
+# exactly {"concepts":[{name,definition,quote}]} — no prose, fences, or invented
+# keys — so "no parseable JSON block" cannot occur (only truncation, mitigated by
+# the max_tokens budget). Verified against vLLM 0.21.0.
+_E2_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "concepts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "definition": {"type": "string"},
+                    "quote": {"type": "string"},
+                },
+                "required": ["name", "definition", "quote"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["concepts"],
+    "additionalProperties": False,
+}
 
 
 async def candidate_concepts(state: ExtractionState) -> ExtractionState:
@@ -137,8 +164,9 @@ async def candidate_concepts(state: ExtractionState) -> ExtractionState:
                     {"role": "system", "content": _E2_SYS + " /no_think"},
                     {"role": "user", "content": f"Passage (locus {c.get('locus')}):\n\n{text}"},
                 ],
-                max_tokens=700,
+                max_tokens=1100,          # headroom so grammar-constrained JSON never truncates
                 temperature=0.1,
+                schema=_E2_SCHEMA,        # constrained decoding → always-parseable output
             )
             raw = out.get("concepts") if isinstance(out, dict) else None
             for k in (raw or []):

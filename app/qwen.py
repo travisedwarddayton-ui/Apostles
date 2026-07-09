@@ -41,7 +41,8 @@ _QWEN_INFLIGHT = _asyncio.Semaphore(int(os.environ.get("QWEN_CONCURRENCY", "1"))
 
 
 async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
-               temperature: float = 0.2, json_only: bool = False) -> str:
+               temperature: float = 0.2, json_only: bool = False,
+               schema: dict | None = None) -> str:
     """Single chat-completion call with retries.  Returns the assistant string.
 
     Retries on connection errors / timeouts / 5xx — these tend to be
@@ -62,7 +63,20 @@ async def chat(messages: list[dict[str, str]], *, max_tokens: int = 1024,
         # an immediate answer, never internal deliberation.
         "chat_template_kwargs": {"enable_thinking": False},
     }
-    if json_only:
+    # Structured output. When a JSON Schema is supplied we use the vLLM/OpenAI
+    # `json_schema` response_format, which constrains decoding to the grammar
+    # (xgrammar) — the model CANNOT emit prose, code fences, schema echoes, or
+    # wrong keys, so the output always parses (the only residual failure is
+    # truncation if max_tokens is hit mid-object; keep the budget generous).
+    # NOTE verified against the running vLLM 0.21.0: the top-level `guided_json`
+    # field is silently ignored by this build; `response_format:json_schema` is
+    # the one it honors. Falls back to loose json_object when no schema given.
+    if schema is not None:
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "out", "schema": schema},
+        }
+    elif json_only:
         payload["response_format"] = {"type": "json_object"}
 
     import asyncio
@@ -147,11 +161,15 @@ def _all_balanced_json_objects(text: str) -> list[str]:
 
 
 async def chat_json(messages: list[dict[str, str]], *,
-                    max_tokens: int = 1024, temperature: float = 0.2) -> dict:
+                    max_tokens: int = 1024, temperature: float = 0.2,
+                    schema: dict | None = None) -> dict:
     """Same as chat() but returns parsed JSON.  Tolerates reasoning prefixes
     and schema echoes — picks the LAST parseable balanced object in the
-    response, which is the actual answer."""
-    raw = await chat(messages, max_tokens=max_tokens, temperature=temperature, json_only=True)
+    response, which is the actual answer.  Pass ``schema`` (a JSON Schema) to
+    constrain decoding so the output is grammar-guaranteed valid — recommended
+    for extraction pipelines where a parse failure drops data."""
+    raw = await chat(messages, max_tokens=max_tokens, temperature=temperature,
+                     json_only=True, schema=schema)
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
