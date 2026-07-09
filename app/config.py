@@ -59,16 +59,6 @@ class Settings(BaseSettings):
     # See docs/engineering/confessional_isolation_architecture.md.
     confession_gate_enabled: bool = True
 
-    # ── Logos library integration ──────────────────────────────────────────
-    # The connect backend drives a headless OpenClaw session into app.logos.com
-    # (there is no documented library API). Catalog/notes sync is the default.
-    logos_sync_enabled: bool = True
-    # Full-resource-TEXT ingestion is DELIBERATELY off by default: Logos books
-    # are licensed per-reader, so copying their body text into our store is a
-    # licensing decision, not a technical default. Flipping this to True is an
-    # explicit, owner-accepted act — it must never ship silently to students.
-    logos_fulltext_enabled: bool = False
-
     class Config:
         env_file = ".env"
 
