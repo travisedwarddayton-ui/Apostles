@@ -1,10 +1,15 @@
-"""Concept-diagram service — turn any grounded explanation into a C4-style diagram.
+"""Concept-diagram service — turn any grounded explanation into a mind map.
 
 Parameterised + reusable: the Coach and the document reader both call
-``concept_diagram(text, title)``. Qwen emits only the C4-PlantUML *elements* (we own
-the ``@startuml``/``!include``/``title``/``@enduml`` boilerplate, so the LLM can't
-break the wrapper); we render via Kroki, validate, retry once on a syntax error, and
-fail OPEN (no diagram) so a bad model output never breaks the explanation.
+``concept_diagram(text, title)``. Qwen emits only the mind-map *branch lines* (we own
+the ``@startmindmap``/style/root/``@endmindmap`` wrapper, so the LLM can't break it);
+we render via Kroki (PlantUML mind-map engine), validate, retry once on a syntax
+error, and fail OPEN (no diagram) so a bad model output never breaks the explanation.
+
+Why a mind map and not C4: these explanations are almost always a *decomposition*
+("a concept and its facets") or a *comparison* ("East view vs West view") — both are
+trees. A mind map matches that shape exactly, so there are no mis-routed relationship
+arrows, and the pipeline is simpler/more robust (indented bullets, no macros).
 
 The diagram re-represents ALREADY-grounded text (a faithfulness-gated answer), so it
 introduces no new claims. Results are cached by content hash (Mongo coach_diagrams);
@@ -26,37 +31,46 @@ from app.qwen import chat_json, QwenError
 logger = logging.getLogger(__name__)
 
 _CACHE = "coach_diagrams"
-_HEADER = "@startuml\n!include <C4/C4_Container>\nLAYOUT_TOP_DOWN()\nHIDE_STEREOTYPE()\n"
+_HEADER = (
+    "@startmindmap\n"
+    "<style>\n"
+    "mindmapDiagram {\n"
+    "  node { BackgroundColor #FFF8E7; LineColor #8B6B2E; }\n"
+    "  :depth(0) { BackgroundColor #E7D8B0; }\n"
+    "  :depth(1) { BackgroundColor #F3E9D2; }\n"
+    "}\n"
+    "</style>\n"
+)
+_FOOTER = "@endmindmap"
 
 _SYSTEM = (
-    "You convert a grounded explanation into a C4-PlantUML diagram that models the "
-    "CONCEPT structurally, so a student can see its parts and how they relate.\n\n"
-    "Output ONLY a JSON object: {\"puml\": \"<C4 element lines>\"}.\n"
-    "The puml value is ELEMENT LINES ONLY — do NOT include @startuml, @enduml, "
-    "!include, title, or code fences; those are added for you.\n"
-    "Use ONLY these C4 macros:\n"
-    "  Person(id,\"name\",\"desc\")\n"
-    "  System_Boundary(id,\"label\"){ ...containers... }\n"
-    "  Container(id,\"name\",\"tag\",\"desc\")   ContainerDb(id,\"name\",\"tag\",\"desc\")\n"
-    "  Rel(a,b,\"label\")   Rel_U/Rel_D/Rel_L/Rel_R(a,b,\"label\")\n"
+    "You convert a grounded explanation into a PlantUML MIND MAP that shows the "
+    "concept and its parts as a tree, so a student can see how the idea breaks down.\n\n"
+    "Output ONLY a JSON object: {\"mindmap\": \"<branch lines>\"}.\n"
+    "Format — OrgMode bullets, depth = number of leading asterisks:\n"
+    "  ** Major aspect or tradition\n"
+    "  *** supporting point\n"
+    "  *** supporting point\n"
+    "The single-'*' ROOT line is added for you — do NOT emit it. Start every line at "
+    "'**' (a top-level branch) or deeper.\n"
     "Rules:\n"
-    "- Model the concept in the explanation: its key elements/aspects become "
-    "Containers, grouped inside one or two System_Boundary blocks, connected by Rel "
-    "to show how they relate or flow.\n"
-    "- If the explanation contrasts two views/traditions, make TWO System_Boundary "
-    "blocks and a Rel between the diverging parts.\n"
-    "- ids: short, lowercase, [a-z0-9_], unique. names <= 4 words; descriptions <= 8 "
-    "words; NO line breaks inside any label. 4 to 10 containers total.\n"
-    "- Ground STRICTLY in the explanation — never invent entities or claims.\n"
-    "- Diagram ONLY the traditions/views the explanation actually discusses. If it "
-    "covers a single tradition, draw ONE System_Boundary; never add a tradition the "
-    "explanation does not mention (the explanation already reflects the reader's "
-    "chosen sources).\n"
+    "- If the explanation contrasts two views/traditions, make each a '**' branch and "
+    "hang its points beneath it as '***'.\n"
+    "- If it covers a single view, use '**' branches for its facets and '***' for their "
+    "details.\n"
+    "- Node text: <= 6 words, plain text, NO markup, NO line breaks, no surrounding "
+    "quotes.\n"
+    "- 2 to 4 top-level branches; 2 to 5 points under each. 8 to 16 nodes total.\n"
+    "- Ground STRICTLY in the explanation — never invent aspects or claims.\n"
+    "- Diagram ONLY the traditions/views the explanation actually discusses; never add a "
+    "tradition it does not mention (the explanation already reflects the reader's chosen "
+    "sources).\n"
+    "- Do NOT include @startmindmap, @endmindmap, <style>, title, or code fences.\n"
     "Return ONLY the JSON object."
 )
 
 
-def _key(text: str, style: str = "c4") -> str:
+def _key(text: str, style: str = "mind") -> str:
     norm = re.sub(r"\s+", " ", (text or "").strip().lower())
     return hashlib.sha256(f"{style}|{norm}".encode("utf-8")).hexdigest()
 
@@ -67,30 +81,36 @@ def _db():
 
 
 def _sanitize_body(body: str) -> str:
-    """Keep only element lines; drop any boilerplate/fences the model added."""
+    """Keep only mind-map bullet lines; drop boilerplate/style/fences. Normalise every
+    bullet to '*'-depth (folding +/- left/right variants) and force depth >= 2 so the
+    model can never emit a second root that collides with ours."""
     out = []
     for ln in (body or "").splitlines():
         s = ln.strip()
         if not s or s.startswith("```"):
             continue
-        if re.match(r"^(@startuml|@enduml|!include|LAYOUT_|title\b|@start|@end)", s, re.I):
+        if re.match(r"^(@start|@end|<style|</style|title\b|LAYOUT_|!include)", s, re.I):
             continue
-        out.append(ln.rstrip())
+        m = re.match(r"^([*+-]+)\s*(.+)$", s)      # bullet line: N markers + text
+        if not m:
+            continue                               # drop stray style props / prose
+        depth = max(2, len(m.group(1)))            # single-'*' root → demote to branch
+        out.append("*" * depth + " " + m.group(2).strip())
     return "\n".join(out).strip()
 
 
 def _wrap(title: str, body: str) -> str:
-    t = re.sub(r"\s+", " ", (title or "Concept")).strip()[:80] or "Concept"
-    return f"{_HEADER}title {t}\n{body}\n@enduml"
+    t = re.sub(r"\s+", " ", (title or "Concept")).strip()[:60] or "Concept"
+    return f"{_HEADER}* {t}\n{body}\n{_FOOTER}"
 
 
 async def _gen_body(title: str, text: str, fix_error: str | None = None) -> str:
-    user = (f"Concept title: {title}\n\n"
+    user = (f"Concept (mind-map root): {title}\n\n"
             f"Explanation to model (ground the diagram ONLY in this):\n{text[:4000]}\n")
     if fix_error:
-        user += (f"\nYour previous diagram FAILED to render with this error:\n{fix_error}\n"
-                 "Fix the C4-PlantUML syntax (balance braces, quote every label, valid "
-                 "unique ids, one macro per line). Return ONLY the JSON object.")
+        user += (f"\nYour previous mind map FAILED to render with this error:\n{fix_error}\n"
+                 "Fix the PlantUML mind-map syntax (every line starts with '**' or deeper, "
+                 "no blank labels, no markup). Return ONLY the JSON object.")
     try:
         bundle = await chat_json(
             [{"role": "system", "content": _SYSTEM},
@@ -99,7 +119,10 @@ async def _gen_body(title: str, text: str, fix_error: str | None = None) -> str:
     except QwenError as e:
         logger.warning("[diagram] qwen unavailable: %s", e)
         return ""
-    return _sanitize_body((bundle.get("puml") if isinstance(bundle, dict) else "") or "")
+    raw = ""
+    if isinstance(bundle, dict):
+        raw = bundle.get("mindmap") or bundle.get("puml") or ""
+    return _sanitize_body(raw or "")
 
 
 async def _render_kroki(puml: str) -> tuple[bool, str]:
@@ -117,7 +140,7 @@ async def _render_kroki(puml: str) -> tuple[bool, str]:
 
 
 async def concept_diagram(text: str, title: str = "Concept") -> dict:
-    """Return {ok, data_uri, cached} for a C4 diagram of the explanation. Fails OPEN
+    """Return {ok, data_uri, cached} for a mind map of the explanation. Fails OPEN
     ({ok: False}) — a diagram is never allowed to break an explanation."""
     if not settings.diagrams_enabled:
         return {"ok": False, "disabled": True}
