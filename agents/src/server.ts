@@ -1834,3 +1834,19 @@ router.post('/session/logos-login', async (req: Request, res: Response) => {
     res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) })
   }
 })
+
+/**
+ * POST /session/logos-catalog
+ * Body: { cookies }  — re-fetch the owned-resource catalog using a stored
+ * session (no re-login). Powers the Library "Sync" button. Returns
+ * { ok:false, error:'session_expired' } when the session no longer holds.
+ */
+router.post('/session/logos-catalog', async (req: Request, res: Response) => {
+  const { cookies } = req.body ?? {}
+  try {
+    const { logosFetchCatalog } = await import('./logos.js')
+    res.json(await logosFetchCatalog(Array.isArray(cookies) ? cookies : []))
+  } catch (err: unknown) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) })
+  }
+})

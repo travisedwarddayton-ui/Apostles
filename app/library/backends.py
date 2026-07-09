@@ -54,17 +54,56 @@ async def connect_with_credentials(student_email: str, logos_email: str,
         return {"ok": False, "message": data.get("error") or "Logos sign-in did not complete."}
 
     catalog = _parse_catalog(data.get("catalogRaw"))
-    # Persist the connection + the AVAILABLE catalog (not yet in the library).
+    # Persist the connection + AVAILABLE catalog + the session cookies (so the
+    # Library "Sync" button can re-fetch later without a re-login). Preserve
+    # approved_ids if reconnecting.
+    existing = await get_db()[_CONNECTIONS].find_one({"_id": student_email}) or {}
     await get_db()[_CONNECTIONS].update_one(
         {"_id": student_email},
         {"$set": {"status": "connected",
                   "account_label": data.get("accountLabel") or logos_email,
                   "available": catalog,
                   "catalog_raw": (data.get("catalogRaw") or "")[:200000],
-                  "approved_ids": []}},
+                  "cookies": data.get("cookies") or [],
+                  "approved_ids": existing.get("approved_ids", [])}},
         upsert=True,
     )
     return {"ok": True, "available_count": len(catalog)}
+
+
+async def resync(student_email: str) -> dict[str, Any]:
+    """Re-fetch the catalog with the stored session (no re-login) — the
+    Library 'Sync' button, for when the student buys a new book. New books
+    land in `available` awaiting approval; nothing is auto-added."""
+    conn = await get_db()[_CONNECTIONS].find_one({"_id": student_email})
+    if not conn:
+        return {"ok": False, "message": "Connect your Logos account first."}
+    cookies = conn.get("cookies") or []
+    try:
+        async with httpx.AsyncClient(timeout=180) as client:
+            r = await client.post(
+                f"{settings.agent_service_url}/session/logos-catalog",
+                json={"cookies": cookies})
+        data = r.json()
+    except Exception as e:
+        logger.exception("logos-catalog resync failed")
+        return {"ok": False, "message": f"Could not reach the library service: {e}"}
+    if not data.get("ok"):
+        if data.get("error") == "session_expired":
+            return {"ok": False, "reconnect": True,
+                    "message": "Your Logos session expired — please reconnect."}
+        return {"ok": False, "message": data.get("error") or "Sync failed."}
+
+    catalog = _parse_catalog(data.get("catalogRaw"))
+    prev = {r["resource_id"] for r in (conn.get("available") or [])}
+    approved = set(conn.get("approved_ids") or [])
+    known = prev | approved
+    new_count = sum(1 for r in catalog if r["resource_id"] not in known)
+    await get_db()[_CONNECTIONS].update_one(
+        {"_id": student_email},
+        {"$set": {"available": catalog,
+                  "catalog_raw": (data.get("catalogRaw") or "")[:200000]}})
+    return {"ok": True, "total": len(catalog), "new": new_count}
 
 
 def _parse_catalog(raw: str | None) -> list[dict[str, Any]]:

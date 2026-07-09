@@ -76,7 +76,12 @@
         <h2>Logos Bible Software</h2>
         {% if connected %}
           <span class="status-chip on"><span class="d"></span>Connected as {{ logos_account or 'your Logos account' }}</span>
-          <p style="margin-top:10px">Approve books below to add them to your library. <button class="linkbtn" id="disconnectBtn">Disconnect</button></p>
+          <p style="margin-top:10px">Approve books below to add them to your library.</p>
+          <div class="row" style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button class="btn btn-primary" id="syncBtn" title="Check Logos for newly purchased books">↻ Sync new books</button>
+            <button class="linkbtn" id="disconnectBtn">Disconnect</button>
+            <span class="sub" id="syncMsg" style="color:#1E8E4E"></span>
+          </div>
         {% else %}
           <span class="status-chip off"><span class="d"></span>Not connected</span>
           <p style="margin-top:10px">Sign in with your Logos (Faithlife) account. Your password is used only to load your catalog and is never stored.</p>
@@ -190,6 +195,22 @@
       }).catch(function(){approve.disabled=false;approve.textContent='Add selected to library';});
     });
   }
+
+  var sb=document.getElementById('syncBtn');
+  if(sb) sb.addEventListener('click',function(){
+    var msg=document.getElementById('syncMsg');
+    sb.disabled=true;sb.textContent='Checking Logos…';msg.textContent='';
+    jpost('/api/library/sync',{}).then(function(d){
+      if(d.ok){
+        if(d.new>0){location.reload();}
+        else{sb.disabled=false;sb.textContent='↻ Sync new books';msg.textContent='Up to date — no new books.';}
+      } else {
+        sb.disabled=false;sb.textContent='↻ Sync new books';
+        if(d.reconnect){msg.style.color='#C0392B';msg.textContent=d.message||'Please reconnect.';}
+        else{alert(d.message||'Sync failed.');}
+      }
+    }).catch(function(){sb.disabled=false;sb.textContent='↻ Sync new books';});
+  });
 
   var dc=document.getElementById('disconnectBtn');
   if(dc) dc.addEventListener('click',function(){

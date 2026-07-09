@@ -64,6 +64,17 @@ async def approve(request: Request):
     return JSONResponse(await approve_resources(email, [str(i) for i in ids]))
 
 
+@router.post("/sync")
+async def sync(request: Request):
+    """Re-fetch the Logos catalog (for newly-purchased books) using the stored
+    session — no re-login. New books appear under 'available' for approval."""
+    email = _email(request)
+    if not email:
+        return JSONResponse({"ok": False}, status_code=401)
+    from app.library.backends import resync
+    return JSONResponse(await resync(email))
+
+
 @router.post("/disconnect")
 async def disconnect(request: Request):
     email = _email(request)

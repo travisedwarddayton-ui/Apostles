@@ -24,7 +24,71 @@ export interface LogosLoginResult {
   mfaPending?: boolean
   accountLabel?: string | null
   catalogRaw?: string | null
+  cookies?: unknown[]        // captured session — replayed by re-sync (no re-login)
   error?: string
+}
+
+/** Read the owned-resource catalog from an already-authenticated page.
+ *  Real endpoint (confirmed via live recon): POST /api/app/library/facetedResults,
+ *  50 items/page, numeric offset — page through until we have `total`. */
+async function fetchCatalogRaw(page: Page): Promise<string> {
+  return page.evaluate(async () => {
+    async function page_(offset: number | null) {
+      const r = await fetch('/api/app/library/facetedResults', {
+        method: 'POST', credentials: 'include',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({
+          query: '', facetFilterQuery: '', offset, sortField: 'title',
+          selectedFacets: [], userLanguage: 'en-US',
+          getStoreResults: false, includeUnlicensed: false,
+        }),
+      })
+      if (!r.ok) return { __status: r.status, total: 0, items: [] as any[] }
+      return await r.json()
+    }
+    try {
+      const first = await page_(null)
+      const total: number = first.total ?? (first.items?.length ?? 0)
+      let items: any[] = first.items ?? []
+      let guard = 0
+      while (items.length < total && guard++ < 40) {
+        const next = await page_(items.length)
+        if (!next.items?.length) break
+        items = items.concat(next.items)
+      }
+      return JSON.stringify({ total, items })
+    } catch (e) {
+      return JSON.stringify({ __error: String(e) })
+    }
+  })
+}
+
+/** Re-fetch the catalog using a stored session (cookies) — no re-login.
+ *  Used by the Library "Sync" button when the student buys new books. */
+export async function logosFetchCatalog(cookies: unknown[]): Promise<LogosLoginResult> {
+  let page: Page
+  try {
+    const browser = await getLoginBrowser()
+    page = await browser.newPage()
+  } catch (err) {
+    return { ok: false, error: `Headless browser unavailable: ${err instanceof Error ? err.message : String(err)}` }
+  }
+  try {
+    if (Array.isArray(cookies) && cookies.length) {
+      await page.setCookie(...(cookies as any[])).catch(() => {})
+    }
+    await page.goto('https://app.logos.com/', { waitUntil: 'domcontentloaded', timeout: 45_000 }).catch(() => {})
+    await page.waitForNetworkIdle({ idleTime: 800, timeout: 12_000 }).catch(() => {})
+    if (!onAppLogos(page.url())) {
+      return { ok: false, error: 'session_expired' }   // Python → prompt reconnect
+    }
+    const catalogRaw = await fetchCatalogRaw(page)
+    return { ok: true, catalogRaw }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  } finally {
+    await page.close().catch(() => {})
+  }
 }
 
 const EMAIL_SEL =
@@ -122,38 +186,11 @@ export async function logosLogin(email: string, password: string): Promise<Logos
       }
     }
 
-    // Authenticated — read the owned-resource catalog from the page origin.
-    // Real endpoint (confirmed via live recon): POST /api/app/library/facetedResults,
-    // 50 items/page, numeric offset. Page through until we have `total`.
-    const catalogRaw = await page.evaluate(async () => {
-      async function page_(offset: number | null) {
-        const r = await fetch('/api/app/library/facetedResults', {
-          method: 'POST', credentials: 'include',
-          headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify({
-            query: '', facetFilterQuery: '', offset, sortField: 'title',
-            selectedFacets: [], userLanguage: 'en-US',
-            getStoreResults: false, includeUnlicensed: false,
-          }),
-        })
-        if (!r.ok) return { __status: r.status, total: 0, items: [] as any[] }
-        return await r.json()
-      }
-      try {
-        const first = await page_(null)
-        const total: number = first.total ?? (first.items?.length ?? 0)
-        let items: any[] = first.items ?? []
-        let guard = 0
-        while (items.length < total && guard++ < 40) {
-          const next = await page_(items.length)
-          if (!next.items?.length) break
-          items = items.concat(next.items)
-        }
-        return JSON.stringify({ total, items })
-      } catch (e) {
-        return JSON.stringify({ __error: String(e) })
-      }
-    })
+    // Authenticated — read the owned-resource catalog + capture the session
+    // so the Library "Sync" button can re-fetch later without a re-login.
+    const catalogRaw = await fetchCatalogRaw(page)
+    let cookies: unknown[] = []
+    try { cookies = await page.cookies('https://app.logos.com', 'https://auth.faithlife.com') } catch { /* non-fatal */ }
 
     // Best-effort account label from the page (non-fatal).
     let accountLabel: string | null = null
@@ -164,7 +201,7 @@ export async function logosLogin(email: string, password: string): Promise<Logos
       })
     } catch { /* ignore */ }
 
-    return { ok: true, accountLabel, catalogRaw }
+    return { ok: true, accountLabel, catalogRaw, cookies }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   } finally {
