@@ -389,6 +389,25 @@ async def trigger_grade_sync(request: Request):
 from pydantic import BaseModel as _BaseModel
 
 
+class _DiagramBody(_BaseModel):
+    text: str
+    title: str | None = None
+
+
+@router.post("/coach/diagram")
+async def coach_diagram(body: _DiagramBody, request: Request):
+    """Parameterised concept-diagram service — turn any grounded explanation into a
+    C4 diagram. Shared by the Coach and the document reader. Fails open (ok:false)."""
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    text = (body.text or "").strip()
+    if not text:
+        return {"ok": False}
+    from app.grounding.diagram import concept_diagram
+    return await concept_diagram(text, title=(body.title or "Concept")[:80])
+
+
 @router.get("/coach/topics")
 async def coach_topics(request: Request, q: str = "", limit: int = 8):
     """Autocomplete for the "What do you want to learn?" box — the student's own

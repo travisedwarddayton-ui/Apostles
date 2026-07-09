@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     mongo_students_collection: str = 'students'
     mongo_institutions_collection: str = 'institutions'
 
+    # Concept-diagram service (C4-PlantUML rendered via Kroki). Point kroki_url at a
+    # self-hosted kroki container for fully-local rendering; default is public kroki.
+    kroki_url: str = 'https://kroki.io'
+    diagrams_enabled: bool = True
+
     class Config:
         env_file = ".env"
 
