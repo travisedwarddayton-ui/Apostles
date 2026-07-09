@@ -40,9 +40,11 @@ logger = logging.getLogger(__name__)
 GRAPH_NAME = "patristic_data"
 
 
-def graph():
-    """The shared Patristics graph (read-mostly; ingestion writes here)."""
-    return falkor_client.select_graph(GRAPH_NAME)
+def graph(graph_name: str | None = None):
+    """A shared corpus graph (read-mostly; ingestion writes here). Defaults to
+    the Eastern Patristics corpus; pass ``graph_name`` (e.g. ``western_data`` or
+    an institution corpus) to target another same-shape corpus."""
+    return falkor_client.select_graph(graph_name or GRAPH_NAME)
 
 
 def _embed_dim() -> int:
@@ -175,16 +177,19 @@ async def ingest_chunks(
     return result
 
 
-def keyword_search(query: str, k: int = 6) -> list[dict]:
+def keyword_search(query: str, k: int = 6, graph_name: str | None = None) -> list[dict]:
     """Keyword retrieval over the corpus. Returns passages tagged with the
     Father/Work so a paper cites the source, not 'course material'. Semantic
-    KNN drops in later once chunks are embedded (same contract)."""
+    KNN drops in later once chunks are embedded (same contract).
+
+    ``graph_name`` selects which same-shape corpus to search (default: Eastern
+    patristic_data; e.g. ``western_data`` for the Summa)."""
     from app.homework.paper_grounding import _terms
     uni, bi = _terms(query)
     if not uni:
         return []
     try:
-        res = graph().query(
+        res = graph(graph_name).query(
             """
             MATCH (f:Father)-[:WROTE]->(w:Work)-[:HAS_CHUNK]->(k:PatristicChunk)
             WITH k, f, w, toLower(k.text) AS lt
@@ -209,18 +214,21 @@ def keyword_search(query: str, k: int = 6) -> list[dict]:
     return out
 
 
-async def semantic_search(query: str, k: int = 6) -> list[dict]:
+async def semantic_search(query: str, k: int = 6, graph_name: str | None = None) -> list[dict]:
     """4096-d KNN over the corpus when the embedder is resident; otherwise
     keyword. Same return shape as ``keyword_search`` so callers are agnostic.
     Live retrieval usually lands on keyword (the chat model owns the card); the
     semantic path lights up whenever the 8B embedder is resident (batch, or a
-    second GPU)."""
+    second GPU).
+
+    ``graph_name`` selects which same-shape corpus to search (default: Eastern
+    patristic_data; e.g. ``western_data`` for the Summa)."""
     from app.populi.embed_materials import embed_texts, embedder_ready
     if not await embedder_ready():
-        return keyword_search(query, k)
+        return keyword_search(query, k, graph_name)
     try:
         qv = (await embed_texts([query], is_query=True))[0]
-        res = graph().query(
+        res = graph(graph_name).query(
             """
             CALL db.idx.vector.queryNodes('PatristicChunk','embedding',$fetch, vecf32($qv))
                  YIELD node, score
@@ -231,7 +239,7 @@ async def semantic_search(query: str, k: int = 6) -> list[dict]:
             """, {"qv": qv, "fetch": max(40, k * 6), "k": k})
     except Exception as e:
         logger.warning("[patristic] semantic search failed, keyword fallback: %s", e)
-        return keyword_search(query, k)
+        return keyword_search(query, k, graph_name)
     out = []
     for t, fa, wk, rf, s in res.result_set:
         mat = f"{fa}, {wk}" if (fa and wk) else (fa or wk or "Patristics")

@@ -19,6 +19,17 @@ def get_student_graph(student_id: str):
     return falkor_client.select_graph(settings.falkor_db_prefix + _sanitise_id(student_id))
 
 
+def get_corpus_graph(institution_id: str):
+    """The shared, deduplicated reading-material corpus for an institution
+    (corpus_<institution_id>). Read-mostly; ingestion writes here ONCE per
+    (institution, content_hash). Students never query it directly — only through
+    the gated retrieve_for_student choke-point (entitlement allow-list).
+
+    Mirror any change to the graph-name shape in agents/src/tools/neo4j.ts.
+    See docs/engineering/institution_level_data_model.md."""
+    return falkor_client.select_graph(settings.falkor_corpus_prefix + _sanitise_id(institution_id))
+
+
 # Vector dimension matches the local sentence-transformers model (all-MiniLM-L6-v2)
 # kept in sync with app/graph/embedder.py::VECTOR_DIMENSIONS.
 _VECTOR_DIM = 384
