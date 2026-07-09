@@ -106,11 +106,32 @@ def get_source(key: str) -> Source | None:
 
 def available_keys(available: list[str] | None) -> list[str]:
     """The institution's available-source keys, filtered to ones we actually know
-    about. ``None`` (unconfigured institution / D2C) → every registered source."""
+    about. ``None`` → every registered source (legacy fail-open; only reached when the
+    confessional gate is OFF — callers pass an explicit list otherwise)."""
     if available is None:
         return [s.key for s in all_sources()]
     known = set(_REGISTRY)
     return [k for k in available if k in known]
+
+
+def nonconfessional_keys() -> list[str]:
+    """Sources not tied to any confession (coursework / neutral) — always available,
+    even fail-closed. A source is *confessional* iff it declares a ``tradition``."""
+    return [s.key for s in all_sources() if s.tradition is None]
+
+
+def keys_for_confessions(confessions: list[str] | None,
+                         fail_closed: bool = True) -> list[str]:
+    """Source keys a confession set entitles: the non-confessional baseline PLUS every
+    corpus whose ``tradition`` is in ``confessions``. Empty/None confessions → the
+    baseline only when ``fail_closed`` (the confessional-safety default); otherwise all
+    registered sources (legacy fail-open). Result is in registry (display) order."""
+    confs = {c for c in (confessions or []) if c}
+    if not confs:
+        return nonconfessional_keys() if fail_closed else [s.key for s in all_sources()]
+    entitled = set(nonconfessional_keys()) | {
+        s.key for s in all_sources() if s.tradition in confs}
+    return [s.key for s in all_sources() if s.key in entitled]
 
 
 def resolve_active(

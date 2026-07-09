@@ -87,6 +87,46 @@ async def institution_config(institution_id: str) -> dict:
         return {}
 
 
+def _confessions_of(cfg: dict) -> list[str] | None:
+    """The confession(s) an institution holds. Accepts a ``confessions`` list or a
+    single ``confession``; None if unset."""
+    c = cfg.get("confessions")
+    if isinstance(c, list) and c:
+        return [str(x) for x in c if x]
+    one = cfg.get("confession")
+    return [str(one)] if one else None
+
+
+def _available_for(cfg: dict) -> list[str] | None:
+    """The institution's available-source CEILING (the confessional boundary).
+    Priority: explicit ``available_sources`` → derive from the institution's
+    confession(s) → (gate ON) fail CLOSED to the non-confessional baseline (coursework
+    only, NO canon) → (gate OFF) None = legacy fail-open. This is the single choke-point
+    that enforces 'a student only sees material matching their university's confession'."""
+    av = cfg.get("available_sources")
+    if isinstance(av, list):
+        return av
+    confs = _confessions_of(cfg)
+    if confs is not None:
+        return _sources.keys_for_confessions(confs, fail_closed=True)
+    if settings.confession_gate_enabled:
+        return _sources.keys_for_confessions(None, fail_closed=True)   # fail-closed
+    return None                                                        # legacy fail-open
+
+
+async def set_institution_confession(institution_id: str, confessions: list[str],
+                                     display_name: str | None = None) -> dict:
+    """Admin: set the confession(s) an institution holds — its confessional ceiling.
+    Upserts the institutions doc. ``institution_id`` is the tenant key (e.g.
+    ``domain:sfbc.edu``, a Populi tenant, or an explicit id)."""
+    doc: dict = {"confessions": [str(c) for c in confessions if c]}
+    if display_name:
+        doc["display_name"] = display_name
+    await _institutions_coll().update_one(
+        {"_id": institution_id}, {"$set": doc}, upsert=True)
+    return {"institution_id": institution_id, **doc}
+
+
 async def student_enabled_sources(email: str) -> list[str] | None:
     """The student's saved checkbox selection (list of source keys), or None if
     they have not configured it yet (→ institution/registry defaults apply)."""
@@ -105,7 +145,7 @@ async def set_student_enabled_sources(email: str, enabled: list[str]) -> list[st
     locked sources are always forced on. Returns the stored list."""
     inst_id = await resolve_institution_id(email)
     cfg = await institution_config(inst_id)
-    available = _sources.available_keys(cfg.get("available_sources"))
+    available = _sources.available_keys(_available_for(cfg))
     avail_set = set(available)
 
     stored = [k for k in enabled if k in avail_set]
@@ -125,7 +165,7 @@ async def active_sources_for(email: str):
     inst_id = await resolve_institution_id(email)
     cfg = await institution_config(inst_id)
     enabled = await student_enabled_sources(email)
-    return _sources.resolve_active(cfg.get("available_sources"), enabled)
+    return _sources.resolve_active(_available_for(cfg), enabled)
 
 
 async def coach_config_view(email: str) -> dict:
@@ -137,5 +177,5 @@ async def coach_config_view(email: str) -> dict:
     return {
         "institution_id": inst_id,
         "display_name": cfg.get("display_name"),
-        "sources": _sources.config_view(cfg.get("available_sources"), enabled),
+        "sources": _sources.config_view(_available_for(cfg), enabled),
     }

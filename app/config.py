@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     hhem_model: str = 'vectara/hallucination_evaluation_model'
     hhem_threshold: float = 0.3
 
+    # Confessional isolation gate. When ON, a student's available grounding sources
+    # are capped by their INSTITUTION's confession(s); an institution with no
+    # confession configured fails CLOSED to the non-confessional baseline (coursework
+    # only, NO canon). When OFF, the legacy fail-OPEN behaviour (all sources) applies.
+    # See docs/engineering/confessional_isolation_architecture.md.
+    confession_gate_enabled: bool = True
+
     class Config:
         env_file = ".env"
 
