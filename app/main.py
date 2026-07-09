@@ -380,6 +380,10 @@ async def library_page(request: Request):
     from app.library.logos import get_connection, read_library_resources
     conn = await get_connection(email)                 # None until connected
     resources = read_library_resources(email) if conn else []
+    available = []
+    if conn:
+        from app.library.backends import list_available
+        available = await list_available(email)
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
                "school": "School of Theology"}
@@ -390,7 +394,7 @@ async def library_page(request: Request):
          "connected": bool(conn),
          "logos_account": (conn or {}).get("account_label"),
          "last_synced": (conn or {}).get("last_synced"),
-         "resources": resources})
+         "resources": resources, "available": available})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

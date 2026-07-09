@@ -11,33 +11,50 @@
   .page-head{display:flex;align-items:baseline;gap:12px;margin-bottom:6px}
   .page-head h1{font-size:26px;font-weight:700;color:#101010}
   .page-head .count{color:#5B5B5B;font-size:13.5px}
-  .lede{color:#5B5B5B;font-size:14px;margin-bottom:22px;max-width:70ch}
+  .lede{color:#5B5B5B;font-size:14px;margin-bottom:22px;max-width:72ch}
 
-  /* connect panel */
   .connect{background:#fff;border:1px solid #DFDFDF;border-radius:10px;padding:26px 28px;display:flex;gap:22px;align-items:flex-start}
   .connect .bk{flex:0 0 auto;width:46px;height:46px;border-radius:10px;background:#EEF0FF;display:grid;place-items:center;color:#3B29FF}
   .connect h2{font-size:18px;font-weight:700;color:#101010;margin-bottom:6px}
   .connect p{color:#5B5B5B;font-size:13.5px;max-width:64ch;margin-bottom:6px}
-  .connect .cta{margin-top:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
   .status-chip{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;padding:5px 12px;border-radius:20px}
   .status-chip.off{background:#F3F3F3;color:#5B5B5B}
   .status-chip.on{background:#E7F7ED;color:#1E8E4E}
   .status-chip .d{width:7px;height:7px;border-radius:50%;background:currentColor}
   .note{font-size:12px;color:#8A8A8A;margin-top:12px;max-width:66ch;line-height:1.5}
+  .cform{margin-top:14px;display:flex;flex-direction:column;gap:10px;max-width:360px}
+  .cform input{border:1px solid #DFDFDF;border-radius:7px;padding:10px 12px;font-size:14px;font-family:inherit;color:#101010}
+  .cform input:focus{outline:0;border-color:#3B29FF}
+  .cform .row{display:flex;gap:10px;align-items:center}
+  .err{color:#C0392B;font-size:12.5px;min-height:16px}
 
-  /* library grid */
-  .lib-head{display:flex;align-items:center;justify-content:space-between;margin:30px 0 14px}
-  .lib-head h2{font-size:16px;font-weight:700;color:#101010}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
-  .book{background:#fff;border:1px solid #DFDFDF;border-radius:9px;padding:16px 16px 14px;display:flex;flex-direction:column;gap:5px;transition:border-color 140ms,box-shadow 140ms}
-  .book:hover{border-color:#3B29FF;box-shadow:0 4px 14px rgba(59,41,255,.08)}
+  .sec{margin-top:34px}
+  .sec-head2{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:6px;flex-wrap:wrap}
+  .sec-head2 h2{font-size:16px;font-weight:700;color:#101010}
+  .sec-head2 .sub{color:#5B5B5B;font-size:12.5px}
+  .toolbar{display:flex;gap:10px;align-items:center;margin:12px 0 14px;flex-wrap:wrap}
+  .toolbar .search2{flex:1;min-width:200px;display:flex;align-items:center;gap:8px;background:#F1F1F1;border:1px solid #E2E2E2;border-radius:20px;padding:8px 14px}
+  .toolbar .search2 input{border:0;background:transparent;outline:0;font-size:13.5px;width:100%;color:#101010}
+  .linkbtn{background:none;border:0;color:#3B29FF;font-weight:600;font-size:12.5px;cursor:pointer;padding:4px}
+
+  .approve-list{border:1px solid #DFDFDF;border-radius:10px;background:#fff;max-height:460px;overflow-y:auto}
+  .arow{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid #F0F0F0;cursor:pointer}
+  .arow:last-child{border-bottom:0}
+  .arow:hover{background:#FAFAFF}
+  .arow input[type=checkbox]{width:17px;height:17px;accent-color:#3B29FF;flex:0 0 auto}
+  .arow .ai{flex:1;min-width:0}
+  .arow .at{font-size:13.5px;font-weight:600;color:#101010;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .arow .aa{font-size:12px;color:#5B5B5B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .arow .atag{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#5B5B5B;background:#F3F3F3;padding:3px 7px;border-radius:5px;flex:0 0 auto}
+  .approvebar{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;border-top:1px solid #E2E2E2;padding:12px 16px}
+  .approvebar .sel{font-size:13px;color:#5B5B5B}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px;margin-top:14px}
+  .book{background:#fff;border:1px solid #DFDFDF;border-radius:9px;padding:16px;display:flex;flex-direction:column;gap:5px}
   .book .bt{font-size:14px;font-weight:600;color:#101010;line-height:1.3}
   .book .ba{font-size:12.5px;color:#5B5B5B}
-  .book .bmeta{margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  .tag{font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#3B29FF;background:#EEF0FF;padding:3px 8px;border-radius:5px}
-  .tag.type{color:#5B5B5B;background:#F3F3F3}
-  .book .open{margin-top:auto;padding-top:10px;font-size:12px;font-weight:600;color:#3B29FF}
-  .empty{background:#fff;border:1px dashed #CFCFCF;border-radius:10px;padding:40px;text-align:center;color:#5B5B5B}
+  .book .open{margin-top:8px;font-size:12px;font-weight:600;color:#3B29FF}
+  .empty{background:#fff;border:1px dashed #CFCFCF;border-radius:10px;padding:36px;text-align:center;color:#5B5B5B}
   .empty b{color:#101010}
 </style>
 </head>
@@ -47,9 +64,9 @@
   <div class="page">
     <div class="page-head">
       <h1>Library</h1>
-      {% if connected %}<span class="count">{{ resources|length }} resource{{ '' if resources|length == 1 else 's' }} from your Logos account</span>{% endif %}
+      {% if connected %}<span class="count">{{ resources|length }} in your library · {{ available|length }} available to add</span>{% endif %}
     </div>
-    <p class="lede">Your books, brought into Apostles. Connect your Logos account and Barnabas will know the resources you own — so it can point you to the right book, chapter, and page in your own library, always cited.</p>
+    <p class="lede">Your Logos books, on your terms. Connect once, then <b>choose which books to add</b> — Barnabas only ever draws on the resources you approve. Nothing is imported in bulk.</p>
 
     <div class="connect">
       <div class="bk">
@@ -59,71 +76,125 @@
         <h2>Logos Bible Software</h2>
         {% if connected %}
           <span class="status-chip on"><span class="d"></span>Connected as {{ logos_account or 'your Logos account' }}</span>
-          <p style="margin-top:10px">Last synced {{ last_synced or 'just now' }}. Barnabas can reference the resources below.</p>
-          <div class="cta">
-            <button class="btn btn-primary" id="syncBtn">Sync library now</button>
-            <a class="btn btn-ghost" href="https://app.logos.com/" target="_blank" rel="noopener">Open Logos ↗</a>
-            <button class="btn btn-ghost" id="disconnectBtn">Disconnect</button>
-          </div>
+          <p style="margin-top:10px">Approve books below to add them to your library. <button class="linkbtn" id="disconnectBtn">Disconnect</button></p>
         {% else %}
           <span class="status-chip off"><span class="d"></span>Not connected</span>
-          <p style="margin-top:10px">Connect once to bring your library catalog into Apostles. We read the list of resources you own and your own notes — we never copy the licensed text of your books.</p>
-          <div class="cta">
-            <button class="btn btn-primary" id="connectBtn">Connect Logos account</button>
-            <a class="btn btn-ghost" href="https://www.logos.com/" target="_blank" rel="noopener">What is Logos? ↗</a>
-          </div>
+          <p style="margin-top:10px">Sign in with your Logos (Faithlife) account. Your password is used only to load your catalog and is never stored.</p>
+          <form class="cform" id="connectForm">
+            <input type="email" id="lEmail" placeholder="Logos email" autocomplete="username" required />
+            <input type="password" id="lPass" placeholder="Logos password" autocomplete="current-password" required />
+            <div class="row"><button class="btn btn-primary" type="submit" id="connectBtn">Connect &amp; load my books</button></div>
+            <div class="err" id="connectErr"></div>
+          </form>
         {% endif %}
-        <p class="note">Apostles brings in resource metadata (title, author, type) and your personal notes so Barnabas can cite and link into your library. The full copyrighted text of your books stays in Logos — we point you to it, we don't reproduce it.</p>
+        <p class="note">We load your library <b>catalog</b> (titles &amp; authors) so you can pick what to add. Barnabas cites the books you approve and links you into Logos to read them.</p>
       </div>
     </div>
 
     {% if connected %}
-    <div class="lib-head">
-      <h2>Your resources</h2>
+    <!-- APPROVE: choose which owned books to add -->
+    <div class="sec">
+      <div class="sec-head2">
+        <h2>Choose books to add</h2>
+        <span class="sub">{{ available|length }} book{{ '' if available|length == 1 else 's' }} in your Logos account</span>
+      </div>
+      {% if available %}
+      <div class="toolbar">
+        <label class="search2">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5B5B5B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="afilter" placeholder="Filter by title or author…" />
+        </label>
+        <button class="linkbtn" id="selAll">Select all</button>
+        <button class="linkbtn" id="selNone">Clear</button>
+      </div>
+      <div class="approve-list" id="alist">
+        {% for r in available %}
+        <label class="arow" data-search="{{ (r.title ~ ' ' ~ (r.author or '')) | lower }}">
+          <input type="checkbox" class="acheck" value="{{ r.resource_id }}" />
+          <span class="ai">
+            <span class="at">{{ r.title }}</span>
+            {% if r.author %}<span class="aa">{{ r.author }}</span>{% endif %}
+          </span>
+          {% if r.type %}<span class="atag">{{ r.type }}</span>{% endif %}
+        </label>
+        {% endfor %}
+        <div class="approvebar">
+          <span class="sel" id="selCount">0 selected</span>
+          <button class="btn btn-primary" id="approveBtn" disabled>Add selected to library</button>
+        </div>
+      </div>
+      {% else %}
+      <div class="empty"><b>No more books to add.</b><br>Everything in your Logos account is already in your library.</div>
+      {% endif %}
     </div>
-    {% if resources %}
+
+    <!-- SYNCED: what's in the library now -->
+    <div class="sec">
+      <div class="sec-head2"><h2>In your library</h2></div>
+      {% if resources %}
       <div class="grid">
         {% for r in resources %}
         <div class="book">
           <div class="bt">{{ r.title }}</div>
           {% if r.author %}<div class="ba">{{ r.author }}</div>{% endif %}
-          <div class="bmeta">
-            {% if r.type %}<span class="tag type">{{ r.type }}</span>{% endif %}
-            {% if r.tradition %}<span class="tag">{{ r.tradition }}</span>{% endif %}
-          </div>
           {% if r.url %}<a class="open" href="{{ r.url }}" target="_blank" rel="noopener">Open in Logos →</a>{% endif %}
         </div>
         {% endfor %}
       </div>
-    {% else %}
-      <div class="empty"><b>No resources synced yet.</b><br>Click "Sync library now" to pull your catalog from Logos.</div>
-    {% endif %}
+      {% else %}
+      <div class="empty"><b>Your library is empty.</b><br>Approve books above and they'll appear here.</div>
+      {% endif %}
+    </div>
     {% endif %}
   </div>
 </div>
 <script>
 (function(){
-  function post(url){return fetch(url,{method:'POST',credentials:'same-origin'});}
-  var c=document.getElementById('connectBtn');
-  if(c) c.addEventListener('click',function(){
-    c.disabled=true;c.textContent='Opening Logos sign-in…';
-    post('/api/library/connect/start').then(function(r){return r.json();}).then(function(d){
-      if(d && d.auth_url){window.location.href=d.auth_url;}
-      else{c.disabled=false;c.textContent='Connect Logos account';alert(d && d.message ? d.message : 'Logos connect is not configured yet.');}
-    }).catch(function(){c.disabled=false;c.textContent='Connect Logos account';});
+  function jpost(url,body){return fetch(url,{method:'POST',credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json();});}
+
+  var form=document.getElementById('connectForm');
+  if(form) form.addEventListener('submit',function(e){
+    e.preventDefault();
+    var btn=document.getElementById('connectBtn'),err=document.getElementById('connectErr');
+    err.textContent='';btn.disabled=true;btn.textContent='Connecting to Logos…';
+    jpost('/api/library/connect',{logos_email:document.getElementById('lEmail').value,
+      logos_password:document.getElementById('lPass').value}).then(function(d){
+      if(d.ok){location.reload();}
+      else{btn.disabled=false;btn.textContent='Connect & load my books';err.textContent=d.message||'Sign-in failed.';}
+    }).catch(function(){btn.disabled=false;btn.textContent='Connect & load my books';err.textContent='Something went wrong.';});
   });
-  var s=document.getElementById('syncBtn');
-  if(s) s.addEventListener('click',function(){
-    s.disabled=true;s.textContent='Syncing…';
-    post('/api/library/sync').then(function(r){return r.json();}).then(function(d){
-      if(d && d.ok){location.reload();}
-      else{s.disabled=false;s.textContent='Sync library now';alert(d && d.message ? d.message : 'Sync unavailable.');}
-    }).catch(function(){s.disabled=false;s.textContent='Sync library now';});
-  });
-  var d=document.getElementById('disconnectBtn');
-  if(d) d.addEventListener('click',function(){
-    if(!confirm('Disconnect your Logos account? Your synced resources will be removed from Apostles.'))return;
-    post('/api/library/disconnect').then(function(){location.reload();});
+
+  var list=document.getElementById('alist');
+  if(list){
+    var checks=function(){return Array.prototype.slice.call(list.querySelectorAll('.acheck'));};
+    var count=document.getElementById('selCount'),approve=document.getElementById('approveBtn');
+    function refresh(){var n=checks().filter(function(c){return c.checked;}).length;
+      count.textContent=n+' selected';approve.disabled=n===0;}
+    list.addEventListener('change',refresh);
+    var filter=document.getElementById('afilter');
+    if(filter) filter.addEventListener('input',function(){var t=filter.value.toLowerCase();
+      list.querySelectorAll('.arow').forEach(function(row){
+        row.style.display=(!t||(row.dataset.search||'').indexOf(t)>=0)?'':'none';});});
+    document.getElementById('selAll').addEventListener('click',function(){
+      checks().forEach(function(c){if(c.closest('.arow').style.display!=='none')c.checked=true;});refresh();});
+    document.getElementById('selNone').addEventListener('click',function(){
+      checks().forEach(function(c){c.checked=false;});refresh();});
+    approve.addEventListener('click',function(){
+      var ids=checks().filter(function(c){return c.checked;}).map(function(c){return c.value;});
+      if(!ids.length)return;
+      approve.disabled=true;approve.textContent='Adding '+ids.length+'…';
+      jpost('/api/library/approve',{resource_ids:ids}).then(function(d){
+        if(d.ok){location.reload();}
+        else{approve.disabled=false;approve.textContent='Add selected to library';alert(d.message||'Could not add books.');}
+      }).catch(function(){approve.disabled=false;approve.textContent='Add selected to library';});
+    });
+  }
+
+  var dc=document.getElementById('disconnectBtn');
+  if(dc) dc.addEventListener('click',function(){
+    if(!confirm('Disconnect Logos? Approved books will be removed from your library.'))return;
+    jpost('/api/library/disconnect',{}).then(function(){location.reload();});
   });
 })();
 </script>

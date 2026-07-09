@@ -1812,3 +1812,25 @@ router.get('/history', async (req: Request, res: Response) => {
     res.status(500).json({ error: msg })
   }
 })
+
+/**
+ * POST /session/logos-login
+ * Body: { student_email, logos_email, logos_password }
+ * Drives the Faithlife sign-in in a headless OpenClaw browser and returns the
+ * student's owned-resource CATALOG (raw JSON) — NOT book text. Credentials are
+ * used only to establish the session and are never persisted here.
+ */
+router.post('/session/logos-login', async (req: Request, res: Response) => {
+  const { student_email, logos_email, logos_password } = req.body ?? {}
+  if (!student_email || !logos_email || !logos_password) {
+    res.status(400).json({ ok: false, error: 'student_email, logos_email, logos_password are required' })
+    return
+  }
+  try {
+    const { logosLogin } = await import('./logos.js')
+    const result = await logosLogin(logos_email, logos_password)
+    res.json(result)
+  } catch (err: unknown) {
+    res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) })
+  }
+})

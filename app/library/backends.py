@@ -1,0 +1,151 @@
+"""Logos connect backend — headless-session flow (owner-chosen).
+
+Connect = drive the Faithlife sign-in in the agents-service OpenClaw browser
+with the student's own credentials (entered on the /library form, passed
+straight through — never stored, never shown to an LLM). The login returns the
+owned-resource CATALOG only. We store that catalog as *available* (pending the
+student's approval); NOTHING enters the student's library until they approve a
+specific book. This is deliberate: a student may own ~500 Logos resources and
+we don't bulk-scrape — the student curates what Barnabas may use.
+
+Catalog shape is Logos-internal + undocumented, so we parse defensively and
+keep the raw payload for auditing/field-mapping. We never fabricate entries.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+import httpx
+
+from app.config import settings
+from app.mongo_driver import get_db
+from app.library import logos
+
+logger = logging.getLogger(__name__)
+
+_CONNECTIONS = "logos_connections"
+
+
+async def connect_with_credentials(student_email: str, logos_email: str,
+                                   logos_password: str) -> dict[str, Any]:
+    """Log in via the agents service and stash the available catalog.
+
+    Returns {ok, available_count} or {ok: False, message, mfa_pending?}.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=180) as client:
+            r = await client.post(
+                f"{settings.agent_service_url}/session/logos-login",
+                json={"student_email": student_email,
+                      "logos_email": logos_email,
+                      "logos_password": logos_password})
+        data = r.json()
+    except Exception as e:
+        logger.exception("logos-login call failed")
+        return {"ok": False, "message": f"Could not reach the login service: {e}"}
+
+    if not data.get("ok"):
+        if data.get("mfaPending"):
+            return {"ok": False, "mfa_pending": True,
+                    "message": "Logos asked for a verification code. 2FA isn't wired yet — "
+                               "try an account/app-password without 2FA, or tell me to add the code step."}
+        return {"ok": False, "message": data.get("error") or "Logos sign-in did not complete."}
+
+    catalog = _parse_catalog(data.get("catalogRaw"))
+    # Persist the connection + the AVAILABLE catalog (not yet in the library).
+    await get_db()[_CONNECTIONS].update_one(
+        {"_id": student_email},
+        {"$set": {"status": "connected",
+                  "account_label": data.get("accountLabel") or logos_email,
+                  "available": catalog,
+                  "catalog_raw": (data.get("catalogRaw") or "")[:200000],
+                  "approved_ids": []}},
+        upsert=True,
+    )
+    return {"ok": True, "available_count": len(catalog)}
+
+
+def _parse_catalog(raw: str | None) -> list[dict[str, Any]]:
+    """Best-effort parse of the Logos library payload into
+    [{resource_id, title, author, type, url}]. Unknown shape → [] (never faked).
+    The raw is retained on the connection doc for field-mapping."""
+    if not raw:
+        return []
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return []
+    # The payload may be a list, or wrap the list under a key. Find the list.
+    items: list[Any] | None = None
+    if isinstance(obj, list):
+        items = obj
+    elif isinstance(obj, dict):
+        if "__status" in obj or "__error" in obj:
+            logger.warning("logos catalog fetch returned %s", obj)
+            return []
+        for key in ("resources", "items", "records", "library", "data", "entries"):
+            if isinstance(obj.get(key), list):
+                items = obj[key]
+                break
+    if not items:
+        return []
+    out: list[dict[str, Any]] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        rid = _first(it, "id", "resourceId", "resource_id", "logosResourceId", "abbreviatedTitle")
+        title = _first(it, "title", "name", "displayTitle", "resourceTitle")
+        if not rid and not title:
+            continue
+        out.append({
+            "resource_id": str(rid or title),
+            "title": title or "Untitled",
+            "author": _first(it, "author", "authors", "creator", "by") or "",
+            "type": _first(it, "type", "resourceType", "kind", "productType") or "",
+            "url": _first(it, "url", "webUrl", "link", "readUrl") or "",
+        })
+    return out
+
+
+def _first(d: dict[str, Any], *keys: str) -> Any:
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, list) and v:
+            return ", ".join(str(x) for x in v[:3])
+        if v:
+            return v
+    return None
+
+
+async def list_available(student_email: str) -> list[dict[str, Any]]:
+    """Books in the account that the student has NOT yet approved into their
+    library (available - approved)."""
+    doc = await get_db()[_CONNECTIONS].find_one({"_id": student_email})
+    if not doc:
+        return []
+    approved = set(doc.get("approved_ids") or [])
+    return [r for r in (doc.get("available") or []) if r.get("resource_id") not in approved]
+
+
+async def approve_resources(student_email: str, resource_ids: list[str]) -> dict[str, Any]:
+    """Promote the student-approved books into their library (metadata +
+    projection). Full resource text is a separate, flag-gated step."""
+    doc = await get_db()[_CONNECTIONS].find_one({"_id": student_email})
+    if not doc:
+        return {"ok": False, "message": "Connect your Logos account first."}
+    by_id = {r["resource_id"]: r for r in (doc.get("available") or [])}
+    chosen = [by_id[i] for i in resource_ids if i in by_id]
+    if not chosen:
+        return {"ok": False, "message": "None of those resources are in your available catalog."}
+
+    from app.sync.logos_library_graph import sync_approved
+    result = await sync_approved(student_email, chosen)
+
+    approved = set(doc.get("approved_ids") or [])
+    approved.update(r["resource_id"] for r in chosen)
+    await get_db()[_CONNECTIONS].update_one(
+        {"_id": student_email}, {"$set": {"approved_ids": list(approved)}})
+    return {"ok": True, "approved": len(chosen),
+            "projected": result.get("projected", 0)}

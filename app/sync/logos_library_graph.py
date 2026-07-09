@@ -176,6 +176,20 @@ def _build() -> StateGraph:
     return g
 
 
+async def sync_approved(student_email: str,
+                        resources: list[dict[str, Any]]) -> dict[str, Any]:
+    """Write + project ONLY the student-approved resources into their library.
+
+    Bypasses fetch_catalog: the catalog was already fetched at connect time and
+    the student curated this subset. Metadata + projection now; full text is a
+    separate flag-gated step. Idempotent (MERGE).
+    """
+    state: LibState = {"student_email": student_email, "catalog": resources}
+    state.update(await write_resources(state))
+    state.update(await project(state))
+    return {"written": state.get("written", 0), "projected": state.get("projected", 0)}
+
+
 async def run_logos_sync(student_email: str) -> dict[str, Any]:
     """Sync one student's Logos library. Idempotent + resumable (Mongo
     checkpointer, thread = the student email)."""
