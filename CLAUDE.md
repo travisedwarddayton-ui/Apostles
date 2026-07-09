@@ -64,6 +64,26 @@ documented scoring heuristics for *ordering* (e.g. the study scheduler's importa
   (`app/schema/`), before any agent uses the field.
 - **No agent-to-agent direct calls.** Coordination through shared tools.
 - **`store.py` uses `SET provider`, not `ON CREATE SET`.**
+- **Confessional isolation (ARCHITECTURAL DECISION — do not "simplify" away).** A student is
+  grounded ONLY in material matching their confession, and the confession is set by their
+  **university**, never the student. Isolate on the right axis (a FalkorDB graph = the
+  separate-DB/schema unit):
+  - **Shared confessional canon → one shared graph *per confession*** (`patristic_data`,
+    `western_data`, future `reformed_data`, `lutheran_data`…). Canon (Philokalia, Summa,
+    Calvin…) is stored + embedded ONCE per confession. **NEVER copy the canon per-institution**
+    — that reintroduces the exact GPU/storage duplication the institution model exists to kill.
+  - **Private coursework → one graph *per institution*** (dedups a college's shared textbook
+    across its students; isolated between colleges).
+  - **An institution is a POINTER, not a database:** `{confession → entitled canon graph(s),
+    coursework_graph}`. Configuring a college = setting its confession.
+  - **Enforcement is physical, not a filter:** the fail-CLOSED resolver hands the Coach ONLY the
+    graph names the student's confession/institution entitles — an unentitled canon graph is
+    never *named* in any Cypher, so cross-confession leakage is impossible by construction.
+  - **Default fails CLOSED:** unknown/unconfigured institution → coursework + Scripture only, NO
+    confessional canon. (⚠️ current `sources.available_keys(None)` is fail-OPEN — a bug to fix,
+    paired with seeding institutions so the live demo doesn't lose all canon.)
+  - Student source checkboxes only NARROW within the institution's confession ceiling — never
+    cross confessions. See `docs/engineering/confessional_isolation_architecture.md`.
 
 ## Key Files
 
