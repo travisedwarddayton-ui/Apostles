@@ -112,6 +112,25 @@
   .selmenu .mi{width:16px;text-align:center;color:#3B29FF;font-size:13px;flex:0 0 auto}
   .selmenu .sep{height:1px;background:#EEE;margin:4px 6px}
   .selmenu .cap{font-size:10px;letter-spacing:.5px;text-transform:uppercase;color:#9A9A9A;padding:4px 11px 2px}
+  /* rich, colour-coded answer formatting (renders the LLM's markdown) */
+  .msg.bot .bubble .mdh{font-weight:800;color:#14142B;font-size:13.5px;margin:11px 0 6px;letter-spacing:.2px}
+  .msg.bot .bubble .mdh:first-child{margin-top:0}
+  .msg.bot .bubble .mdl{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:7px}
+  .msg.bot .bubble li.pt,.msg.bot .bubble .pt.card{position:relative;padding:8px 11px 8px 13px;
+    border-left:3px solid #C9C4F5;border-radius:8px;background:#FAFAFF;line-height:1.5}
+  .msg.bot .bubble .pt.card{margin:7px 0}
+  .msg.bot .bubble li.pt .num{display:inline-flex;min-width:18px;height:18px;align-items:center;justify-content:center;
+    font-size:11px;font-weight:800;border-radius:5px;margin-right:8px;color:#fff;vertical-align:1px}
+  .msg.bot .bubble strong{color:#3B29FF;font-weight:700}
+  .msg.bot .bubble code{background:#EEEBFF;color:#4B3BD6;padding:1px 5px;border-radius:4px;font-size:.9em}
+  .msg.bot .bubble em{font-style:italic}
+  /* cycling point colours — each point gets its own accent */
+  .bubble .pt.c0{border-color:#3B29FF;background:#F3F1FF}.bubble .pt.c0 .num{background:#3B29FF}.bubble .pt.c0 strong{color:#3B29FF}
+  .bubble .pt.c1{border-color:#B8860B;background:#FBF7EA}.bubble .pt.c1 .num{background:#B8860B}.bubble .pt.c1 strong{color:#8A6400}
+  .bubble .pt.c2{border-color:#0E8F6E;background:#EAFaF4}.bubble .pt.c2 .num{background:#0E8F6E}.bubble .pt.c2 strong{color:#0B7357}
+  .bubble .pt.c3{border-color:#C2410C;background:#FDF0E8}.bubble .pt.c3 .num{background:#C2410C}.bubble .pt.c3 strong{color:#9A3208}
+  .bubble .pt.c4{border-color:#8B2635;background:#FBEDEF}.bubble .pt.c4 .num{background:#8B2635}.bubble .pt.c4 strong{color:#7A1F2B}
+  .bubble .pt.c5{border-color:#6D28D9;background:#F3EDFE}.bubble .pt.c5 .num{background:#6D28D9}.bubble .pt.c5 strong{color:#5B21B6}
   /* ── mobile drawer chrome (hidden on desktop) ── */
   .drawer-handle{display:none;flex:0 0 auto;flex-direction:column;align-items:center;gap:6px;
     padding:8px 16px 10px;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;
@@ -357,7 +376,37 @@ let INSIGHTS=[];
     }).catch(()=>{ box.style.display='none'; });
 })();
 
-function paras(s){return esc(s).split(/\n\n+/).map(p=>'<p>'+p.replace(/\n/g,'<br>')+'</p>').join('');}
+// Safe, self-contained markdown → HTML. esc() first (LLM output is untrusted), then
+// only trusted tags are added. Each "point" (list item or bold-led line) gets a
+// cycling accent colour for at-a-glance scanning.
+function mdInline(s){
+  return s
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')          // **bold**
+    .replace(/`([^`]+)`/g,'<code>$1</code>')                     // `code`
+    .replace(/(^|[^*])\*(?!\s)([^*\n]+?)\*(?!\*)/g,'$1<em>$2</em>'); // *italic*
+}
+function renderMd(text){
+  const lines=esc(text||'').replace(/\r/g,'').split('\n');
+  let html='', list=null, pt=0, m;
+  const closeList=()=>{ if(list){ html+='</'+list+'>'; list=null; } };
+  for(const raw of lines){
+    const line=raw.replace(/\s+$/,'');
+    if(!line.trim()){ closeList(); continue; }
+    if(m=line.match(/^\s*(#{1,4})\s+(.*)$/)){ closeList(); html+='<div class="mdh">'+mdInline(m[2])+'</div>'; continue; }
+    if(m=line.match(/^\s*[-*•]\s+(.*)$/)){
+      if(list!=='ul'){ closeList(); list='ul'; html+='<ul class="mdl">'; }
+      html+='<li class="pt c'+(pt++%6)+'">'+mdInline(m[1])+'</li>'; continue; }
+    if(m=line.match(/^\s*(\d+)[.)]\s+(.*)$/)){
+      if(list!=='ol'){ closeList(); list='ol'; html+='<ol class="mdl">'; }
+      html+='<li class="pt c'+(pt++%6)+'"><span class="num">'+m[1]+'</span>'+mdInline(m[2])+'</li>'; continue; }
+    closeList();
+    // a paragraph that leads with a bold label is a "point" → coloured card
+    if(/^\*\*[^*]+\*\*/.test(line)){ html+='<div class="pt card c'+(pt++%6)+'">'+mdInline(line)+'</div>'; continue; }
+    html+='<p>'+mdInline(line)+'</p>';
+  }
+  closeList();
+  return html;
+}
 function addMsg(who, cls){
   if (hint) { hint.remove(); }
   const m=document.createElement('div'); m.className='msg '+cls;
@@ -400,7 +449,7 @@ async function ask(){
     } else if(!d.answer){
       bot.innerHTML='<div class="notice">No grounded answer available for this document yet.</div>';
     } else {
-      bot.innerHTML=paras(d.answer);
+      bot.innerHTML=renderMd(d.answer);
       convo.push({role:'assistant', content:d.answer});
     }
   }catch(e){ clearTimeout(slow); bot.innerHTML='<div class="notice">Request failed. Please try again.</div>'; }
