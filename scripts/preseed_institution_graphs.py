@@ -27,10 +27,16 @@ async def main() -> None:
     made = skipped = 0
     async for p in crm.find({}):
         sub = ((p.get("populi") or {}).get("subdomain")) or None
-        if not sub:                        # portal identity is the tenant key; skip if absent
+        # tenant key = the Populi portal host when known, else the college's own domain
+        # (the CRM _id) — so Populi-confirmed schools whose subdomain wasn't resolved
+        # still get an isolated graph (students there log in via their college email).
+        if sub:
+            iid = f"domain:{sub}.populiweb.com"
+        elif p["_id"] and "." in p["_id"]:
+            iid = f"domain:{p['_id']}"
+        else:
             skipped += 1
             continue
-        iid = f"domain:{sub}.populiweb.com"
         acad = p.get("academic") or {}
         # confession as stored on the seeded institution doc (via the same normaliser
         # the seed used, re-derived from the raw label through institution config)
