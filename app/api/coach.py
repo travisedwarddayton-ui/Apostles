@@ -389,6 +389,42 @@ async def trigger_grade_sync(request: Request):
 from pydantic import BaseModel as _BaseModel
 
 
+@router.get("/coach/topics")
+async def coach_topics(request: Request, q: str = "", limit: int = 8):
+    """Autocomplete for the "What do you want to learn?" box — the student's own
+    concept topics. Prefix matches rank first, then by how much the concept recurs.
+    Empty q returns their most-covered topics as default suggestions."""
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    graph = get_student_graph(email)
+    ql = (q or "").strip().lower()
+    lim = max(1, min(int(limit), 20))
+    if ql:
+        rows = rows_to_dicts(graph.query("""
+            MATCH (g:Concept {student_email: $email})
+            WHERE g.name_key CONTAINS $q
+            RETURN g.name AS name,
+                   coalesce(g.course_count, 0) AS courses,
+                   coalesce(g.mention_count, 0) AS mentions,
+                   (CASE WHEN g.name_key STARTS WITH $q THEN 0 ELSE 1 END) AS rank
+            ORDER BY rank ASC, mentions DESC, courses DESC
+            LIMIT $lim
+            """, {"email": email, "q": ql, "lim": lim}))
+    else:
+        rows = rows_to_dicts(graph.query("""
+            MATCH (g:Concept {student_email: $email})
+            RETURN g.name AS name,
+                   coalesce(g.course_count, 0) AS courses,
+                   coalesce(g.mention_count, 0) AS mentions
+            ORDER BY mentions DESC, courses DESC
+            LIMIT $lim
+            """, {"email": email, "lim": lim}))
+    topics = [{"name": r["name"], "courses": r.get("courses", 0),
+               "mentions": r.get("mentions", 0)} for r in rows if r.get("name")]
+    return {"topics": topics}
+
+
 class _ConceptChatBody(_BaseModel):
     question: str
     history: list[dict] | None = None

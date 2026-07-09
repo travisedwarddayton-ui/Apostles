@@ -333,6 +333,16 @@ document.addEventListener('click',e=>{
     srcPanel.setAttribute('hidden',''); srcToggle.setAttribute('aria-expanded','false');
   }
 });
+
+// ── handoff from the "What do you want to learn?" box → auto-ask on arrival ──
+(function(){
+  const p = new URLSearchParams(location.search);
+  const topic = p.get('topic'), free = p.get('ask');
+  if(!topic && !free) return;
+  try{ history.replaceState({}, '', '/coach'); }catch(_){}   // so a refresh won't re-ask
+  const q = topic ? ('Explain ' + topic + ' — what it means and why it matters.') : free;
+  setTimeout(()=>ask(q), 50);
+})();
 </script>
 </body>
 </html>
