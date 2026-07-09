@@ -431,43 +431,28 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
           -[:CANONICALIZES_AS]->(g:Concept {student_email: $email, name_key: toLower($name)})
         WHERE m:LMSResource OR m:LMSAssignment
         MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk)
-        RETURN DISTINCT c.id AS id, c.text AS text, c.embedding AS embedding,
+        RETURN DISTINCT c.id AS id, c.text AS text,
                coalesce(m.title, m.name) AS material_title,
                labels(m)[0] AS source
         LIMIT 200
         """, {"email": email, "name": name}))
 
-    # ── Student-material grounding (top-K by cosine to the question) ──────────
+    # ── Student-material grounding (lexical) ──────────────────────────────────
+    # Lexical over the concept's own chunks. We do NOT call the legacy :8089
+    # query-embedder (retired; a dead connection hangs the full 30s httpx
+    # timeout) nor pull 4096-d vectors. Real semantic is a future gpu-swap task
+    # on the 8B/4096-d embedder — see the note in /coach/chat.
     student_citations: list[dict] = []
     student_context = ""
-    grounding_mode = "semantic"
+    grounding_mode = "lexical"
     if chunks:
-        from app.chat.retrieval_query import compose_retrieval_query
-        # Semantic when a query-embedder is resident AND dimensions match the
-        # stored chunk vectors; otherwise fall back to lexical over the concept's
-        # own chunks. On the single 4090, Qwen-30B evicts the 8B embedder, so
-        # lexical is the *normal* live path — the Coach must degrade, not 503
-        # (mirrors doc_chat_graph's keyword fallback).
-        scored: list[dict] = []
-        try:
-            qvec = await _embed_question(
-                compose_retrieval_query(question, body.history))
-            scored = [
-                {**dict(c), "score": _cosine(qvec, c.get("embedding") or [])}
-                for c in chunks
-            ]
-            if not any(s["score"] for s in scored):
-                raise ValueError("no semantic signal (embedder dim mismatch or empty vectors)")
-        except (httpx.HTTPError, KeyError, ValueError) as e:
-            grounding_mode = "lexical"
-            logger.info("[coach chat] semantic unavailable (%s) — lexical fallback", e)
-            import re as _re
-            terms = _re.findall(r"[a-z]{3,}", question.lower())
-            scored = [
-                {**dict(c),
-                 "score": float(sum((c.get("text") or "").lower().count(t) for t in terms))}
-                for c in chunks
-            ]
+        import re as _re
+        terms = _re.findall(r"[a-z]{3,}", question.lower())
+        scored = [
+            {**dict(c),
+             "score": float(sum((c.get("text") or "").lower().count(t) for t in terms))}
+            for c in chunks
+        ]
         scored.sort(key=lambda x: x["score"], reverse=True)
         top = scored[: int(body.top_k)]
         student_citations = [
@@ -578,6 +563,146 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
         "answer": answer,
         "citations": citations,
         "concept": concept["name"],
+        "grounded": True,
+        "abstained": False,
+        "grounding": grounding_mode if student_context else "patristic-only",
+        "faithfulness": {"verdict": verdict["verdict"], "unsupported": verdict["unsupported"]},
+    }
+
+
+class _CoachChatBody(_BaseModel):
+    question: str
+    history: list[dict] | None = None
+    top_k: int = 8
+
+
+@router.post("/coach/chat")
+async def coach_chat(body: _CoachChatBody, request: Request):
+    """Concept-agnostic study-coach chat — the PRIMARY Coach surface.
+
+    A single GPT-style chat window: the student asks anything, and we ground the
+    answer across ALL of their course materials (every course/concept) plus the
+    shared patristic corpus — no concept has to be selected first. The concept
+    graph works behind the scenes for retrieval; it is not navigation.
+
+    Same discipline as the per-concept chat: patristic overlay (HARD RULE),
+    real abstention when nothing grounds, an LLM-judge faithfulness gate with one
+    stricter retry then downgrade-never-commit, and citations. The per-concept
+    endpoints remain for deep-dives built on top of this.
+    """
+    import httpx
+    from app.qwen import chat_json as qwen_chat_json, QwenError
+    from app.api.lms import _embed_question, _cosine
+    from app.patristics.coach_grounding import (
+        patristic_grounding, patristic_citations, judge_faithfulness,
+    )
+
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    question = (body.question or "").strip()
+    if not question:
+        raise HTTPException(400, "Empty question")
+
+    graph = get_student_graph(email)
+
+    # Lexical retrieval over the student's whole corpus. We deliberately do NOT
+    # SELECT c.embedding (pulling 4096-d vectors cost ~4s/msg) and do NOT call the
+    # legacy :8089 query-embedder (retired; a dead connection hangs the full 30s
+    # httpx timeout). Real semantic retrieval is a future task on the 8B/4096-d
+    # embedder via gpu-swap — not this dead 384-d path.
+    grounding_mode = "lexical"
+    chunks = rows_to_dicts(graph.query("""
+        MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk {student_email: $email})
+        WHERE m:LMSResource OR m:LMSAssignment
+        RETURN c.id AS id, c.text AS text,
+               coalesce(m.title, m.name) AS material_title, labels(m)[0] AS source
+        LIMIT 5000
+        """, {"email": email}))
+
+    student_citations: list[dict] = []
+    student_context = ""
+    if chunks:
+        import re as _re
+        terms = _re.findall(r"[a-z]{3,}", question.lower())
+        scored = [{**dict(c),
+                   "score": float(sum((c.get("text") or "").lower().count(t) for t in terms))}
+                  for c in chunks]
+        scored.sort(key=lambda x: x["score"], reverse=True)
+        top = [t for t in scored[: int(body.top_k)] if t["score"] > 0] or scored[: int(body.top_k)]
+        student_citations = [{
+            "chunk_id": t["id"], "material_title": t["material_title"], "source": t["source"],
+            "score": round(t["score"], 4), "preview": (t["text"] or "")[:200],
+        } for t in top]
+        student_context = "\n\n".join(f"[Source: {t['material_title']}]\n{t['text']}" for t in top)
+
+    # ── Patristic grounding (HARD RULE: the Fathers are always in context) ────
+    pat_block, pat_passages = await patristic_grounding(question, k=4)
+    pat_cites = patristic_citations(pat_passages)
+
+    # ── Real abstention (N12) ─────────────────────────────────────────────────
+    if not student_context and not pat_block:
+        return {
+            "ok": True,
+            "answer": ("I don't have any of your indexed course material or corpus "
+                       "passages that speak to this yet — rather than guess, I'd point "
+                       "you to sync your courses or ask about a topic they cover."),
+            "citations": [], "grounded": False, "abstained": True,
+            "faithfulness": {"verdict": "abstained", "unsupported": []},
+        }
+
+    context_blocks = "\n\n".join(b for b in (student_context, pat_block) if b)
+    citations = student_citations + pat_cites
+
+    system = (
+        "You are a study coach for a college theology student.  Use ONLY the "
+        "retrieved context below — the student's own course materials and the "
+        "shared patristic passages.  NEVER invent a fact, quotation, Father, or "
+        "citation not present.  Be pedagogical: explain the idea, then a concrete "
+        "example, and connect it across their courses when the context supports it. "
+        "When you cite, name the source by its title/label exactly as shown.  If the "
+        "context only partially covers the question, answer what it supports and say "
+        "plainly what's missing and what to read.\n\n"
+        "Output ONLY a JSON object with key \"answer\" (string).  No reasoning, no "
+        "preamble, no code fences."
+    )
+
+    def _messages(extra: str = "") -> list[dict]:
+        payload = (f"Retrieved context:\n---\n{context_blocks}\n---\n"
+                   f"{_agency_block(email)}\n"
+                   f"Student question: {question}\n{extra}\n"
+                   f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}")
+        msgs = [{"role": "system", "content": system}]
+        for h in (body.history or [])[-6:]:
+            if h.get("role") in ("user", "assistant") and h.get("content"):
+                msgs.append({"role": h["role"], "content": h["content"]})
+        msgs.append({"role": "user", "content": payload})
+        return msgs
+
+    async def _generate(extra: str = "") -> str:
+        try:
+            bundle = await qwen_chat_json(_messages(extra), max_tokens=1500, temperature=0.3)
+        except QwenError as e:
+            raise HTTPException(503, f"Qwen unavailable: {e}")
+        return ((bundle.get("answer") if isinstance(bundle, dict) else "") or "").strip()
+
+    answer = await _generate()
+    verdict = await judge_faithfulness(answer, context_blocks)
+    if verdict["verdict"] == "unfaithful":
+        drop = "; ".join(verdict["unsupported"]) or "any claim not supported by the context"
+        answer = await _generate(
+            f"\nYour previous draft asserted unsupported claims ({drop}). Rewrite "
+            f"grounding EVERY claim strictly in the context; drop anything you cannot support.")
+        verdict = await judge_faithfulness(answer, context_blocks)
+    if verdict["verdict"] == "unfaithful":
+        answer = ("I couldn't ground a full answer to that without overstating what your "
+                  "materials and the sources actually say. See the cited passages below — "
+                  "tell me which part to dig into and I'll stay closer to the text.")
+
+    return {
+        "ok": True,
+        "answer": answer,
+        "citations": citations,
         "grounded": True,
         "abstained": False,
         "grounding": grounding_mode if student_context else "patristic-only",
