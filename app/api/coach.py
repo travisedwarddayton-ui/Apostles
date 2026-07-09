@@ -628,3 +628,22 @@ async def set_coach_config(body: _CoachConfigBody, request: Request):
         raise HTTPException(401, "Not authenticated")
     await set_student_enabled_sources(email, body.enabled or [])
     return await coach_config_view(email)
+
+
+class _FeedbackBody(_BaseModel):
+    qa_id: str | None = None
+    rating: str          # 'up' | 'down'
+
+
+@router.post("/coach/feedback")
+async def coach_feedback(body: _FeedbackBody, request: Request):
+    """Record a 👍/👎 on a Coach answer. A 👎 marks the cached Q/A so the next ask
+    regenerates instead of serving the disliked answer; every event is logged."""
+    email = _student_email(request)
+    if not email:
+        raise HTTPException(401, "Not authenticated")
+    if body.rating not in ("up", "down"):
+        raise HTTPException(400, "rating must be 'up' or 'down'")
+    from app.grounding.coach_cache import record_feedback
+    await record_feedback(body.qa_id or "", body.rating, email)
+    return {"ok": True, "rating": body.rating}

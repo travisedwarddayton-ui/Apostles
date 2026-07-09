@@ -42,12 +42,36 @@
   /* per-tradition answer panels (East / West / synthesis) */
   .tsec{border-left:4px solid #ccc;border-radius:8px;padding:12px 14px;margin:8px 0 0}
   .tsec .thdr{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;margin-bottom:7px}
-  .tsec .tbody{white-space:pre-wrap;line-height:1.62;font-size:14.5px;color:#1B1B1B}
+  .tsec .tbody{line-height:1.62;font-size:14.5px;color:#1B1B1B}
+  /* markdown inside a tradition panel — bold tinted to the panel's own colour */
+  .tsec .tbody p{margin:0 0 7px}.tsec .tbody p:last-child{margin:0}
+  .tsec .tbody strong{font-weight:700}
+  .tsec.east .tbody strong{color:#7A5B12}.tsec.west .tbody strong{color:#7A1F2B}
+  .tsec.synth .tbody strong{color:#14142B}.tsec.course .tbody strong{color:#35309A}
+  .tsec .tbody em{font-style:italic}
+  .tsec .tbody code{background:rgba(0,0,0,.06);padding:1px 5px;border-radius:4px;font-size:.9em}
+  .tsec .tbody .mdh{font-weight:800;font-size:13px;margin:9px 0 4px}.tsec .tbody .mdh:first-child{margin-top:0}
+  .tsec .tbody .mdl{list-style:none;margin:6px 0;padding:0;display:flex;flex-direction:column;gap:5px}
+  .tsec .tbody .mdl li{position:relative;padding-left:15px;line-height:1.55}
+  .tsec .tbody .mdl li::before{content:"\203A";position:absolute;left:2px;font-weight:800;opacity:.65}
+  /* thumbs feedback */
+  .fbrow{display:flex;align-items:center;gap:8px;margin-top:12px}
+  .fblabel{font-size:11px;color:#9A9A9A}
+  .fbbtn{border:1px solid #E2E2E2;background:#fff;border-radius:16px;padding:3px 11px;font-size:14px;cursor:pointer;line-height:1}
+  .fbbtn:hover{border-color:#3B29FF}
+  .fbbtn.sel{background:#F3F1FF;border-color:#3B29FF}
+  .fbrow.done .fbbtn:not(.sel){opacity:.35}
+  .fbrow.done .fblabel{color:#137A3B}
   .tsec.east{background:#FBF3DC;border-color:#B8860B}.tsec.east .thdr{color:#7A5B12}
   .tsec.west{background:#F6E7EA;border-color:#8B2635}.tsec.west .thdr{color:#7A1F2B}
   .tsec.course{background:#F4F3FF;border-color:#3B29FF}.tsec.course .thdr{color:#35309A}
   .tsec.synth{background:#F1F1F6;border-color:#14142B}.tsec.synth .thdr{color:#14142B}
-  .plainans{white-space:pre-wrap;line-height:1.62;font-size:14.5px}
+  .plainans{line-height:1.62;font-size:14.5px}
+  .plainans p{margin:0 0 8px}.plainans p:last-child{margin:0}.plainans strong{color:#3B29FF;font-weight:700}
+  .plainans em{font-style:italic}.plainans code{background:#EEEBFF;color:#4B3BD6;padding:1px 5px;border-radius:4px;font-size:.9em}
+  .plainans .mdl{list-style:none;margin:6px 0;padding:0;display:flex;flex-direction:column;gap:5px}
+  .plainans .mdl li{position:relative;padding-left:15px;line-height:1.55}
+  .plainans .mdl li::before{content:"\203A";position:absolute;left:2px;color:#3B29FF;font-weight:800}
   /* Turabian references grouped by tradition */
   .refs{margin-top:13px}
   .refs .rtitle{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.4px;color:#9A9A9A;margin-bottom:2px}
@@ -160,16 +184,38 @@ const TRAD = { eastern_orthodox:{cls:'east',icon:'✝'}, roman_catholic:{cls:'we
 const tradCls  = id => id ? (TRAD[id]?.cls  || 'synth') : 'course';
 const tradIcon = id => id ? (TRAD[id]?.icon || '•')     : '📖';
 
+// Safe markdown → HTML (esc first, then only trusted tags). No cycling point
+// colours here — the panels are already colour-coded by tradition.
+function mdInline(s){
+  return s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+          .replace(/`([^`]+)`/g,'<code>$1</code>')
+          .replace(/(^|[^*])\*(?!\s)([^*\n]+?)\*(?!\*)/g,'$1<em>$2</em>');
+}
+function mdBlock(text){
+  const lines=esc(text||'').replace(/\r/g,'').split('\n');
+  let html='', list=null, m;
+  const close=()=>{ if(list){ html+='</'+list+'>'; list=null; } };
+  for(const raw of lines){
+    const line=raw.replace(/\s+$/,'');
+    if(!line.trim()){ close(); continue; }
+    if(m=line.match(/^\s*(#{1,4})\s+(.*)$/)){ close(); html+='<div class="mdh">'+mdInline(m[2])+'</div>'; continue; }
+    if(m=line.match(/^\s*[-*•]\s+(.*)$/)){ if(list!=='ul'){close();list='ul';html+='<ul class="mdl">';} html+='<li>'+mdInline(m[1])+'</li>'; continue; }
+    if(m=line.match(/^\s*(\d+)[.)]\s+(.*)$/)){ if(list!=='ol'){close();list='ol';html+='<ol class="mdl">';} html+='<li>'+mdInline(m[2])+'</li>'; continue; }
+    close(); html+='<p>'+mdInline(line)+'</p>';
+  }
+  close(); return html;
+}
+
 function renderAnswer(d){
   let html = '';
   // 1) answer — separate colour-coded panels per tradition, else one plain block
   if(d.sections && d.sections.length){
     d.sections.forEach(s=>{
-      html += `<div class="tsec ${tradCls(s.tradition)}"><div class="thdr">${tradIcon(s.tradition)} ${esc(s.label)}</div><div class="tbody">${esc(s.body)}</div></div>`;
+      html += `<div class="tsec ${tradCls(s.tradition)}"><div class="thdr">${tradIcon(s.tradition)} ${esc(s.label)}</div><div class="tbody">${mdBlock(s.body)}</div></div>`;
     });
-    if(d.synthesis) html += `<div class="tsec synth"><div class="thdr">⚖ Where they meet &amp; differ</div><div class="tbody">${esc(d.synthesis)}</div></div>`;
+    if(d.synthesis) html += `<div class="tsec synth"><div class="thdr">⚖ Where they meet &amp; differ</div><div class="tbody">${mdBlock(d.synthesis)}</div></div>`;
   } else {
-    html += `<div class="plainans">${esc(d.answer||'')}</div>`;
+    html += `<div class="plainans">${mdBlock(d.answer||'')}</div>`;
   }
   // 2) Turabian references, grouped + colour-coded by tradition
   const refs = d.references||[];
@@ -193,8 +239,28 @@ function renderAnswer(d){
   else if(f.verdict==='faithful') html += '<span class="chip ok">✓ grounded'+(mode?' · '+mode:'')+'</span>';
   else if(f.verdict==='unfaithful') html += '<span class="chip warn">could not fully ground</span>';
   else if(f.verdict==='unverified') html += '<span class="chip mut">faithfulness unverified</span>';
+  if(d.cached) html += '<span class="chip mut" style="margin-left:6px">⚡ instant · saved answer</span>';
+  // 4) thumbs feedback (only on standalone, cacheable answers)
+  if(d.qa_id && !d.abstained){
+    html += `<div class="fbrow" data-qa="${esc(d.qa_id)}">`
+      + '<span class="fblabel">Was this helpful?</span>'
+      + '<button class="fbbtn" data-r="up" title="Helpful" aria-label="Thumbs up">👍</button>'
+      + '<button class="fbbtn" data-r="down" title="Not helpful" aria-label="Thumbs down">👎</button></div>';
+  }
   return html;
 }
+
+// one delegated handler for every answer's 👍/👎
+stream.addEventListener('click', async e=>{
+  const b = e.target.closest('.fbbtn'); if(!b) return;
+  const row = b.closest('.fbrow'); if(!row || row.classList.contains('done')) return;
+  b.classList.add('sel'); row.classList.add('done');
+  row.querySelector('.fblabel').textContent = 'Thanks for the feedback';
+  try{
+    await fetch('/api/coach/feedback', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({qa_id: row.dataset.qa, rating: b.dataset.r})});
+  }catch(_){}
+});
 
 function bubble(role, html){
   const d = document.createElement('div');

@@ -96,22 +96,26 @@ def _cite_label_from_passage(p: dict) -> str:
 
 # ── nodes ─────────────────────────────────────────────────────────────────────
 
-async def resolve_sources(state: CoachState) -> dict:
+async def _resolve_active(email: str) -> tuple[list[dict], list[dict]]:
+    """Active sources (as dicts) + ordered traditions for a student. Used by both
+    the graph node and run_coach (so the cache key can be computed up front)."""
     from app.grounding.institution import active_sources_for
-    active = await active_sources_for(state["email"])
+    active = await active_sources_for(email)
     trad_ids: list[str] = []
     for s in active:
         if s.tradition and s.tradition not in trad_ids:
             trad_ids.append(s.tradition)
     traditions = [{"id": t, "label": tradition_label(t)} for t in order_traditions(trad_ids)]
-    return {
-        "sources": [
-            {"key": s.key, "label": s.label, "kind": s.kind,
-             "graph_name": s.graph_name, "tradition": s.tradition}
-            for s in active
-        ],
-        "traditions": traditions,
-    }
+    sources = [{"key": s.key, "label": s.label, "kind": s.kind,
+                "graph_name": s.graph_name, "tradition": s.tradition} for s in active]
+    return sources, traditions
+
+
+async def resolve_sources(state: CoachState) -> dict:
+    if state.get("sources"):        # pre-resolved by run_coach (for the cache key)
+        return {}
+    sources, traditions = await _resolve_active(state["email"])
+    return {"sources": sources, "traditions": traditions}
 
 
 def _score_lexical(question: str, chunks: list[dict], top_k: int) -> list[dict]:
@@ -460,16 +464,52 @@ def _graph():
     return _APP
 
 
+def _is_faithful_grounded(p: dict) -> bool:
+    return bool(p.get("grounded")) and not p.get("abstained") \
+        and (p.get("faithfulness") or {}).get("verdict") == "faithful"
+
+
 async def run_coach(email: str, question: str,
                     history: list[dict] | None = None, top_k: int = 8) -> dict:
-    """Entry point for the /coach/chat endpoint. Returns the response dict."""
+    """Entry point for the /coach/chat endpoint. Returns the response dict.
+
+    Cheap path first: for a standalone question (no history) we resolve the active
+    sources, hash (email|sources|question), and return a stored faithful answer if
+    one exists (and wasn't thumbs-downed) — skipping retrieval + the 2 LLM calls.
+    Otherwise we run the graph and cache a faithful result. The response carries
+    ``qa_id`` (for 👍/👎) and ``cached``.
+    """
+    from app.grounding import coach_cache
+    history = history or []
+    q = (question or "").strip()
+
+    sources, traditions = await _resolve_active(email)
+    source_keys = [s["key"] for s in sources]
+
+    use_cache = bool(q) and not history
+    key = coach_cache.make_key(email, source_keys, q) if use_cache else None
+
+    if key:
+        hit = await coach_cache.get(key)
+        if hit and hit.get("rating") != "down":
+            payload = hit.get("payload") or {}
+            if _is_faithful_grounded(payload):
+                await coach_cache.bump_hit(key)
+                return {**payload, "qa_id": key, "cached": True}
+
     state = await _graph().ainvoke({
         "email": email, "question": question,
-        "history": history or [], "top_k": top_k,
+        "history": history, "top_k": top_k,
         "retried": False, "retry_extra": "",
+        "sources": sources, "traditions": traditions,
     })
-    return state.get("result") or {
+    result = state.get("result") or {
         "ok": True, "answer": "", "citations": [], "references": [], "sections": [],
         "synthesis": "", "grounded": False, "abstained": True,
         "faithfulness": {"verdict": "unverified", "unsupported": []},
     }
+
+    if key and _is_faithful_grounded(result):
+        await coach_cache.put(key, email, q, source_keys, result)
+
+    return {**result, "qa_id": key, "cached": False}
