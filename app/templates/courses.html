@@ -114,7 +114,7 @@
         <a href="/coach"><span>Coach</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></a>
         <a href="/assignments"><span>Assignments</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></a>
         <a href="#"><span>Skills Map</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></a>
-        <a href="#" id="logos-btn" class="logos" title="Sign in to Logos Bible Software">
+        <a href="https://app.logos.com/" target="_blank" rel="noopener" id="logos-btn" class="logos" title="Open Logos Bible Software">
           <span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px;margin-right:7px"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>Logos Bible</span>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
         </a>
@@ -210,17 +210,10 @@ q && q.addEventListener('input',()=>{
   });
 });
 
-// Logos Bible Software — open the Faithlife sign-in as a login popup window.
-(function(){
-  const btn=document.getElementById('logos-btn'); if(!btn) return;
-  const AUTH='https://auth.faithlife.com/authorize/737BA3E89BCE31C7D67B516CDE4C7DD3D1FD95C5?culture=en-US';
-  btn.addEventListener('click', e=>{
-    e.preventDefault();
-    const w=560,h=720,l=Math.max(0,(screen.width-w)/2),t=Math.max(0,(screen.height-h)/2);
-    const win=window.open(AUTH,'logos-login','width='+w+',height='+h+',left='+l+',top='+t+',menubar=no,toolbar=no,location=yes');
-    if(win) win.focus(); else window.open(AUTH,'_blank');
-  });
-})();
+// Logos Bible Software — plain link to app.logos.com. Never hardcode a
+// Faithlife auth.faithlife.com/authorize/<token> URL here: those tokens are
+// minted per sign-in attempt and expire. app.logos.com itself redirects a
+// signed-out user to a FRESH Faithlife sign-in and back — permanent by design.
 </script>
 <script src="/static/js/learnsearch.js" defer></script>
 </body>
