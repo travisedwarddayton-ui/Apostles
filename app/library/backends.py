@@ -91,20 +91,26 @@ def _parse_catalog(raw: str | None) -> list[dict[str, Any]]:
                 break
     if not items:
         return []
+    from urllib.parse import quote
     out: list[dict[str, Any]] = []
     for it in items:
         if not isinstance(it, dict):
             continue
-        rid = _first(it, "id", "resourceId", "resource_id", "logosResourceId", "abbreviatedTitle")
-        title = _first(it, "title", "name", "displayTitle", "resourceTitle")
+        # Confirmed Logos facetedResults item shape (live recon 2026-07-10):
+        # resourceId, title, authors[], resourceTypeDisplayName, coverUrl.
+        rid = _first(it, "resourceId", "id", "logosResourceId")
+        title = _first(it, "title", "abbreviatedTitle", "name")
         if not rid and not title:
             continue
+        rid = str(rid or title)
+        url = it.get("url") or f"https://app.logos.com/books/{quote(rid, safe='')}"
         out.append({
-            "resource_id": str(rid or title),
+            "resource_id": rid,
             "title": title or "Untitled",
-            "author": _first(it, "author", "authors", "creator", "by") or "",
-            "type": _first(it, "type", "resourceType", "kind", "productType") or "",
-            "url": _first(it, "url", "webUrl", "link", "readUrl") or "",
+            "author": _first(it, "authors", "author", "creator") or "",
+            "type": _first(it, "resourceTypeDisplayName", "resourceType", "kind") or "",
+            "url": url,
+            "cover": it.get("coverUrl") or "",
         })
     return out
 
