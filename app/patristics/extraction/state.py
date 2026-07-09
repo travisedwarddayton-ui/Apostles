@@ -12,7 +12,8 @@ class ExtractionState(TypedDict, total=False):
     # --- inputs / config ---
     batch_size: int              # max chunks to pull this run (E0)
     chunk_ids: list[str]         # optional: (re)process these specific chunk ids (E0)
-    tradition: str               # "eastern_orthodox" | "oriental_orthodox" (certainty-tag scope, E8)
+    tradition: str               # "eastern_orthodox" | "oriental_orthodox" | "roman_catholic" (certainty-tag scope, E8)
+    graph_name: str              # corpus graph to target (default patristic_data; "western_data" for the Summa)
     dry_run: bool                # if True, E11 does not write back
 
     # --- E0 selector/batcher ---

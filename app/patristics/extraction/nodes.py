@@ -16,6 +16,18 @@ import re
 from datetime import datetime, timezone
 
 from app.patristics.schema import graph
+
+
+def _corpus_graph(state):
+    """The corpus graph this run targets. Defaults to the Eastern
+    ``patristic_data`` (schema.graph()) so every existing caller is unchanged;
+    the East↔West work passes ``graph_name='western_data'`` to run the SAME
+    extraction pipeline over the Summa, isolated in its own graph."""
+    name = state.get("graph_name")
+    if not name:
+        return graph()
+    from app.neo4j_driver import falkor_client
+    return falkor_client.select_graph(name)
 from app.qwen import chat_json, QwenError
 from .state import ExtractionState
 
@@ -37,7 +49,7 @@ async def select_batch(state: ExtractionState) -> ExtractionState:
     """Pull chunks that have text and have NOT been concept-extracted yet.
     Idempotent: a chunk carrying `concepts_extracted_at` is skipped, so a
     re-run never re-processes or duplicates."""
-    g = graph()
+    g = _corpus_graph(state)
     batch = int(state.get("batch_size", 25))
     ids = state.get("chunk_ids")
     if ids:
@@ -449,7 +461,7 @@ async def ambiguity_gate(state: ExtractionState) -> ExtractionState:
 async def write_back(state: ExtractionState) -> ExtractionState:
     """MERGE global :Concept (keyed by name_key) into the shared patristic graph,
     link MENTIONS from the chunk, and stamp the chunk processed. Idempotent."""
-    g = graph()
+    g = _corpus_graph(state)
     now = _now()
     written = {"concepts": 0, "mentions": 0, "loci": 0, "relations": 0, "chunks_marked": 0}
     if state.get("dry_run"):
@@ -543,7 +555,7 @@ async def hitl_queue(state: ExtractionState) -> ExtractionState:
     for a human (esp. future certainty tags). Idempotent by item key."""
     if state.get("dry_run"):
         return {"reviews_queued": 0}
-    g = graph()
+    g = _corpus_graph(state)
     now = _now()
     n = 0
     for item in state.get("review_queue", []):

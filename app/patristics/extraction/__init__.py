@@ -22,6 +22,7 @@ async def sweep(
     batch_size: int = 25,
     max_batches: int = 1000,
     continue_on_audit_fail: bool = False,
+    graph_name: str | None = None,
 ) -> dict[str, Any]:
     """Auto-entrypoint — run concept extraction over freshly-ingested patristic
     chunks. Call this immediately after `upsert_chunks()` so every ingest also
@@ -40,12 +41,15 @@ async def sweep(
     from .graph import build_graph
 
     app = build_graph()
+    base = {"tradition": tradition}
+    if graph_name:
+        base["graph_name"] = graph_name      # target western_data etc.; None → patristic_data
 
     if chunk_ids is not None:
         ids = list(chunk_ids)
         if not ids:
             return {"batches": 0, "audit_ok": True, "totals": {}, "note": "no chunk_ids"}
-        st = await app.ainvoke({"chunk_ids": ids, "tradition": tradition})
+        st = await app.ainvoke({"chunk_ids": ids, **base})
         audit = st.get("audit", {})
         logger.info("[sweep] targeted %d ids: audit_ok=%s written=%s",
                     len(ids), audit.get("ok"), st.get("written"))
@@ -58,7 +62,7 @@ async def sweep(
     violations: list[str] = []
     flagged_batches = 0
     while batches < max_batches:
-        st = await app.ainvoke({"batch_size": batch_size, "tradition": tradition})
+        st = await app.ainvoke({"batch_size": batch_size, **base})
         if not st.get("chunks"):
             break                          # nothing left unprocessed → done
         batches += 1
