@@ -255,6 +255,8 @@ app.include_router(homework_router, prefix="/api", tags=["homework"])
 app.include_router(sync_api_router, prefix="/api", tags=["sync"])
 app.include_router(paper_router, prefix="/api", tags=["paper"])
 app.include_router(initiative_router, prefix="/api", tags=["initiative"])
+from app.api.library import router as library_router
+app.include_router(library_router, prefix="/api", tags=["library"])
 
 
 @app.get("/health")
@@ -359,6 +361,36 @@ async def assignments_page(request: Request):
         "assignments.html",
         {"request": request, "student": student, "groups": grouped, "total": total,
          "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/library", response_class=HTMLResponse)
+async def library_page(request: Request):
+    """The student's library — connect Logos to bring owned resources + notes in.
+
+    Fail-closed by design: shows real connection state and only resources that
+    have actually been projected into the student graph (source:'logos'). No
+    placeholder/sample data. The connect + sync flow is driven by
+    app/api/library.py -> app/sync/logos_library_graph.py.
+    """
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    from app.library.logos import get_connection, read_library_resources
+    conn = await get_connection(email)                 # None until connected
+    resources = read_library_resources(email) if conn else []
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    resp = templates.TemplateResponse(
+        "library.html",
+        {"request": request, "student": student,
+         "institution": branding_for_institution(student["domain"]),
+         "connected": bool(conn),
+         "logos_account": (conn or {}).get("account_label"),
+         "last_synced": (conn or {}).get("last_synced"),
+         "resources": resources})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
