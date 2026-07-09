@@ -48,6 +48,10 @@ _SYSTEM = (
     "- ids: short, lowercase, [a-z0-9_], unique. names <= 4 words; descriptions <= 8 "
     "words; NO line breaks inside any label. 4 to 10 containers total.\n"
     "- Ground STRICTLY in the explanation — never invent entities or claims.\n"
+    "- Diagram ONLY the traditions/views the explanation actually discusses. If it "
+    "covers a single tradition, draw ONE System_Boundary; never add a tradition the "
+    "explanation does not mention (the explanation already reflects the reader's "
+    "chosen sources).\n"
     "Return ONLY the JSON object."
 )
 

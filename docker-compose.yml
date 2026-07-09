@@ -11,8 +11,12 @@ services:
         condition: service_healthy
       mongodb: &id001
         condition: service_healthy
+      kroki:
+        condition: service_started
     restart: unless-stopped
     environment:
+      # Self-hosted diagram renderer (C4-PlantUML → SVG); CPU-only, no GPU.
+      KROKI_URL: http://kroki:8000
       FALKOR_HOST: falkordb
       FALKOR_PORT: '6379'
       FALKOR_PASSWORD: ''
@@ -28,6 +32,16 @@ services:
       # Hard-clear so any code that bypasses the shim and tries
       # api.anthropic.com fails fast instead of burning credits.
       ANTHROPIC_API_KEY: ''
+  kroki:
+    # Local diagram renderer — PlantUML/C4 + Graphviz baked in. CPU-only (Java +
+    # dot layout); the GPU is never touched. Single container covers C4-PlantUML;
+    # companion containers (mermaid/bpmn/…) are NOT needed for our use.
+    image: yuzutech/kroki:latest
+    restart: unless-stopped
+    environment:
+      KROKI_MAX_URI_LENGTH: '32000'
+    expose:
+    - '8000'
   worker:
     build: .
     command: python -m app.sync.worker
