@@ -359,10 +359,30 @@ async def populi_file_chat(file_id: str, request: Request):
 
 @router.get("/populi/file/{file_id}/insights")
 async def populi_file_insights(file_id: str, request: Request):
-    """Auto-generated, clickable study insights for a document (patristic-aware)."""
+    """The document's key points as clickable drill-ins (patristic-aware)."""
     email = _student_email(request)
     from app.populi.doc_chat_graph import generate_insights
     return {"insights": await generate_insights(email, file_id)}
+
+
+@router.post("/populi/file/{file_id}/translate")
+async def populi_file_translate(file_id: str, request: Request):
+    """Bilingual reader support. {probe: text} → {lang, needed};
+    {blocks: [...], lang} → {en: [...]} aligned by index (null = retry later).
+    Blocks are the sheet's own rendered paragraphs, so the English interleaves
+    1:1 with the original. file_id keeps the URL shape of its sibling routes."""
+    _student_email(request)  # auth gate only — the translation cache is student-free
+    body = await request.json()
+    from app.populi.translate import MAX_BLOCKS, probe_language, translate_blocks
+    if body.get("probe"):
+        return await probe_language(str(body["probe"]))
+    blocks = body.get("blocks") or []
+    if not isinstance(blocks, list) or not blocks:
+        raise HTTPException(400, "blocks required")
+    if len(blocks) > MAX_BLOCKS:
+        raise HTTPException(400, f"max {MAX_BLOCKS} blocks per call")
+    return {"en": await translate_blocks([str(b) for b in blocks],
+                                         str(body.get("lang") or ""))}
 
 
 @router.post("/sync/courses")

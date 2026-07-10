@@ -1,0 +1,237 @@
+"""Library read model — browse & read the shared canon, CONFESSION-SCOPED.
+
+A student sees only works whose corpus their institution's confession entitles
+(``active_sources_for`` — the same fail-closed resolver the Coach uses), and only
+works that are fully embedded (``w.ready``) so what appears in the Library is
+actually searchable/citable, never a half-ingested stub.
+
+This module does read-only graph queries; entitlement resolution and the LLM
+explain/translate live in ``app.api.library``. Reading order is ``k.ordinal`` —
+the only place chunk ordinal is read back, turning a RAG corpus into a readable
+book.
+"""
+from __future__ import annotations
+
+import logging
+
+from app.grounding import sources as _sources
+from app.grounding.institution import active_sources_for
+from app.patristics import schema
+
+logger = logging.getLogger(__name__)
+
+
+def _ready_works(graph_name: str) -> list:
+    """Fully-embedded (reader-visible) works in one corpus graph, with their
+    Father. Fails soft: a missing/empty graph returns []."""
+    try:
+        r = schema.graph(graph_name).query(
+            "MATCH (f:Father)-[:WROTE]->(w:Work) WHERE coalesce(w.ready,false)=true "
+            "RETURN f.slug, coalesce(f.name,f.slug), coalesce(f.tradition,''), "
+            "       coalesce(f.era,''), w.slug, coalesce(w.title,w.slug), "
+            "       coalesce(w.n_chunks,0), coalesce(w.language,'') "
+            "ORDER BY coalesce(f.name,f.slug), coalesce(w.title,w.slug)")
+        return r.result_set or []
+    except Exception as e:
+        logger.warning("[library] ready-works query failed for %s: %s", graph_name, e)
+        return []
+
+
+async def library_view(email: str) -> list[dict]:
+    """Grouped browse model: tradition → Father → works, across every corpus the
+    student is entitled to. Orthodox-first tradition order (the taxonomy)."""
+    active = await active_sources_for(email)
+    corpora = [s for s in active if s.kind == "corpus" and s.graph_name]
+    trads: dict[str, dict] = {}
+    for s in corpora:
+        for (fslug, fname, ftrad, fera, wslug, wtitle, nch, lang) in _ready_works(s.graph_name):
+            trad = ftrad or s.tradition or ""
+            fathers = trads.setdefault(trad, {})
+            f = fathers.setdefault(
+                fslug, {"slug": fslug, "name": fname, "era": fera, "works": []})
+            f["works"].append({
+                "source_key": s.key, "slug": wslug, "title": wtitle,
+                "n_chunks": int(nch or 0), "language": lang,
+                "foreign": bool(lang) and lang.strip().lower() not in ("english", "en", ""),
+            })
+    out: list[dict] = []
+    for trad in _sources.order_traditions(list(trads.keys())):
+        fathers = sorted(trads[trad].values(), key=lambda x: x["name"].lower())
+        out.append({
+            "tradition": trad,
+            "label": _sources.tradition_label(trad),
+            "fathers": fathers,
+            "n_works": sum(len(f["works"]) for f in fathers),
+        })
+    return out
+
+
+async def entitled_graph_for_key(email: str, source_key: str):
+    """Resolve a source_key → (graph_name, Source) ONLY if the student is
+    entitled to it (fail-closed). Returns (None, None) otherwise — this is the
+    read-side isolation gate: an unentitled corpus is never named in any query."""
+    for s in await active_sources_for(email):
+        if s.key == source_key and s.kind == "corpus" and s.graph_name:
+            return s.graph_name, s
+    return None, None
+
+
+def work_meta(graph_name: str, work_slug: str) -> dict | None:
+    """Light metadata for the reader shell (no chunk load)."""
+    r = schema.graph(graph_name).query(
+        "MATCH (f:Father)-[:WROTE]->(w:Work {slug:$s}) WHERE coalesce(w.ready,false)=true "
+        "RETURN coalesce(w.title,w.slug), coalesce(f.name,f.slug), coalesce(f.era,''), "
+        "       coalesce(w.language,''), coalesce(w.source_url,'')", {"s": work_slug})
+    if not r.result_set:
+        return None
+    title, father, era, lang, src_url = r.result_set[0]
+    foreign = bool(lang) and lang.strip().lower() not in ("english", "en", "")
+    return {"title": title, "father": father, "era": era, "language": lang,
+            "source_url": src_url, "foreign": foreign}
+
+
+def _work_chunks(graph_name: str, work_slug: str) -> list[dict]:
+    r = schema.graph(graph_name).query(
+        "MATCH (w:Work {slug:$s})-[:HAS_CHUNK]->(k:PatristicChunk) "
+        "RETURN coalesce(k.ordinal,0), coalesce(k.ref,''), coalesce(k.text,'') "
+        "ORDER BY k.ordinal", {"s": work_slug})
+    return [{"ordinal": int(o or 0), "ref": ref, "text": txt}
+            for (o, ref, txt) in (r.result_set or [])]
+
+
+def _dedupe_join(chunks: list[dict]) -> str:
+    """Concatenate ordinal-ordered chunk texts, removing the ~150-char sliding
+    overlap between consecutive chunks (that overlap was for embedding recall,
+    not reading — showing it duplicates sentences on screen). Longest suffix∩prefix
+    match wins."""
+    full = ""
+    for ch in chunks:
+        t = ch["text"] or ""
+        if not full:
+            full = t
+            continue
+        maxk = min(len(full), len(t), 400)
+        ov = 0
+        for kk in range(maxk, 24, -1):
+            if full[-kk:] == t[:kk]:
+                ov = kk
+                break
+        full += t[ov:]
+    return full
+
+
+def _strip_running_headers(full: str) -> str:
+    """Remove PDF running headers/footers that extraction wove INTO the prose
+    (e.g. '[V1] 256 St Diadochos of Photiki On Spiritual Knowledge…' appearing
+    mid-sentence). General, not overfitted: a short line whose digit-normalised
+    form RECURS across the document is boilerplate (the same header on every
+    page); bare page/volume markers go too. Legitimate prose lines don't repeat
+    verbatim, so real text is preserved."""
+    import re
+    from collections import Counter
+    lines = full.split("\n")
+    norm = lambda s: re.sub(r"\d+", "#", re.sub(r"\s+", " ", s.strip().lower()))
+    freq = Counter(norm(l) for l in lines if l.strip())
+
+    def is_boiler(s: str) -> bool:
+        ns = norm(s)
+        if not ns:
+            return False
+        if re.fullmatch(r"\[?v?\d+\]?[\s.,·:;•\-—]*", ns):      # bare page/volume marker
+            return True
+        if re.fullmatch(r"[#\s.,·:;•\-—]+", ns):                # pure page numbers
+            return True
+        if len(ns) <= 95 and freq[ns] >= 4:                     # recurring short header/footer
+            return True
+        return False
+
+    return "\n".join("" if is_boiler(l) else l for l in lines)
+
+
+def read_work_html(graph_name: str, work_slug: str) -> str:
+    """The work as clean, flowing reader HTML for the .docsheet pane: chunk
+    overlap removed, recurring page headers/footers stripped, hard extraction
+    line-breaks healed, and numbered sections split into their own paragraphs."""
+    import re
+    from html import escape
+    chunks = _work_chunks(graph_name, work_slug)
+    if not chunks:
+        return ""
+    full = _dedupe_join(chunks)
+    full = _strip_running_headers(full)
+    # Heal ALL hard extraction line-breaks into flowing text — including the gaps
+    # left where a running header was removed (so a header stripped mid-sentence
+    # rejoins "…consciously senses…" instead of splitting it). Paragraphing then
+    # comes from the numbered patristic sections themselves.
+    text = re.sub(r"\s*\n\s*", " ", full)
+    text = re.sub(r"[ \t]{2,}", " ", text).strip()
+    # numbered sections (" 12. Capital…") each begin a new paragraph
+    text = re.sub(r"\s+(?=\d{1,3}\.\s+[\"'“‘A-ZΑ-Ω])", "\n", text).strip()
+
+    # a work with no (or sparse) numbered sections would otherwise be one wall
+    # of text — split long runs at sentence boundaries (incl. Greek · and ;)
+    # into reading-sized paragraphs: visual space, and blocks the bilingual
+    # reader can translate 1:1.
+    def _reading_paras(p: str, target: int = 1100, hard: int = 1800) -> list[str]:
+        if len(p) <= hard:
+            return [p]
+        sentences = re.findall(r"[^.!?;·]+[.!?;·]+[\s”’\"']*|[^.!?;·]+$", p)
+        parts, cur = [], ""
+        for s in sentences:
+            if cur and len(cur) + len(s) > target:
+                parts.append(cur.strip())
+                cur = s
+            else:
+                cur += s
+        if cur.strip():
+            parts.append(cur.strip())
+        return parts or [p]
+
+    paras = [q for p in text.split("\n") if p.strip() for q in _reading_paras(p.strip())]
+    return "\n".join("<p>" + escape(p) + "</p>" for p in paras)
+
+
+def search_work(graph_name: str, work_slug: str, query: str, k: int = 5) -> list[dict]:
+    """Keyword-rank a work's own chunks against a query (always available — no
+    GPU embedder needed). Grounds the reader's Explain/Ask on THIS work."""
+    import re
+    chunks = _work_chunks(graph_name, work_slug)
+    if not chunks:
+        return []
+    terms = [w for w in re.findall(r"[a-zA-ZͰ-Ͽἀ-῿]{3,}", (query or "").lower())]
+    if not terms:
+        return chunks[:k]
+    scored = []
+    for ch in chunks:
+        low = (ch["text"] or "").lower()
+        score = sum(low.count(t) for t in set(terms))
+        if score:
+            scored.append((score, ch))
+    scored.sort(key=lambda x: -x[0])
+    return [c for _s, c in scored[:k]] or chunks[:k]
+
+
+def read_work(graph_name: str, work_slug: str) -> dict | None:
+    """Full readable work: metadata + chunks in reading order (by ordinal)."""
+    g = schema.graph(graph_name)
+    meta = g.query(
+        "MATCH (f:Father)-[:WROTE]->(w:Work {slug:$s}) "
+        "WHERE coalesce(w.ready,false)=true "
+        "RETURN coalesce(w.title,w.slug), coalesce(f.name,f.slug), coalesce(f.slug,''), "
+        "       coalesce(w.language,''), coalesce(w.source,''), coalesce(w.source_url,''), "
+        "       coalesce(f.era,''), coalesce(f.tradition,'')",
+        {"s": work_slug})
+    if not meta.result_set:
+        return None
+    title, fname, fslug, lang, src, src_url, fera, ftrad = meta.result_set[0]
+    ch = g.query(
+        "MATCH (w:Work {slug:$s})-[:HAS_CHUNK]->(k:PatristicChunk) "
+        "RETURN coalesce(k.ordinal,0), coalesce(k.ref,''), coalesce(k.text,''), "
+        "       coalesce(k.language,'') ORDER BY k.ordinal",
+        {"s": work_slug})
+    chunks = [{"ordinal": int(o or 0), "ref": ref, "text": txt, "language": cl}
+              for (o, ref, txt, cl) in (ch.result_set or [])]
+    foreign = bool(lang) and lang.strip().lower() not in ("english", "en", "")
+    return {"title": title, "father": fname, "father_slug": fslug, "language": lang,
+            "era": fera, "tradition": ftrad, "source": src, "source_url": src_url,
+            "foreign": foreign, "chunks": chunks, "n_chunks": len(chunks)}

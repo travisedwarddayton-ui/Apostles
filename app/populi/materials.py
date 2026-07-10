@@ -102,9 +102,29 @@ from html import escape as _esc
 from io import BytesIO as _BytesIO
 
 
+_HEADING_NUM = _re.compile(
+    r"^(?:\d+(?:\.\d+)*[.)]?|[IVXLC]+\.|(?:Chapter|Section|Part|Appendix)\s+\S+)(?:\s+\S|$)",
+    _re.I)
+
+
+def _looks_heading(line: str) -> bool:
+    """Conservative section-heading test for reflowed text: short, no
+    sentence-final punctuation, and numbered / Chapter-style / ALL-CAPS.
+    False negatives just stay paragraphs; false positives fragment prose —
+    so every branch here errs toward 'not a heading'."""
+    s = line.strip()
+    if not (3 <= len(s) <= 70) or s[-1] in ".!?,;”\"'":
+        return False
+    if _HEADING_NUM.match(s):
+        return True
+    letters = [c for c in s if c.isalpha()]
+    return len(letters) >= 4 and all(c.isupper() for c in letters)
+
+
 def _doc_to_html_paragraphs(text: str) -> str:
     """Wrap plain text (e.g. antiword .doc output) into paragraphs, keeping
-    intra-paragraph line breaks. Escaped — safe to inject."""
+    intra-paragraph line breaks; a standalone heading-looking line becomes an
+    <h3> so the sheet keeps its visual sections. Escaped — safe to inject."""
     text = (text or "").replace("\r\n", "\n").strip()
     if not text:
         return ""
@@ -112,7 +132,11 @@ def _doc_to_html_paragraphs(text: str) -> str:
     out = []
     for b in blocks:
         b = b.strip("\n")
-        if b.strip():
+        if not b.strip():
+            continue
+        if "\n" not in b and _looks_heading(b):
+            out.append("<h3>" + _esc(b.strip()) + "</h3>")
+        else:
             out.append("<p>" + _esc(b).replace("\n", "<br>") + "</p>")
     return "\n".join(out)
 
@@ -129,24 +153,31 @@ def _sanitize_html(html: str) -> str:
 
 def _pdf_text_to_html(text: str) -> str:
     """Reflow raw PDF text into readable paragraphs for the mobile reader:
-    hard-wrapped lines are merged; blank lines and short sentence-final
-    lines end a paragraph. Escaped — safe to inject."""
+    hard-wrapped lines are merged; blank lines and short sentence-final lines
+    end a paragraph. A heading-looking line at a paragraph boundary becomes an
+    <h3> — without this, section titles collapse into the body text and the
+    document reads as one undifferentiated wall. Escaped — safe to inject."""
     text = (text or "").replace("\r\n", "\n")
-    paras, cur = [], []
+    parts, cur = [], []
+
+    def _flush():
+        if cur:
+            parts.append(("p", " ".join(cur)))
+            cur.clear()
+
     for raw in text.split("\n"):
         line = raw.strip()
         if not line:
-            if cur:
-                paras.append(" ".join(cur))
-                cur = []
+            _flush()
+            continue
+        if not cur and _looks_heading(line):
+            parts.append(("h3", line))
             continue
         cur.append(line)
         if len(line) < 60 and line[-1:] in ".!?:”\"'":
-            paras.append(" ".join(cur))
-            cur = []
-    if cur:
-        paras.append(" ".join(cur))
-    return "\n".join("<p>" + _esc(p) + "</p>" for p in paras if p.strip())
+            _flush()
+    _flush()
+    return "\n".join(f"<{tag}>{_esc(t)}</{tag}>" for tag, t in parts if t.strip())
 
 
 async def render_document(email: str, file_id: str, reader: bool = False) -> dict | None:

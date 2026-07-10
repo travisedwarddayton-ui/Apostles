@@ -216,10 +216,12 @@ async def _generate(state: DocChatState, config) -> dict:
 
 
 async def generate_insights(student_email: str, file_id: str, refresh: bool = False) -> list[dict]:
-    """Auto-generate clickable study prompts for a document. Each is specific to
-    the document's actual content; ONE connects the reading to the Fathers in the
-    shared Patristics corpus (hard rule: patristic_data folds into all generation).
-    Cached on the resource node so it's generated once per document."""
+    """The document's KEY POINTS as clickable drill-ins. Each label states a real
+    claim the paper makes (in the paper's own terms, in the paper's order); its
+    question sends the student into that point's reasoning and evidence. Chunks
+    are sampled across the WHOLE document — papers land their points in the body
+    and conclusion, not the intro. Cached (versioned) on the resource node; a v1
+    prompt-style cache regenerates as key points on next view."""
     import json as _json
     graph = get_student_graph(student_email)
     meta = graph.query(
@@ -231,47 +233,58 @@ async def generate_insights(student_email: str, file_id: str, refresh: bool = Fa
     name, cached = meta.result_set[0]
     if cached and not refresh:
         try:
-            arr = _json.loads(cached)
-            if arr:
-                return arr
+            obj = _json.loads(cached)
+            if isinstance(obj, dict) and obj.get("v") == 2 and obj.get("points"):
+                return obj["points"]
         except Exception:
             pass
     rows = graph.query(
-        _anchor(student_email) + "(k:LMSChunk) RETURN k.text AS t ORDER BY k.idx ASC LIMIT 6",
+        _anchor(student_email) + "(k:LMSChunk) RETURN k.text AS t ORDER BY k.idx ASC",
         {"email": student_email, "fid": file_id})
-    text = "\n\n".join((t or "") for (t,) in rows.result_set)[:6000]
-    if not text.strip():
+    texts = [t or "" for (t,) in rows.result_set]
+    if not any(t.strip() for t in texts):
         return []
+    picks = (texts if len(texts) <= 10
+             else [texts[round(i * (len(texts) - 1) / 9)] for i in range(10)])
+    text = ""
+    for t in picks:
+        if len(text) >= 8000:
+            break
+        text += ("\n\n" if text else "") + t[:1200]
     from app.patristics.context import patristic_overlay
     pat_block, _ = await patristic_overlay(text[:1000], k=3)
     from app.qwen import chat_json, QwenError
-    sys = ('/no_think Output ONLY {"insights":[{"label":"...","question":"..."}]}. '
-           "Propose 4 specific, insightful study prompts a student could tap to explore THIS "
-           "document. Each: label = a short button (3-6 words) naming a REAL idea from the "
-           "excerpt; question = the full question to ask, answerable from the document. Be "
-           "concrete to the actual content (name the ideas/terms). Make ONE of the four connect "
-           "the reading to the Church Fathers shown in the shared context. No generic prompts.")
-    user = (f'DOCUMENT: {name or "this document"}\n\nEXCERPT:\n{text}\n\n'
+    sys = ('/no_think Output ONLY {"points":[{"label":"...","question":"..."}]}. '
+           "Extract the 4-6 KEY POINTS of THIS document — the main claims or steps of its "
+           "argument, in the order the paper makes them. label: the point itself as one short "
+           "assertive sentence (6-12 words) in the paper's own terms — a claim, never a topic "
+           '("X causes Y", not "About X"). question: what a student who taps that point wants '
+           "opened up — where the paper argues it, the evidence or reasoning it gives, and what "
+           "follows from it; answerable from the document alone. If a point genuinely echoes "
+           "the Fathers in the shared context, fold that echo into its question. No generic "
+           "points.")
+    user = (f'DOCUMENT: {name or "this document"}\n\n'
+            f'EXCERPTS (sampled across the whole document):\n{text}\n\n'
             f'SHARED PATRISTICS CONTEXT:\n{pat_block or "(none available)"}\n\n'
-            f'Produce the insights JSON.')
+            f'Produce the points JSON.')
     try:
         out = await chat_json([{"role": "system", "content": sys},
                                {"role": "user", "content": user}],
-                              max_tokens=520, temperature=0.5)
+                              max_tokens=700, temperature=0.3)
     except QwenError as e:
-        logger.warning("[doc insights] model unavailable: %s", e)
+        logger.warning("[doc key points] model unavailable: %s", e)
         return []
-    ins = [{"label": (x.get("label") or "").strip(), "question": (x.get("question") or "").strip()}
-           for x in (out.get("insights") or []) if (x.get("question") or "").strip()][:4]
-    if ins:
+    pts = [{"label": (x.get("label") or "").strip(), "question": (x.get("question") or "").strip()}
+           for x in (out.get("points") or []) if (x.get("question") or "").strip()][:6]
+    if pts:
         try:
             graph.query(
                 "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(:LMSCourse)"
                 "-[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid}) SET r.insights_json=$j",
-                {"e": student_email, "fid": file_id, "j": _json.dumps(ins)})
+                {"e": student_email, "fid": file_id, "j": _json.dumps({"v": 2, "points": pts})})
         except Exception:
             pass
-    return ins
+    return pts
 
 
 def build_graph():

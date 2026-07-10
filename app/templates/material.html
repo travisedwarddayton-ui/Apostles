@@ -149,7 +149,7 @@
     font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;box-shadow:0 1px 3px rgba(0,0,0,.08)}
   .tr-chip.on{background:#3B29FF;color:#fff;border-color:#3B29FF}
   .docsheet .xen{display:none}
-  .docsheet.bilingual .xen{display:block;margin:-.35em 0 .95em;padding:8px 12px;border-left:3px solid #3B29FF;
+  .docsheet.bilingual .xen{display:block;margin:0 0 .3em;padding:8px 12px;border-left:3px solid #3B29FF;
     background:#F6F5FF;border-radius:0 8px 8px 0;font-family:system-ui,-apple-system,sans-serif;
     font-size:.92em;line-height:1.6;color:#3A3A3A}
   .docsheet.plain pre{font-family:Georgia,serif;font-size:15.5px;line-height:1.72;color:#222;background:none;border:none;padding:0}
@@ -358,15 +358,16 @@ function initTranslate(sheet, holder){
       if(!todo.length) return;
       running=true;
       let done=blocks.length-todo.length;
-      for(let i=0;i<todo.length;i+=30){
-        const slice=todo.slice(i,i+30);
+      // small first batches → the first English appears fast; larger after
+      for(let i=0,step=2;i<todo.length;i+=step,step=Math.min(step*2,30)){
+        const slice=todo.slice(i,i+step);
         label('Translating… '+done+'/'+blocks.length);
         try{
           const d=await post({lang:p.lang,blocks:slice.map(el=>el.textContent.trim().slice(0,4000))});
           (d.en||[]).forEach((en,j)=>{
             if(!en) return;
             const x=document.createElement('div'); x.className='xen'; x.textContent=en;
-            slice[j].insertAdjacentElement('afterend',x); slice[j]._xen=x; done++;
+            slice[j].insertAdjacentElement('beforebegin',x); slice[j]._xen=x; done++;   // English first, original under it
           });
         }catch(_){ break; }
       }
@@ -374,6 +375,7 @@ function initTranslate(sheet, holder){
       const missed=blocks.length-done;
       label(missed?'English translation ('+missed+' left — tap twice to retry)':'English translation');
     });
+    chip.click();   // non-English docs render bilingual by default — the chip is the off switch
   }).catch(()=>{});
 }
 
