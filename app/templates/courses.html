@@ -73,8 +73,9 @@
     .page{padding:20px 16px 48px}
     .page-head{margin-bottom:16px}
     .cols{flex-direction:column;gap:16px}
-    aside.rail{width:100%;flex-direction:row;flex-wrap:wrap}
-    aside.rail a{flex:1 1 auto}
+    /* 2×2 grid so every rail button is the same size regardless of label length */
+    aside.rail{width:100%;display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+    aside.rail a{padding:14px 15px}
     .grid{grid-template-columns:1fr;gap:16px}
   }
 </style>
@@ -93,7 +94,8 @@
     <nav class="links">
       <a href="/dashboard"{% if request.url.path == '/dashboard' %} class="active"{% endif %}>Dashboard</a>
       <a href="#">Discover <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></a>
-      <a href="/courses"{% if request.url.path != '/dashboard' %} class="active"{% endif %}>Courses</a>
+      <a href="/courses"{% if request.url.path.startswith('/course') %} class="active"{% endif %}>Courses</a>
+      <a href="/library"{% if request.url.path.startswith('/library') %} class="active"{% endif %}>Library</a>
     </nav>
     <label class="search">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5B5B5B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
@@ -111,6 +113,7 @@
     </div>
     <div class="cols">
       <aside class="rail">
+        <a href="/library" style="background:#3B29FF;color:#fff;border-color:#3B29FF"><span>📖 The Library</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></a>
         <a href="/coach"><span>Coach</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></a>
         <a href="/assignments"><span>Assignments</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></a>
         <a href="#"><span>Skills Map</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></a>
