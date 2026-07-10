@@ -281,6 +281,7 @@ def _normalise_framework(raw: dict, *, deliverable: dict, criteria: list[str]) -
             "purpose": str(s.get("purpose") or "").strip(),
             "must_include": _strlist(s.get("must_include"), 5),
             "grounding": _strlist(s.get("grounding"), 5),
+            "questions": _strlist(s.get("questions"), 4),
             "acceptance": _strlist(s.get("acceptance"), 4),
             "target_words": tw,
         })
@@ -311,11 +312,13 @@ async def mold_node(state: MoldState) -> dict:
 
     system = (
         "/no_think\n"
-        "You are a writing strategist who molds a student's assignment into "
-        "an executable framework BEFORE any drafting. Produce a plan that is "
+        "You are a Socratic writing tutor who molds a student's assignment "
+        "into a framework the STUDENT will write themselves — you never draft "
+        "prose for them. Produce a plan that is "
         "specific to THIS assignment and grounded in the course's own "
         "material — never generic boilerplate like 'Introduction: introduce "
-        "the topic'. Every section must say what it must accomplish and how "
+        "the topic'. Every section must say what it must accomplish, pose the "
+        "questions whose answers ARE that section, and say how "
         "we will know it is done.\n\n"
         "If the assignment prompt is thin, do not invent specifics — instead "
         "build the most likely structure for the deliverable type and put the "
@@ -324,19 +327,24 @@ async def mold_node(state: MoldState) -> dict:
         "  objective: one sentence stating what the finished paper must "
         "achieve (its thesis-level goal).\n"
         "  sections: ordered array of {title, purpose, must_include[], "
-        "grounding[], acceptance[], target_words}. purpose = what this "
+        "grounding[], questions[], acceptance[], target_words}. purpose = what this "
         "section does for the argument; must_include = concrete content "
         "points; grounding = which course concepts/materials it should draw "
-        "on (use the names provided); acceptance = how we will know it's "
+        "on (use the names provided); questions = 2-3 stimulating, specific "
+        "questions drawn from the course material itself (name the concept or "
+        "source in the question) — answering them in the student's own words "
+        "IS writing the section; acceptance = how we will know it's "
         "good; target_words = rough integer.\n"
-        "  process: ordered array of {step, detail} — the moves the student "
-        "and apostles will make together to build the paper.\n"
+        "  process: ordered array of {step, detail} — the Socratic moves: the "
+        "student answers each section's questions in their own words, apostles "
+        "questions, sharpens, and helps cite — apostles never writes the prose.\n"
         "  open_questions: array of decisions only the student can make (the "
         "angle, the stance, which examples) plus any requirement gaps to "
         "confirm.\n"
         "  opening_message: a warm, concrete first message FROM apostles TO the "
-        "student (first person) that frames how you'll build this paper "
-        "together and asks the single most important open question first. "
+        "student (first person) that says plainly the words will be theirs — "
+        "your job is to ask the right questions and sharpen their answers — "
+        "and then asks the single most stimulating question from the framework. "
         "2-4 sentences.\n"
         "No reasoning, no code fences — just the JSON object."
     )
@@ -384,9 +392,10 @@ async def mold_node(state: MoldState) -> dict:
             "acceptance": criteria[:3], "target_words": 0,
         }]
     if not opening:
-        opening = ("I've sketched a framework for this assignment on the right. "
-                   "Tell me the angle you want to take and I'll start drafting the first section, "
-                   "grounded in your course material.")
+        opening = ("I've sketched a framework for this assignment on the right — each "
+                   "section comes with questions drawn from your course material. The words "
+                   "will be yours; my job is to ask, push, and help you cite. "
+                   "Which section's questions do you want to wrestle with first?")
 
     trace = list(state.get("trace") or [])
     trace.append(f"mold: {len(framework['sections'])} sections")

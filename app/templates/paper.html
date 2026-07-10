@@ -61,6 +61,46 @@
   .paper .sheet h2 + p, .paper .sheet p:first-child{text-indent:0}
   .sheet .bibentry{font-family:Georgia,serif;font-size:14px;line-height:1.55;margin:.1em 0 .55em;padding-left:1.7em;text-indent:-1.7em;color:#333}
   .notice{margin:12px 24px;background:#FEF3C7;color:#92600A;border-radius:8px;padding:11px 14px;font-size:12.5px;line-height:1.5}
+  /* replan + parked writing */
+  .replanbox{display:none;margin:14px 0;padding:14px 16px;background:#F6F5FF;border:1px solid #E6E3FF;border-radius:10px}
+  .replanbox.on{display:block}
+  .replanbox .rp-t{font-weight:700;font-size:14px;margin-bottom:4px}
+  .replanbox .rp-d{font-size:12.5px;color:#5B5B5B;margin-bottom:10px}
+  .replanbox textarea{width:100%;border:1px solid #DFDFDF;border-radius:8px;padding:10px 12px;font-family:inherit;font-size:13px;resize:vertical;min-height:56px}
+  .replanbox .rp-actions{margin-top:10px;display:flex;gap:8px}
+  .parked{margin:14px 0;padding:12px 16px;background:#FFF8E7;border:1px solid #F0E2B6;border-radius:10px}
+  .parked .pk-t{font-weight:700;font-size:13px;color:#8A6D0B;margin-bottom:6px}
+  .parked .pk-i{margin:8px 0;padding:9px 11px;background:#fff;border:1px solid #F0E2B6;border-radius:8px;font-size:13px;color:#4A4A4A}
+  .parked .pk-i b{display:block;margin-bottom:3px;color:#2A2A2A}
+  .parked .pk-i .txt2{white-space:pre-wrap;font-family:Georgia,serif}
+  .parked .pk-actions{margin-top:8px;display:flex;gap:8px}
+  /* requirement criteria */
+  .critlist{margin-top:10px}
+  .crit{display:flex;gap:9px;align-items:flex-start;padding:7px 0;border-top:1px dashed #E6E3FF;font-size:13.5px;color:#2A2A2A}
+  .crit .rn{flex:0 0 auto;font-size:11px;font-weight:700;color:#3B29FF;background:#EDEBFF;border-radius:6px;padding:2px 7px;margin-top:1px}
+  .crit .src{flex:0 0 auto;font-size:10.5px;color:#9A9A9A;margin-top:3px}
+  .crit .src.inferred{color:#B45309}
+  .crit-note{margin-top:8px;font-size:12px;color:#B45309;background:#FEF3C7;border-radius:8px;padding:8px 11px}
+  .serves{display:inline-flex;gap:4px;margin-left:8px;vertical-align:middle}
+  .serves .rn{font-size:10px;font-weight:700;color:#3B29FF;background:#EDEBFF;border-radius:5px;padding:1px 6px}
+  .briefserves{margin:0 0 10px;font-size:12.5px;color:#5B5B5B}
+  .briefserves .rn{font-size:10.5px;font-weight:700;color:#3B29FF;background:#EDEBFF;border-radius:5px;padding:1px 6px;margin-right:4px}
+  /* socratic brief + student writing area */
+  .briefcard{background:#F6F5FF;border:1px solid #E6E3FF;border-radius:10px;padding:14px 16px;margin-bottom:12px}
+  .briefcard .bp{font-size:13.5px;color:#2A2A2A;margin-bottom:8px}
+  .briefcard .bq-h{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#3B29FF;margin:10px 0 4px}
+  .briefcard ol.bq,.briefcard ul.bq{margin:0 0 4px 20px;font-size:13.5px;color:#2A2A2A}
+  .briefcard .bq li{margin:5px 0;line-height:1.5}
+  .briefcard .brd{margin-top:10px;font-size:12.5px}
+  .briefcard .brd summary{cursor:pointer;color:#3B29FF;font-weight:600}
+  .briefcard .brx{margin:8px 0;padding:8px 10px;background:#fff;border:1px solid #E6E3FF;border-radius:8px;color:#5B5B5B}
+  .briefcard .brx b{color:#2A2A2A;display:block;margin-bottom:3px}
+  .mywriting{width:100%;border:1px solid #DFDFDF;border-radius:10px;padding:14px 16px;font-family:Georgia,serif;font-size:15px;line-height:1.7;resize:vertical;min-height:180px}
+  .mywriting:focus{outline:none;border-color:#3B29FF}
+  .coachpanel{margin-top:12px;padding:12px 14px;background:#FFF8E7;border:1px solid #F0E2B6;border-radius:10px;font-size:13.5px;color:#5B4A12;line-height:1.6}
+  .coachpanel .cp-h{font-weight:700;margin-bottom:5px;color:#8A6D0B}
+  .previewsheet{margin-top:12px}
+  .previewsheet:empty{display:none}
   .edithint{margin-top:12px;font-size:11.5px;color:#9A9A9A;line-height:1.5}
   .edithint b{color:#6B6B6B;font-weight:600}
   .sheet [data-bi]{border-radius:3px;transition:background .12s}
@@ -97,8 +137,8 @@
       </div>
       <div class="req">
         <h4>Requirements</h4>
-        {% if assignment.description %}<div class="txt">{{ assignment.description }}</div>
-        {% else %}<div class="txt none">No requirements text was captured for this assignment yet. The paper works from the title and your course material.</div>{% endif %}
+        {% if assignment.description %}<div class="txt">{{ assignment.description }}</div>{% endif %}
+        <div id="criteria-slot"></div>
       </div>
     </section>
 
@@ -106,15 +146,16 @@
       <div class="genhead">
         <div class="t">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3B29FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          Paper writer
+          Socratic paper builder
         </div>
         <div class="right">
+          <button class="btn btn-ghost" id="replan-btn" style="display:none">↻ Replan framework</button>
           <a class="btn btn-ghost" id="dl-docx" style="display:none" href="#">Download .docx</a>
           <a class="btn btn-ghost" id="dl-pdf" style="display:none" href="#">Download PDF</a>
         </div>
       </div>
       <div class="banner">
-        <b>Written section by section — you approve each one.</b> Each section is drafted as real prose, grounded in your course material with sources, in your developing voice. Approve or revise a section, and the next is written. A draft you shape, not a finished submission.
+        <b>You write every word — Apostles asks the questions.</b> Each section comes with stimulating questions drawn from your actual course readings. Answer them in your own words, get Socratic pushback on what you wrote, and move to the next section. Your thinking, your paper.
       </div>
       <div class="scope">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1A9E5C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
@@ -122,6 +163,16 @@
         <span id="boot-status" style="color:#8A8A8A"></span>
       </div>
 
+      <div class="replanbox" id="replanbox">
+        <div class="rp-t">Replan the framework</div>
+        <div class="rp-d">A new plan replaces the sections and their questions. <b>Nothing you wrote is lost</b> — sections whose titles survive keep your writing, and the rest is parked below for you to reuse.</div>
+        <textarea id="replan-note" placeholder="Optional: what should change? e.g. 'organise around the three epistles instead of themes', 'more emphasis on R4'…"></textarea>
+        <div class="rp-actions">
+          <button class="btn btn-primary" id="replan-go">Replan now</button>
+          <button class="btn btn-ghost" id="replan-cancel">Cancel</button>
+        </div>
+      </div>
+      <div id="parked-slot"></div>
       <div class="progress" id="progress" style="display:none"></div>
       <div class="outline" id="outline"></div>
       <div id="notice-slot"></div>
@@ -135,11 +186,9 @@
 </div>
 
 <div class="ctxmenu" id="ctxmenu">
-  <div class="lbl">Edit “<span class="q" id="ctx-span"></span>”</div>
-  <button data-a="rephrase"><span class="ic">✎</span> Rephrase</button>
-  <button data-a="summarise"><span class="ic">✂</span> Summarise</button>
-  <button data-a="expand"><span class="ic">⤢</span> Expand</button>
-  <button data-a="connect"><span class="ic">🔗</span> Connect with sources</button>
+  <div class="lbl">Coach me on “<span class="q" id="ctx-span"></span>”</div>
+  <button data-a="probe"><span class="ic">?</span> Probe this claim</button>
+  <button data-a="sources"><span class="ic">📚</span> Which sources bear on this?</button>
 </div>
 
 <script>
@@ -171,6 +220,51 @@ function activeIndex(){
   return i===-1 ? PAPER.segments.length : i;
 }
 
+function renderParked(){
+  const slot=$('parked-slot'); if(!slot||!PAPER) return;
+  const pk=PAPER.parked||[];
+  if(!pk.length){ slot.innerHTML=''; return; }
+  slot.innerHTML='<div class="parked"><div class="pk-t">Your writing from an earlier plan — copy anything you want to reuse</div>'
+    + pk.map(o=>'<div class="pk-i"><b>'+esc(o.title)+'</b><div class="txt2">'+esc(o.text)+'</div></div>').join('')
+    + '<div class="pk-actions"><button class="btn btn-ghost" id="parked-clear">Dismiss — I\u2019m done with these</button></div></div>';
+  $('parked-clear').addEventListener('click',async()=>{
+    await fetch('/api/paper/'+encodeURIComponent(AID)+'/parked/clear',{method:'POST',credentials:'same-origin'});
+    PAPER.parked=[]; renderParked();
+  });
+}
+
+async function replan(){
+  const note=($('replan-note').value||'').trim();
+  $('replan-go').disabled=true; $('replan-go').textContent='Replanning…';
+  notice('');
+  try{
+    const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/outline',
+      {method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+       body:JSON.stringify({scope:'all', note})});
+    if(!r.ok){ notice('Replan failed ('+r.status+'). Try again in a moment.'); return; }
+    PAPER=await r.json(); VIEW_IDX=null;
+    $('replanbox').classList.remove('on'); $('replan-note').value='';
+    renderCriteria(); renderParked(); renderOutline(); renderPaper(); await advance();
+  }catch(e){ notice('Replan failed. Please try again.'); }
+  finally{ $('replan-go').disabled=false; $('replan-go').textContent='Replan now'; }
+}
+
+function renderCriteria(){
+  const slot=$('criteria-slot'); if(!slot||!PAPER) return;
+  const cs=PAPER.criteria||[];
+  if(!cs.length){ slot.innerHTML='<div class="txt none">No requirements were captured for this assignment yet — ask your professor for the prompt. The framework below works from the course material.</div>'; return; }
+  const inferred=cs.some(c=>c.source==='inferred');
+  slot.innerHTML='<div class="critlist">'
+    + cs.map((c,i)=>'<div class="crit"><span class="rn">R'+(i+1)+'</span><span>'+esc(c.text)+'</span><span class="src '+(c.source==='inferred'?'inferred':'')+'">'+(c.source==='inferred'?'inferred':esc(c.source))+'</span></div>').join('')
+    + '</div>'
+    + (inferred?'<div class="crit-note">Some criteria are <b>inferred from your course material</b> because no written prompt was captured — confirm them with your professor before you rely on them.</div>':'')
+    + '<div class="edithint" style="margin-top:8px">Every section below is tagged with the R-numbers it serves, and its questions are built to satisfy them.</div>';
+}
+
+function servesChips(serves){
+  return (serves&&serves.length)?'<span class="serves">'+serves.map(n=>'<span class="rn">R'+n+'</span>').join('')+'</span>':'';
+}
+
 function renderOutline(){
   const ol=$('outline'); if(!PAPER){ol.innerHTML='';return;}
   const act=activeIndex(), view=(VIEW_IDX!=null?VIEW_IDX:act);
@@ -179,7 +273,7 @@ function renderOutline(){
     const badge=s.status==='approved'?'Approved':(s.status==='draft'?'Draft':'Pending');
     return `<div class="oli ${cls} ${i===view?'active':''}" data-i="${i}">
       <span class="num">${s.status==='approved'?'✓':(i+1)}</span>
-      <span class="ti">${esc(s.title)}</span><span class="badge">${badge}</span></div>`;
+      <span class="ti">${esc(s.title)}${servesChips((PAPER.outline[i]||{}).serves)}</span><span class="badge">${badge}</span></div>`;
   }).join('');
   ol.querySelectorAll('.oli').forEach(el=>el.addEventListener('click',()=>renderWork(parseInt(el.dataset.i,10))));
   const done=PAPER.segments.filter(s=>s.status==='approved').length;
@@ -223,60 +317,92 @@ function renderWork(viewIdx){
   const total=PAPER.segments.length, act=activeIndex();
   let idx=(VIEW_IDX!=null)?VIEW_IDX:act;
   if(idx>=total){
-    w.innerHTML='<div class="wtitle">Paper complete</div><div class="draftcard">All '+total+' sections are approved. Download the .docx above, then keep developing it in your own words.</div>';
+    w.innerHTML='<div class="wtitle">Paper complete</div><div class="draftcard">All '+total+' sections are written — by you. Download the .docx above and give it a final read in your own voice.</div>';
     return;
   }
   const seg=PAPER.segments[idx];
   const intent=esc(PAPER.outline[idx]&&PAPER.outline[idx].intent||'');
-  const g=seg.grounding?`<span class="gtag ${seg.grounding==='grounded'?'grounded':'thin'}">${seg.grounding==='grounded'?'grounded':'thin grounding'}</span>`:'';
   if(seg.status==='pending'){
-    if(idx===act){
-      w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total}</div>
-        <div class="draftcard"><h2 style="font-family:system-ui;font-size:17px;margin:0 0 6px">${esc(seg.title)}</h2>
-        <div style="color:#8A8A8A;font-size:13px;margin-bottom:12px">${intent}</div>
-        <div class="prog-i on"><span class="dot">●</span><span class="dot">●</span><span class="dot">●</span> drafting &amp; checking this section…</div></div>`;
-    } else {
-      w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total}</div>
-        <div class="draftcard"><h2 style="font-family:system-ui;font-size:17px;margin:0 0 6px">${esc(seg.title)}</h2>
-        <div style="color:#8A8A8A;font-size:13px">Written once you approve the earlier sections.</div></div>`;
-    }
+    w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total}</div>
+      <div class="draftcard"><h2 style="font-family:system-ui;font-size:17px;margin:0 0 6px">${esc(seg.title)}</h2>
+      <div style="color:#8A8A8A;font-size:13px;margin-bottom:12px">${intent}</div>
+      <div class="prog-i on"><span class="dot">●</span><span class="dot">●</span><span class="dot">●</span> gathering your questions from the course material…</div></div>`;
     return;
   }
   const approved=seg.status==='approved';
-  w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total} — ${approved?'approved':'review'} ${g}</div>
-    <div class="draftcard"><div class="sheet">${blocksHTML(seg.blocks, idx)}${refsHTML(seg.citations)}</div>
-    <div class="edithint">Right-click any word or selected phrase to <b>rephrase</b>, <b>summarise</b>, <b>expand</b>, or <b>connect it with sources</b>.</div>
+  const brief=seg.brief||{};
+  const qs=(brief.questions&&brief.questions.length?brief.questions:(PAPER.outline[idx].questions||[]));
+  const briefHTML=`
+    <div class="briefcard">
+      ${brief.purpose?'<div class="bp">'+esc(brief.purpose)+'</div>':(intent?'<div class="bp">'+intent+'</div>':'')}
+      ${(brief.serves&&brief.serves.length)?'<div class="briefserves">This section serves: '+brief.serves.map(c=>'<span class="rn">R'+c.n+'</span>'+esc(c.text)).join(' &nbsp;·&nbsp; ')+'</div>':servesChips((PAPER.outline[idx]||{}).serves)}
+      ${qs.length?'<div class="bq-h">Questions to wrestle with — your answers ARE this section:</div><ol class="bq">'+qs.map(q=>'<li>'+esc(q)+'</li>').join('')+'</ol>':''}
+      ${(brief.look_for&&brief.look_for.length)?'<div class="bq-h">Worth noticing in the readings:</div><ul class="bq">'+brief.look_for.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':''}
+      ${(brief.readings&&brief.readings.length)?'<details class="brd"><summary>Readings pulled for this section ('+brief.readings.length+')</summary>'+brief.readings.map(r=>'<div class="brx"><b>'+esc(r.label)+'</b><div>'+esc(r.excerpt)+'</div></div>').join('')+'</details>':''}
+    </div>`;
+  const myText=(seg.blocks||[]).map(b=>b.text||'').join('\n\n');
+  w.innerHTML=`<div class="wtitle">Section ${idx+1} of ${total} — ${approved?'done':'your writing'}</div>
+    <div class="draftcard">
+    <h2 style="font-family:system-ui;font-size:17px;margin:0 0 8px">${esc(seg.title)}</h2>
+    ${briefHTML}
+    <textarea id="mywriting" class="mywriting" placeholder="Write this section here, in your own words — start by answering question 1.">${esc(myText)}</textarea>
+    <div class="edithint">Save, then right-click any sentence in the preview below for Socratic feedback — <b>probe the claim</b> or <b>find the sources that bear on it</b>. Apostles never rewrites your words.</div>
     <div class="wactions">
-      ${approved?'':'<button class="btn btn-primary" id="approve-btn">✓ Approve &amp; continue</button>'}
-      <button class="btn btn-ghost" id="rewrite-btn">↻ Regenerate</button>
-      <button class="btn btn-ghost" id="revise-btn">✎ Revise with a note</button>
+      <button class="btn btn-ghost" id="save-btn">Save my writing</button>
+      ${approved?'':'<button class="btn btn-primary" id="approve-btn">✓ This section is done</button>'}
+      <button class="btn btn-ghost" id="requestion-btn">↻ Different questions</button>
     </div>
-    <div class="revbox" id="revbox"><textarea id="rev" placeholder="What should change? e.g. 'go deeper on the Eucharist', 'make it shorter', 'use more from the Ignatius reading'…"></textarea>
-      <div class="wactions"><button class="btn btn-primary" id="rev-go">Apply revision</button></div></div>
-    <div class="prog-i" id="pi"><span class="dot">●</span><span class="dot">●</span><span class="dot">●</span> rewriting this section…</div></div>`;
+    <div class="revbox" id="revbox"><textarea id="rev" placeholder="What angle do you want instead? e.g. 'focus on the Eucharist', 'more on Ignatius'…"></textarea>
+      <div class="wactions"><button class="btn btn-primary" id="rev-go">Get new questions</button></div></div>
+    <div class="coachpanel" id="coachpanel" style="display:none"></div>
+    <div class="sheet previewsheet" id="mypreview">${blocksHTML(seg.blocks, idx)}</div>
+    <div class="prog-i" id="pi"><span class="dot">●</span><span class="dot">●</span><span class="dot">●</span> thinking about your questions…</div></div>`;
+  $('save-btn').addEventListener('click',()=>saveWriting(idx));
   if($('approve-btn')) $('approve-btn').addEventListener('click',()=>approveSegment(idx));
-  $('rewrite-btn').addEventListener('click',()=>writeSegment(idx));
-  $('revise-btn').addEventListener('click',()=>$('revbox').classList.toggle('on'));
-  $('rev-go').addEventListener('click',()=>writeSegment(idx,$('rev').value.trim()));
+  $('requestion-btn').addEventListener('click',()=>$('revbox').classList.toggle('on'));
+  $('rev-go').addEventListener('click',()=>briefSegment(idx,$('rev').value.trim()));
 }
 
-async function writeSegment(idx, feedback){
+function textToBlocks(t){
+  return String(t||'').replace(/\r/g,'').split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean)
+    .map(x=>({type:'paragraph',text:x}));
+}
+
+async function saveWriting(idx){
+  const blocks=textToBlocks(($('mywriting')||{}).value);
+  try{
+    const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/segment/'+idx+'/blocks',{
+      method:'PUT',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+      body:JSON.stringify({blocks})});
+    if(!r.ok){ notice('Could not save ('+r.status+').'); return false; }
+    const d=await r.json(); PAPER.segments[idx]=Object.assign(PAPER.segments[idx],d.segment);
+    const pv=$('mypreview'); if(pv) pv.innerHTML=blocksHTML(PAPER.segments[idx].blocks, idx);
+    renderPaper();
+    return true;
+  }catch(e){ notice('Save failed. Please try again.'); return false; }
+}
+
+async function briefSegment(idx, feedback){
   VIEW_IDX=idx;
   const seg=PAPER.segments[idx];
   if(seg.status==='pending'){ renderWork(idx); }
   else { const pi=$('pi'); if(pi) pi.classList.add('on'); document.querySelectorAll('#work .btn').forEach(b=>b.disabled=true); }
   notice('');
   try{
+    if(seg.status!=='pending' && $('mywriting')) await saveWriting(idx);   // never lose their words
     const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/segment/'+idx,
       {method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
        body:JSON.stringify({feedback:feedback||''})});
-    if(!r.ok){ notice('Could not write this section ('+r.status+'). The writer may be busy — try Regenerate.'); renderWork(idx); return; }
+    if(!r.ok){ notice('Could not build the questions ('+r.status+'). Try again in a moment.'); renderWork(idx); return; }
     const d=await r.json(); PAPER.segments[idx]=d.segment;
     renderWork(idx); renderPaper();
-  }catch(e){ notice('Something went wrong writing this section. Please try again.'); renderWork(idx); }
+  }catch(e){ notice('Something went wrong building this section\u2019s questions. Please try again.'); renderWork(idx); }
 }
 
 async function approveSegment(idx){
+  const txt=(($('mywriting')||{}).value||'').trim();
+  if(txt.length<40){ notice('Write the section first — answer the questions above in your own words, then mark it done.'); return; }
+  if(!(await saveWriting(idx))) return;
   try{
     const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/segment/'+idx+'/approve',{method:'POST',credentials:'same-origin'});
     if(!r.ok){ notice('Could not approve ('+r.status+').'); return; }
@@ -290,7 +416,7 @@ async function advance(){
   const idx=activeIndex();
   if(idx>=PAPER.segments.length){ renderWork(); return; }
   const seg=PAPER.segments[idx];
-  if(seg.status==='pending') await writeSegment(idx);
+  if(seg.status==='pending') await briefSegment(idx);
   else renderWork(idx);
 }
 
@@ -340,32 +466,33 @@ ctx.querySelectorAll('button').forEach(btn=>btn.addEventListener('click',e=>{
 }));
 
 async function applyEdit(t, action){
+  // Socratic: the response is COACHING about the student's sentence — it is
+  // shown in the coach panel and never touches their text.
   const seg=PAPER.segments[t.si]; if(!seg||!seg.blocks||!seg.blocks[t.bi]) return;
   const block=seg.blocks[t.bi];
   const el=document.querySelector(`.sheet [data-si="${t.si}"][data-bi="${t.bi}"]`);
   if(el) el.classList.add('busy');
+  const panel=$('coachpanel');
+  if(panel){ panel.style.display='block'; panel.innerHTML='<span class="dot">●</span><span class="dot">●</span><span class="dot">●</span> thinking about “'+esc(t.span.slice(0,40))+'”…'; }
   notice('');
   try{
     const r=await fetch('/api/paper/'+encodeURIComponent(AID)+'/rewrite-span',{
       method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
       body:JSON.stringify({action, span:t.span, paragraph:block.text})});
-    if(!r.ok){ notice('Could not edit this text ('+r.status+'). The writer may be busy — try again.'); if(el)el.classList.remove('busy'); return; }
+    if(el) el.classList.remove('busy');
+    if(!r.ok){ if(panel) panel.innerHTML='Could not get coaching ('+r.status+'). Try again in a moment.'; return; }
     const d=await r.json(); const result=(d.result||'').trim();
-    if(!result){ if(el)el.classList.remove('busy'); return; }
-    if(block.text.trim()===t.span.trim()) block.text=result;
-    else if(block.text.indexOf(t.span)>=0) block.text=block.text.replace(t.span, result);
-    else block.text=block.text.replace(/\s*$/,'')+' '+result;
-    seg.word_count=undefined;
-    await fetch('/api/paper/'+encodeURIComponent(AID)+'/segment/'+t.si+'/blocks',{
-      method:'PUT',headers:{'Content-Type':'application/json'},credentials:'same-origin',
-      body:JSON.stringify({blocks:seg.blocks})});
-    renderWork(); renderPaper();
-  }catch(err){ notice('Edit failed. Please try again.'); if(el)el.classList.remove('busy'); }
+    if(panel) panel.innerHTML='<div class="cp-h">On “'+esc(t.span.slice(0,60))+'”</div>'+esc(result).replace(/\n/g,'<br>');
+  }catch(err){ if(el)el.classList.remove('busy'); if(panel) panel.innerHTML='Coaching failed. Please try again.'; }
 }
 
 (async function boot(){
   if(!(await ensureStarted())) return;
-  renderOutline(); renderPaper(); await advance();
+  $('replan-btn').style.display='inline-flex';
+  $('replan-btn').addEventListener('click',()=>$('replanbox').classList.toggle('on'));
+  $('replan-cancel').addEventListener('click',()=>$('replanbox').classList.remove('on'));
+  $('replan-go').addEventListener('click',replan);
+  renderCriteria(); renderParked(); renderOutline(); renderPaper(); await advance();
 })();
 </script>
 </body>

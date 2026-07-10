@@ -36,13 +36,16 @@ def load_paper(email: str, assignment_lms_id: str) -> dict | None:
         """
         MATCH (s:Student {email:$e})-[:HAS_PAPER]->(p:PaperDraft {assignment_lms_id:$aid})
         RETURN p.title, p.course_lms_id, p.outline_json, p.segments_json,
-               coalesce(p.scope,'all'), p.updated_at
+               coalesce(p.scope,'all'), p.updated_at, p.criteria_json, p.parked_json
         """, {"e": email, "aid": assignment_lms_id}))
     if not row:
         return None
     outline = json.loads(row[2]) if row[2] else []
     segments = json.loads(row[3]) if row[3] else []
+    criteria = json.loads(row[6]) if len(row) > 6 and row[6] else []
+    parked = json.loads(row[7]) if len(row) > 7 and row[7] else []
     return {"assignment_lms_id": assignment_lms_id, "title": row[0] or "",
+            "criteria": criteria, "parked": parked,
             "course_lms_id": row[1], "outline": outline, "segments": segments,
             "scope": row[4] or "all", "updated_at": row[5]}
 
@@ -83,22 +86,46 @@ def _save(email: str, assignment_lms_id: str, **fields) -> None:
         f"SET {sets}, p.updated_at=$now", params)
 
 
+def clear_parked(email: str, assignment_lms_id: str) -> None:
+    _save(email, assignment_lms_id, parked_json=json.dumps([]))
+
+
+def save_criteria(email: str, assignment_lms_id: str, criteria: list) -> None:
+    """Persist the derived requirements criteria (numbered, with provenance)."""
+    _save(email, assignment_lms_id, criteria_json=json.dumps(criteria))
+
+
 def save_outline(email: str, assignment_lms_id: str, outline: list, scope: str = "all") -> dict:
     """Store the outline and (re)initialise the parallel segment slots, keeping
     any already-approved segment whose title still matches."""
     prev = load_paper(email, assignment_lms_id)
-    prev_by_title = {s.get("title"): s for s in (prev.get("segments") if prev else [])}
+    prev_segments = list(prev.get("segments") or []) if prev else []
+    prev_by_title = {s.get("title"): s for s in prev_segments}
+    matched_titles = set()
     segments = []
     for sec in outline:
         t = sec.get("title") or "Section"
         keep = prev_by_title.get(t)
-        if keep and keep.get("status") == "approved":
+        # NEVER lose the student's words: carry over any section that matches
+        # by title and has either approval or written blocks.
+        if keep and (keep.get("status") == "approved" or keep.get("blocks")):
+            matched_titles.add(t)
             segments.append(keep)
         else:
             segments.append({"title": t, "status": "pending", "blocks": [],
                              "citations": [], "grounding": "", "word_count": 0})
+    # Park the student's writing from sections the new plan dropped, so a
+    # replan can never destroy their words — the UI offers them back.
+    parked = list(prev.get("parked") or []) if prev else []
+    for seg in prev_segments:
+        if seg.get("title") in matched_titles or not seg.get("blocks"):
+            continue
+        text = "\n\n".join(b.get("text", "") for b in seg["blocks"] if b.get("text"))
+        if text.strip():
+            parked.append({"title": seg.get("title") or "Section", "text": text})
+    parked = parked[-12:]
     _save(email, assignment_lms_id,
-          outline_json=json.dumps(outline), segments_json=json.dumps(segments), scope=scope)
+          outline_json=json.dumps(outline), parked_json=json.dumps(parked), segments_json=json.dumps(segments), scope=scope)
     return load_paper(email, assignment_lms_id)
 
 
@@ -113,6 +140,22 @@ def save_segment(email: str, assignment_lms_id: str, idx: int, segment: dict,
                 "grounding": segment.get("grounding", ""),
                 "word_count": segment.get("word_count", 0),
                 "status": status})
+    paper["segments"][idx] = seg
+    _save(email, assignment_lms_id, segments_json=json.dumps(paper["segments"]))
+    return paper
+
+
+def save_segment_brief(email: str, assignment_lms_id: str, idx: int, brief: dict,
+                       status: str | None = None) -> dict:
+    """Persist a Socratic section brief (purpose, questions, readings) without
+    touching the student's own blocks. Optionally advance pending → status."""
+    paper = load_paper(email, assignment_lms_id)
+    if not paper or idx < 0 or idx >= len(paper["segments"]):
+        raise ValueError("bad segment index")
+    seg = paper["segments"][idx]
+    seg["brief"] = brief
+    if status and seg.get("status") != "approved":
+        seg["status"] = status
     paper["segments"][idx] = seg
     _save(email, assignment_lms_id, segments_json=json.dumps(paper["segments"]))
     return paper

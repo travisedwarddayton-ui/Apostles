@@ -202,46 +202,50 @@ async def retrieve_node(state: ComposeState) -> dict:
 
 
 async def draft_content_node(state: ComposeState) -> dict:
-    style = state.get("citation_style") or "mla"
+    """SOCRATIC by design (Travis, 2026-07-10): a request to write content is
+    answered with the scaffolding to write it THEMSELVES — probing questions
+    grounded in the course material, concrete pointers to which sources and
+    concepts to draw on — never drafted prose. Colleges must be able to look
+    at this surface and see a writing tutor, not a paper mill. Nothing this
+    node returns is ever staged into the document."""
     src_lines = "\n".join(
-        f"  - id={s['id']} | \"{s.get('title','')}\"\n      {s.get('excerpt','')[:200]}"
+        f"  - \"{s.get('title','')}\"\n      {s.get('excerpt','')[:200]}"
         for s in (state.get("coursework") or [])) or "  (no course materials retrieved)"
-    has_cw = bool(state.get("coursework"))
     system = (
         "/no_think\n"
-        "Write ONLY the document CONTENT the student asked for (an intro, a "
-        "thesis, a paragraph, a section) — as blocks. Do NOT set the title, do "
-        "NOT change structure, do NOT paste prose into the reply.\n"
-        "Block types: paragraph, bullet, number, quote. Inline: **bold**, "
-        "*italic*, and citation tokens [[cite:ID|locator]].\n"
-        + (" Ground the content in the course materials below and cite them by "
-           "id; quote where it helps.\n" if has_cw else "")
-        + "Output ONLY JSON: {\"reply\": \"<one short sentence: what you "
-        "drafted>\", \"section_title\": \"<which section this fills, or ''>\", "
-        "\"blocks\": [{\"type\":str,\"text\":str}], \"new_sources\": [ ... ] }."
+        "You are a Socratic writing tutor. The student just asked you to WRITE "
+        "part of their paper for them. You never write their prose — the words "
+        "must be theirs. Instead, give them exactly what they need to write "
+        "this piece themselves, grounded in their course material:\n"
+        "  1. One sentence naming the job this piece has to do in THEIR paper.\n"
+        "  2. Two or three probing questions, each anchored in a specific idea "
+        "from the course materials below (name the source or concept), whose "
+        "answers ARE the content of the piece. Sharp, specific questions about "
+        "the actual subject — never generic writing advice.\n"
+        "  3. One sentence inviting them to answer the first question in their "
+        "own words so you can react to it.\n"
+        "Warm, direct, to-the-student voice. Do not apologise or lecture about "
+        'academic integrity. Output ONLY JSON: {"reply": "..."}.'
     )
     user = (
         f"Document title: {state.get('title') or '(untitled)'}\n"
-        f"Sections: {_sections(state)}\nCitation style: {style}\n"
+        f"Sections: {_sections(state)}\n"
         f"Course materials:\n{src_lines}\n\n"
         f"Student asks: {state.get('message')}\n\nReturn ONLY the JSON."
     )
-    reply, blocks, section_title, new_sources = "", [], "", []
+    reply = ""
     try:
         b = await chat_json([{"role": "system", "content": system},
-                             {"role": "user", "content": user}], max_tokens=1600, temperature=0.4)
+                             {"role": "user", "content": user}], max_tokens=700, temperature=0.4)
         if isinstance(b, dict):
             reply = str(b.get("reply") or "").strip()
-            blocks = _normalise_blocks(b.get("blocks"))
-            section_title = str(b.get("section_title") or "").strip()
-            new_sources = [s for s in (b.get("new_sources") or [])
-                           if isinstance(s, dict) and (s.get("title") or s.get("ref"))]
     except QwenError as e:
-        logger.warning("draft_content failed: %s", e)
-    commit = {"message": reply or "Draft content", "section_title": section_title,
-              "blocks": blocks, "ops": [], "new_sources": new_sources} if blocks else None
-    return {"reply": reply or "Drafted it.", "staged_commit": commit,
-            "coursework_sources": state.get("coursework") or [], "trace": ["draft_content"]}
+        logger.warning("socratic write-turn failed: %s", e)
+    return {"reply": reply or ("The words of this paper have to be yours — but let's "
+                               "build this piece together. Tell me, in a sentence, what "
+                               "you want it to say, and I'll push on it with you."),
+            "staged_commit": None,
+            "coursework_sources": state.get("coursework") or [], "trace": ["socratic_write"]}
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -298,11 +302,16 @@ async def discuss_node(state: ComposeState) -> dict:
 # draft_all — hand off to the autonomous writing graph (via the UI button)
 # ─────────────────────────────────────────────────────────────────────────
 async def offer_full_draft_node(state: ComposeState) -> dict:
+    # Socratic by design: there is no full-draft path any more. The framework
+    # + per-section questions are the product; the student writes every word.
     return {
-        "reply": "I can draft the whole paper for you, grounded in your "
-                 "course readings with citations — tap **⚡ draft** to start, "
-                 "and I'll write every section.",
-        "staged_commit": None, "coursework_sources": [], "trace": ["offer_full_draft"]}
+        "reply": "I don't write the paper — the words have to be yours, and your "
+                 "professor will know the difference. What I *will* do: walk you "
+                 "through it section by section. Each section of your framework has "
+                 "questions drawn from your actual course readings — answer them in "
+                 "your own words, and I'll push back, sharpen, and help you cite. "
+                 "Pick a section and let's start.",
+        "staged_commit": None, "coursework_sources": [], "trace": ["socratic_no_draft"]}
 
 
 # ─────────────────────────────────────────────────────────────────────────

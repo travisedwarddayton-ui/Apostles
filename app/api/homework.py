@@ -54,6 +54,12 @@ def _student_email(request: Request) -> str:
     return email
 
 
+MSG_SOCRATIC = (
+    "Apostles is a Socratic writing tutor: it builds the framework, asks the "
+    "questions, and sharpens your answers — it never writes the paper's prose. "
+    "The words are yours.")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -648,6 +654,14 @@ async def doc_chat(doc_id: str, body: DocChatRequest, request: Request):
     staged_out = None
     applied = None
     raw = result.get("staged_commit")
+    if raw and raw.get("blocks"):
+        # SOCRATIC GUARD (Travis, 2026-07-10): no path — compose, coach, or
+        # anything else — may stage AI-written prose into the document. The
+        # student writes every word; structural ops (title/sections/style)
+        # remain allowed. This is the single choke point for all chat turns.
+        logger.info("[homework] socratic guard dropped %d staged prose blocks",
+                    len(raw.get("blocks") or []))
+        raw = {**raw, "blocks": [], "new_sources": raw.get("new_sources") or []}
     if raw:
         merged, ref_to_id = _merge_new_sources(doc_sources, raw.get("new_sources") or [])
         existing_ids = {s.get("id") for s in doc_sources}
@@ -779,8 +793,10 @@ async def commit_doc(doc_id: str, body: CommitRequest, request: Request):
     doc = _load_doc(email, doc_id)
     if not doc:
         raise HTTPException(404, "Document not found")
-    if not (body.blocks or body.ops):
-        raise HTTPException(400, "Commit has no content or operations")
+    if body.blocks:
+        raise HTTPException(410, MSG_SOCRATIC)
+    if not body.ops:
+        raise HTTPException(400, "Commit has no operations")
     return _commit_to_doc(
         email, doc_id, doc, message=body.message,
         section_title=body.section_title or "", blocks=body.blocks or [],
@@ -877,27 +893,16 @@ async def start_draft(doc_id: str, request: Request, background: BackgroundTasks
     """Kick off an autonomous full-paper draft (runs the writing graph in the
     background — it's a ~30-70s job). Poll /draft/status for progress and the
     per-section staged commits."""
-    email = _student_email(request)
-    doc = _load_doc(email, doc_id)
-    if not doc:
-        raise HTTPException(404, "Document not found")
-    if not doc.get("framework"):
-        raise HTTPException(400, "Mold the assignment into a framework first")
-    cur = _read_draft_run(email, doc_id)
-    if cur and cur.get("status") == "running":
-        return cur
-    _write_draft_run(email, doc_id, {"status": "running",
-                                     "trace": ["starting the writing graph…"],
-                                     "started_at": _now()})
-    background.add_task(_run_draft_bg, email, doc_id)
-    return {"ok": True, "status": "running"}
+    # SOCRATIC: the autonomous full-paper writer is retired from the product
+    # surface (Travis, 2026-07-10) — colleges must never see a paper mill.
+    _student_email(request)
+    raise HTTPException(410, MSG_SOCRATIC)
 
 
 @router.get("/homework/doc/{doc_id}/draft/status")
 async def draft_status(doc_id: str, request: Request):
-    email = _student_email(request)
-    run = _read_draft_run(email, doc_id)
-    return run or {"status": "idle"}
+    _student_email(request)
+    return {"status": "disabled", "message": MSG_SOCRATIC}
 
 
 # ─────────────────────────────────────────────────────────────────────────

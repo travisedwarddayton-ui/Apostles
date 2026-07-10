@@ -1,13 +1,19 @@
-"""Segment-by-segment paper writer API.
+"""Socratic paper-builder API (Travis, 2026-07-10: no AI-written prose, ever).
 
-Flow (human-in-the-loop, one approval gate per section):
-  POST /paper/{aid}/start                → ensure a PaperDraft + generate outline
-  POST /paper/{aid}/outline              → (re)generate the outline
-  POST /paper/{aid}/segment/{idx}        → write ONE section (grounded prose),
-                                           status=draft; body {feedback?} to revise
-  POST /paper/{aid}/segment/{idx}/approve→ mark the section approved
-  GET  /paper/{aid}                      → full paper state (outline + segments)
-  GET  /paper/{aid}/export.docx          → assemble approved sections → .docx
+The student writes every word. Apostles builds the framework, asks stimulating
+questions grounded in the course material, and points at the readings — a
+writing tutor colleges can inspect end-to-end without finding a paper mill.
+
+Flow (the student authors each section against its brief):
+  POST /paper/{aid}/start                → ensure a PaperDraft + generate the framework
+  POST /paper/{aid}/outline              → (re)generate the framework
+  POST /paper/{aid}/segment/{idx}        → build the section's Socratic BRIEF
+                                           (purpose + questions + readings);
+                                           body {feedback?} for a different angle
+  PUT  /paper/{aid}/segment/{idx}/blocks → save the STUDENT's own writing
+  POST /paper/{aid}/segment/{idx}/approve→ student marks their section done
+  GET  /paper/{aid}                      → full paper state (framework + segments)
+  GET  /paper/{aid}/export.docx          → assemble the student's sections → .docx
 
 Every read/write is Student-anchored (see paper_store). Grounding is Populi-
 native and spans all the student's courses by default.
@@ -21,8 +27,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.auth_utils import get_session_email
 from app.neo4j_driver import get_student_graph
-from app.homework.paper_grounding import build_bibliography, context_block, retrieve_grounding
-from app.homework.paper_segment_graph import run_segment
+from app.homework.paper_grounding import build_bibliography, cite_label, context_block, retrieve_grounding
 from app.homework import paper_store as store
 
 logger = logging.getLogger(__name__)
@@ -51,28 +56,89 @@ def _assignment(email: str, aid: str) -> dict | None:
             "course_lms_id": cid, "course_code": code or ""}
 
 
-async def generate_outline(email: str, asg: dict, scope: str) -> list:
+async def derive_requirements(email: str, aid: str, asg: dict) -> list:
+    """Distill the assignment's NEEDS into explicit, numbered criteria the
+    student can see — with honest provenance. Reuses the mold graph's
+    requirements gathering (assignment text, ingested prompt chunks, learning
+    objectives, course concepts); when the LMS captured no written prompt the
+    criteria are derived from the course itself and say so."""
+    from app.homework.mold_graph import load_requirements_node
+    from app.qwen import chat_json, QwenError
+    try:
+        loaded = await load_requirements_node(
+            {"email": email, "assignment_lms_id": aid,
+             "course_lms_id": asg.get("course_lms_id")})
+    except Exception as e:
+        logger.warning("requirements load failed: %s", e)
+        loaded = {}
+    req_text = loaded.get("req_text") or (
+        f'Assignment title: {asg["title"]}\nRequirements: {asg["requirements"] or "(none)"}')
+    has_material = bool(loaded.get("has_material")) or bool(asg.get("requirements"))
+    sys = ('/no_think Output ONLY JSON {"criteria":[{"text":"...","source":"..."}]}. '
+           "Distill this assignment's requirements into 4-7 explicit, checkable "
+           "criteria the finished paper must meet — what the professor is actually "
+           "asking for. Each criterion: text = one concrete sentence; source = "
+           "exactly one of: assignment (stated in the prompt/description), "
+           "objectives (from stated learning objectives), inferred (deduced from "
+           "the course's subject and materials because no prompt was captured). "
+           "Never invent page counts, citation styles, or due-date rules that are "
+           "not in the material — those belong to the professor.")
+    user = f"{req_text}\n\nDistill the criteria JSON now."
+    criteria = []
+    try:
+        out = await chat_json([{"role": "system", "content": sys},
+                               {"role": "user", "content": user}],
+                              max_tokens=900, temperature=0.2)
+        for c in (out.get("criteria") or []) if isinstance(out, dict) else []:
+            t = str(c.get("text") or "").strip()
+            src = str(c.get("source") or "").strip().lower()
+            if t:
+                criteria.append({"text": t,
+                                 "source": src if src in ("assignment", "objectives", "inferred")
+                                 else ("assignment" if has_material else "inferred")})
+    except QwenError as e:
+        logger.warning("criteria distillation failed: %s", e)
+    return criteria[:7]
+
+
+async def generate_outline(email: str, asg: dict, scope: str,
+                           criteria: list | None = None, note: str = "") -> list:
     from app.qwen import chat_json, QwenError
     q = f'{asg["title"]} {asg["requirements"]}'.strip()
     passages = retrieve_grounding(email, q, scope=scope,
                                   course_lms_id=asg["course_lms_id"], k=6)
     ctx = context_block(passages)
-    sys = ('/no_think Output ONLY a JSON object {"sections":[{"title":"...","intent":"..."}]}. '
-           "Design a focused academic paper outline for the assignment: 5–7 sections "
+    crit_lines = "\n".join(f"  R{i+1}. {c['text']}" for i, c in enumerate(criteria or []))
+    sys = ('/no_think Output ONLY a JSON object '
+           '{"sections":[{"title":"...","intent":"...","questions":["..."],"serves":[1]}]}. '
+           "Design a focused academic paper framework for the assignment: 5–7 sections "
            "including an introduction and a conclusion. Each section needs a specific "
-           "title and a one-sentence intent describing what it argues or covers. Base it "
+           "title, a one-sentence intent describing what it argues or covers, 2-3 "
+           "stimulating questions drawn from the course passages themselves (name the "
+           "concept, author, or source in the question) — answering them in the "
+           "student's own words IS writing the section — and serves: the numbers of "
+           "the requirement criteria that section satisfies. EVERY criterion must be "
+           "served by at least one section. Base everything "
            "on the assignment and the course passages; do not invent sources.")
     user = (f'Assignment: "{asg["title"]}"\nRequirements: {asg["requirements"] or "(none provided)"}'
-            f'\n\nCourse passages (for grounding the topics):\n{ctx or "(none retrieved)"}'
-            f'\n\nProduce the outline JSON.')
+            + (f'\n\nRequirement criteria the paper must meet (cover ALL of them):\n{crit_lines}'
+               if crit_lines else '')
+            + (f'\n\nThe student asked to replan with this direction: {note}' if note else '')
+            + f'\n\nCourse passages (for grounding the topics):\n{ctx or "(none retrieved)"}'
+            + '\n\nProduce the outline JSON.')
     try:
         out = await chat_json([{"role": "system", "content": sys},
                                {"role": "user", "content": user}],
-                              max_tokens=700, temperature=0.3)
+                              max_tokens=2000, temperature=0.3)
     except QwenError as e:
         raise HTTPException(503, f"outline model unavailable: {e}")
+    n_crit = len(criteria or [])
     sections = [{"title": (s.get("title") or "").strip(),
-                 "intent": (s.get("intent") or "").strip()}
+                 "intent": (s.get("intent") or "").strip(),
+                 "questions": [str(q).strip() for q in (s.get("questions") or [])
+                               if str(q).strip()][:3],
+                 "serves": sorted({int(x) for x in (s.get("serves") or [])
+                                   if str(x).isdigit() and 1 <= int(x) <= n_crit})}
                 for s in (out.get("sections") or []) if (s.get("title") or "").strip()]
     if not sections:
         raise HTTPException(502, "outline generation returned no sections")
@@ -101,8 +167,11 @@ async def start_paper(aid: str, request: Request):
     scope = (body or {}).get("scope", "all")
     paper = store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
     if not paper.get("outline"):
-        outline = await generate_outline(email, asg, scope)
+        criteria = paper.get("criteria") or await derive_requirements(email, aid, asg)
+        store.save_criteria(email, aid, criteria)
+        outline = await generate_outline(email, asg, scope, criteria)
         paper = store.save_outline(email, aid, outline, scope=scope)
+        paper["criteria"] = criteria
     return {"assignment": asg, **paper}
 
 
@@ -117,10 +186,22 @@ async def regen_outline(aid: str, request: Request):
     except Exception:
         body = {}
     scope = (body or {}).get("scope", "all")
-    store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
-    outline = await generate_outline(email, asg, scope)
+    note = str((body or {}).get("note") or "").strip()
+    paper = store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
+    criteria = paper.get("criteria") or await derive_requirements(email, aid, asg)
+    store.save_criteria(email, aid, criteria)
+    outline = await generate_outline(email, asg, scope, criteria, note=note)
     paper = store.save_outline(email, aid, outline, scope=scope)
+    paper["criteria"] = criteria
     return {"assignment": asg, **paper}
+
+
+@router.post("/paper/{aid}/parked/clear")
+async def clear_parked(aid: str, request: Request):
+    """Dismiss the parked writing panel (writing rescued from a replan)."""
+    email = _email(request)
+    store.clear_parked(email, aid)
+    return {"ok": True}
 
 
 @router.post("/paper/{aid}/segment/{idx}")
@@ -138,14 +219,15 @@ async def write_segment(aid: str, idx: int, request: Request):
         body = {}
     feedback = (body or {}).get("feedback", "")
     section = paper["outline"][idx]
-    result = await run_segment(
-        email=email, assignment_title=asg["title"], requirements=asg["requirements"],
-        section_title=section["title"], section_intent=section.get("intent", ""),
-        prior_summary=_prior_summary(paper, idx), scope=paper.get("scope", "all"),
-        course_lms_id=asg["course_lms_id"], feedback=feedback)
-    paper = store.save_segment(email, aid, idx, result, status="draft")
-    return {"index": idx, "segment": paper["segments"][idx],
-            "grounding": result.get("grounding"), "critique": result.get("critique")}
+    served = [{"n": n, "text": paper["criteria"][n - 1]["text"]}
+              for n in (section.get("serves") or [])
+              if isinstance(paper.get("criteria"), list) and 0 < n <= len(paper["criteria"])]
+    brief = await build_section_brief(
+        email=email, asg=asg, section=section,
+        prior_summary=_prior_summary(paper, idx),
+        scope=paper.get("scope", "all"), feedback=feedback, served=served)
+    paper = store.save_segment_brief(email, aid, idx, brief, status="draft")
+    return {"index": idx, "segment": paper["segments"][idx]}
 
 
 @router.post("/paper/{aid}/segment/{idx}/approve")
@@ -158,24 +240,80 @@ async def approve_segment(aid: str, idx: int, request: Request):
     return {"index": idx, "segments": paper["segments"]}
 
 
+async def build_section_brief(*, email: str, asg: dict, section: dict,
+                              prior_summary: str, scope: str, feedback: str,
+                              served: list | None = None) -> dict:
+    """The Socratic replacement for prose generation: purpose, stimulating
+    questions grounded in the course material, and the readings to wrestle
+    with. The student writes the section against this brief."""
+    from app.qwen import chat_json, QwenError
+    q = f'{section["title"]} {section.get("intent","")} {asg["title"]}'.strip()
+    passages = retrieve_grounding(email, q, scope=scope,
+                                  course_lms_id=asg["course_lms_id"], k=6)
+    ctx = context_block(passages)
+    served_lines = "\n".join(f"  R{c['n']}. {c['text']}" for c in (served or []))
+    sys = ('/no_think Output ONLY JSON {"purpose":"...","questions":["..."],'
+           '"look_for":["..."]}. You are a Socratic writing tutor preparing a '
+           "student to write ONE section of their paper THEMSELVES — you never "
+           "write their prose. purpose: 1-2 sentences on the job this section "
+           "does in the argument"
+           + (", explicitly tied to the requirement criteria it serves"
+              if served_lines else "")
+           + ". questions: 3-4 sharp, stimulating questions "
+           "drawn directly from the course passages below (name the author, "
+           "concept, or source in each) — answering them in the student's own "
+           "words IS the section"
+           + (", and together they must cover the served criteria"
+              if served_lines else "")
+           + ". look_for: 2-3 concrete things worth noticing "
+           "in the readings (a tension, a term, a claim) that a strong answer "
+           "would engage. Never generic writing advice.")
+    user = (f'Assignment: "{asg["title"]}"\nSection: "{section["title"]}" — '
+            f'{section.get("intent","")}\n'
+            + (f"Requirement criteria this section must serve:\n{served_lines}\n"
+               if served_lines else "")
+            + (f"Approved sections so far: {prior_summary}\n" if prior_summary else "")
+            + (f"The student asked for a different angle: {feedback}\n" if feedback else "")
+            + f"\nCourse passages:\n{ctx or '(none retrieved)'}\n\nProduce the brief JSON.")
+    purpose, questions, look_for = section.get("intent", ""), list(section.get("questions") or []), []
+    try:
+        out = await chat_json([{"role": "system", "content": sys},
+                               {"role": "user", "content": user}],
+                              max_tokens=900, temperature=0.4)
+        if isinstance(out, dict):
+            purpose = str(out.get("purpose") or purpose).strip()
+            qs = [str(x).strip() for x in (out.get("questions") or []) if str(x).strip()]
+            if qs:
+                questions = qs[:4]
+            look_for = [str(x).strip() for x in (out.get("look_for") or []) if str(x).strip()][:3]
+    except QwenError as e:
+        logger.warning("section brief generation failed: %s", e)
+    readings = [{"label": cite_label(p),
+                 "excerpt": (p.get("text") or "")[:400]}
+                for p in (passages or [])[:4]]
+    return {"purpose": purpose, "questions": questions,
+            "look_for": look_for, "readings": readings,
+            "serves": served or []}
+
+
 _SPAN_ACTIONS = {
-    "rephrase": "Rewrite the SELECTED TEXT in different words with the same meaning, "
-                "keeping the academic register and roughly the same length.",
-    "summarise": "Condense the SELECTED TEXT to its essential point — noticeably briefer, "
-                 "same scholarly register.",
-    "expand": "Develop the SELECTED TEXT with more depth, specificity and reasoning (a few "
-              "sentences), staying on-topic and grounded in the sources.",
-    "connect": "Rewrite the SELECTED TEXT so it connects the point to a relevant source — weave "
-               "in ONE source and cite it inline in parentheses using the EXACT label shown with "
-               "that source. Use ONLY the provided sources; never invent one.",
+    "probe": "Ask 2-3 sharp Socratic questions about the SELECTED TEXT — question its "
+             "precision, its evidence, and what it assumes; anchor each question in the "
+             "reference context where possible (name the source or concept). The student "
+             "will revise their own sentence in response. Do NOT rewrite it for them.",
+    "sources": "Point the student at 1-2 specific sources from the reference context that "
+               "bear on the SELECTED TEXT. For each: name it with its EXACT label, and say "
+               "in one sentence what it contributes and where it pushes back. Do NOT write "
+               "the sentence for them; never invent a source.",
 }
 
 
 @router.post("/paper/{aid}/rewrite-span")
 async def rewrite_span(aid: str, request: Request):
-    """Right-click word/phrase edit: rephrase | summarise | expand | connect.
+    """Right-click Socratic coaching on a selection: probe | sources.
+    Returns coaching TEXT for the side panel — never replacement prose.
     The patristic corpus is ALWAYS folded into the model's context (hard rule);
-    for 'connect' the student's course material + Fathers are the citable sources."""
+    for 'sources' the student's course material + Fathers are the pool."""
     email = _email(request)
     asg = _assignment(email, aid)
     try:
@@ -195,25 +333,25 @@ async def rewrite_span(aid: str, request: Request):
     # HARD RULE: patristic_data is contextualised into every generation.
     pat_block, _pat = await patristic_overlay(pquery, k=4)
     src_block = pat_block
-    if action == "connect":
+    if action == "sources":
         passages = retrieve_grounding(email, pquery, scope="all",
                                       course_lms_id=(asg or {}).get("course_lms_id"), k=6)
         course_ctx = context_block(passages)
         src_block = "\n\n".join(b for b in (course_ctx, pat_block) if b)
-    sys = ("/no_think You are editing part of a student's academic paper. " + _SPAN_ACTIONS[action] +
-           " Return ONLY the replacement text for the selected text — no quotation marks, no "
-           "preamble, no labels, no markdown fences. Keep the student's voice. Never fabricate "
+    sys = ("/no_think You are a Socratic writing tutor looking at part of a student's "
+           "paper. You never write or rewrite their prose. " + _SPAN_ACTIONS[action] +
+           " Return ONLY your coaching text — short, direct, to-the-student. Never fabricate "
            "facts or citations.")
     user = [f'SELECTED TEXT:\n"""{span[:1500]}"""']
     if paragraph and paragraph != span:
         user.append(f"\nIt sits inside this paragraph (context only — do not rewrite the rest):\n{paragraph[:1800]}")
-    if action == "connect":
-        user.append("\nSOURCES you may cite (use the exact label in parentheses):\n"
-                     + (src_block[:2600] or "(no sources retrieved — do NOT invent one; "
-                        "rephrase to invite a source instead)"))
+    if action == "sources":
+        user.append("\nSOURCES to point the student at (use the exact label):\n"
+                     + (src_block[:2600] or "(no sources retrieved — say so honestly; "
+                        "do NOT invent one)"))
     elif src_block:
         user.append(f"\nReference context you may draw on if genuinely relevant (cite with its exact label if used):\n{src_block[:1400]}")
-    user.append("\nReturn the replacement text now.")
+    user.append("\nReturn your coaching text now.")
     try:
         out = await chat([{"role": "system", "content": sys},
                           {"role": "user", "content": "\n".join(user)}],
