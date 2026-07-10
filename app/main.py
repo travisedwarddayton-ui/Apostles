@@ -36,6 +36,8 @@ from app.api.homework import router as homework_router
 from app.api.sync import router as sync_api_router
 from app.api.paper import router as paper_router
 from app.api.initiative import router as initiative_router
+from app.api.library import router as library_router
+from app.api.quizlets import router as quizlets_router
 from app.neo4j_driver import get_student_graph
 from app.config import settings
 from app.store import get_student_by_email
@@ -255,6 +257,8 @@ app.include_router(homework_router, prefix="/api", tags=["homework"])
 app.include_router(sync_api_router, prefix="/api", tags=["sync"])
 app.include_router(paper_router, prefix="/api", tags=["paper"])
 app.include_router(initiative_router, prefix="/api", tags=["initiative"])
+app.include_router(library_router, prefix="/api", tags=["library"])
+app.include_router(quizlets_router, prefix="/api", tags=["quizlets"])
 
 
 @app.get("/health")
@@ -316,6 +320,77 @@ async def courses_page(request: Request):
     resp = templates.TemplateResponse(
         "courses.html", {"request": request, "student": student, "courses": courses,
                          "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/library", response_class=HTMLResponse)
+async def library_page(request: Request):
+    """The Library — browse the shared Church-Fathers canon the student's
+    confession entitles, grouped by tradition → Father. Works appear here only
+    once fully embedded (searchable). Content is loaded client-side from
+    /api/library/data so the page stays fast as the corpus grows."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    resp = templates.TemplateResponse(
+        "library.html", {"request": request, "student": student,
+                         "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/quizlets", response_class=HTMLResponse)
+async def quizlets_page(request: Request):
+    """Quizlets — flip-tile study decks written ONLY from each course's own
+    ingested material (grounding rule: no card the material can't settle).
+    Decks and grading are served by /api/quizlets/*; attempts are recorded."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    resp = templates.TemplateResponse(
+        "quizlets.html", {"request": request, "student": student,
+                          "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/library/{source_key}/{work_slug}", response_class=HTMLResponse)
+async def library_reader_page(source_key: str, work_slug: str, request: Request):
+    """Reading view — the SAME study reader as coursework (material.html): the
+    Father's text on the right, grounded chat on the left, and select-text →
+    Explain / Define / Say-it-simpler / How-the-Fathers-read-this. Only the data
+    endpoints differ (api_base points at the entitlement-gated library API)."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    from app.patristics import library as _lib
+    graph_name, _src = await _lib.entitled_graph_for_key(email, source_key)
+    if not graph_name:
+        return RedirectResponse("/library")
+    meta = _lib.work_meta(graph_name, work_slug)
+    if not meta:
+        return RedirectResponse("/library")
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "School of Theology"}
+    doc = {"file_id": work_slug, "name": meta["title"], "is_pdf": False,
+           "crumb": f"· {meta['father']}" + (f" · {meta['era']}" if meta.get("era") else "")}
+    api_base = f"/api/library/work/{source_key}/{work_slug}"
+    resp = templates.TemplateResponse(
+        "material.html",
+        {"request": request, "student": student, "doc": doc,
+         "api_base": api_base, "back_url": "/library",
+         "back_label": "← Back to the Library",
+         "download_url": meta.get("source_url") or "",
+         "download_label": "Source", "download_new_tab": True,
+         "institution": branding_for_institution(student["domain"])})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
