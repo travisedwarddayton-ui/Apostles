@@ -45,15 +45,21 @@
   .msg.bot .bubble{background:#F6F5FF;border:1px solid #E6E3FF;border-radius:13px 13px 13px 4px;padding:11px 14px;line-height:1.5}
   .msg.bot .bubble p{margin:0 0 8px}.msg.bot .bubble p:last-child{margin:0}
   .empty-hint{color:#8A8A8A;padding:18px 2px;line-height:1.6}
-  /* clickable auto-generated insights */
+  /* the paper's key points — clickable drill-ins */
   .insights{padding:2px 18px 4px;display:flex;flex-direction:column;gap:7px;flex:0 0 auto}
   .insights .ih{font-size:10px;letter-spacing:.9px;text-transform:uppercase;color:#9A9A9A;font-weight:700;margin:2px 0 1px;display:flex;align-items:center;gap:6px}
   .insight{display:flex;gap:9px;align-items:flex-start;text-align:left;width:100%;background:#F6F5FF;border:1px solid #E6E3FF;
-    border-radius:10px;padding:9px 12px;font-family:inherit;font-size:12.5px;color:#2A2A2A;cursor:pointer;line-height:1.4;transition:border-color .12s,background .12s}
-  .insight:hover{border-color:#3B29FF;background:#EFEDFF}
+    border-radius:10px;padding:9px 12px;font-family:inherit;font-size:12.5px;color:#2A2A2A;cursor:pointer;line-height:1.4;
+    transition:border-color .12s,background .12s;touch-action:manipulation;-webkit-tap-highlight-color:rgba(59,41,255,.12)}
+  /* hover-capable pointers only — on touch, iOS spends the first tap applying :hover,
+     forcing a second tap to actually click. Gate it so a tap goes straight to click. */
+  @media(hover:hover){ .insight:hover{border-color:#3B29FF;background:#EFEDFF} }
+  .insight:active{border-color:#3B29FF;background:#EFEDFF}
   .insight .ic{color:#3B29FF;flex:0 0 auto;font-size:12px;margin-top:1px}
   .insight .tx{flex:1;font-weight:600}
   .insights.loading-ins .ih .dot{margin-left:2px}
+  /* follow-up points living inside the conversation thread (msgs supplies the side padding) */
+  .insights.insights-inline{padding:2px 0 0}
   .notice{background:#FEF3C7;color:#92600A;border-radius:7px;padding:9px 12px;font-size:12.5px;line-height:1.5}
   /* concept diagram (C4) */
   .cdia{margin-top:11px}
@@ -136,6 +142,16 @@
   .docsheet th,.docsheet td{border:1px solid #E2E2E2;padding:7px 10px;text-align:left;vertical-align:top}
   .docsheet th{background:#F4F4F4;font-weight:700}
   .docsheet pre{font-family:ui-monospace,Menlo,monospace;font-size:13px;white-space:pre-wrap;word-wrap:break-word;line-height:1.6;color:#444;background:#F6F5FF;padding:16px;border-radius:8px;border:1px solid #E6E3FF}
+  .docsheet p.plain{white-space:pre-wrap}
+  /* bilingual reader: floating toggle + interleaved English under each original block */
+  .tr-chip{position:absolute;top:10px;right:16px;z-index:5;display:inline-flex;align-items:center;gap:7px;
+    border:1px solid #E6E3FF;background:#F6F5FF;color:#3B29FF;border-radius:999px;padding:6px 14px;
+    font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .tr-chip.on{background:#3B29FF;color:#fff;border-color:#3B29FF}
+  .docsheet .xen{display:none}
+  .docsheet.bilingual .xen{display:block;margin:-.35em 0 .95em;padding:8px 12px;border-left:3px solid #3B29FF;
+    background:#F6F5FF;border-radius:0 8px 8px 0;font-family:system-ui,-apple-system,sans-serif;
+    font-size:.92em;line-height:1.6;color:#3A3A3A}
   .docsheet.plain pre{font-family:Georgia,serif;font-size:15.5px;line-height:1.72;color:#222;background:none;border:none;padding:0}
   .loading{color:#9A9A9A;font-size:12px;padding:24px 34px}
   .wait{color:#8A8A8A;font-size:13px}.wait em{font-style:normal}
@@ -223,14 +239,17 @@
       <span class="nm">Apostles</span>
     </span>
     <span class="docname" id="docname">{{ doc.name }}</span>
-    <span class="crumb">· {{ doc.course_code or doc.course_title or '' }}</span>
+    <span class="crumb">· {{ doc.crumb if doc.crumb is defined else (doc.course_code or doc.course_title or '') }}</span>
     <span class="spacer"></span>
     <span class="chip dim" id="ground-chip">grounding</span>
-    <a class="close dl" href="/api/populi/file/{{ doc.file_id }}?download=1" download="{{ doc.name }}" title="Download the original file">
+    {% set _dl = download_url if download_url is defined else ('/api/populi/file/' ~ doc.file_id ~ '?download=1') %}
+    {% if _dl %}
+    <a class="close dl" href="{{ _dl }}"{% if download_new_tab is not defined %} download="{{ doc.name }}"{% else %} target="_blank" rel="noopener"{% endif %} title="Open the source">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      Download
+      {{ download_label if download_label is defined else 'Download' }}
     </a>
-    <a class="close" href="/course/{{ doc.offering_id }}">← Back to course</a>
+    {% endif %}
+    <a class="close" href="{{ back_url if back_url is defined else ('/course/' ~ doc.offering_id) }}">{{ back_label if back_label is defined else '← Back to course' }}</a>
   </div>
 
   <div class="split">
@@ -274,6 +293,10 @@
 
 <script>
 const FID = {{ doc.file_id | tojson }};
+// API base for view/insights/chat. Coursework → /api/populi/file/<id> (default,
+// unchanged). Library → /api/library/work/<key>/<slug>. Same endpoint shapes, so
+// the SAME reader serves both (raw-file/PDF paths below stay coursework-only).
+const API_BASE = {{ (api_base or ('/api/populi/file/' ~ doc.file_id)) | tojson }};
 const IS_PDF = {{ 'true' if doc.is_pdf else 'false' }};
 const DOCNAME = {{ doc.name | tojson }};
 const msgs = document.getElementById('msgs');
@@ -292,6 +315,67 @@ function pdfFrame(){ return '<iframe src="/api/populi/file/'+encodeURIComponent(
 // vendored Mozilla pdf.js viewer — pinch zoom, selection, search).
 function viewerFrame(){ return '<iframe src="/static/pdfjs-viewer/web/viewer.html?file='+
   encodeURIComponent('/api/populi/file/'+encodeURIComponent(FID))+'" title="'+esc(DOCNAME)+'"></iframe>'; }
+
+// ── shared sheet builder: html verbatim; plain text becomes real paragraphs
+// (blank-line splits) so .txt/fallback docs keep visual space between
+// sections instead of one monolithic <pre>. ──
+function fillSheet(sheet, d){
+  if (d.mode==='html' && d.html && d.html.trim()){ sheet.innerHTML=d.html; return true; }
+  if ((d.text||'').trim()){
+    sheet.classList.add('plain');
+    d.text.replace(/\r/g,'').split(/\n\s*\n/).forEach(b=>{
+      if(!b.trim()) return;
+      const p=document.createElement('p'); p.className='plain'; p.textContent=b; sheet.appendChild(p);
+    });
+    return true;
+  }
+  return false;
+}
+
+// ── bilingual reader: probe the sheet's language; on a non-English doc show a
+// toggle that interleaves a cached English rendering under each original
+// block. Blocks are the sheet's own top-level elements, so original and
+// English stay aligned 1:1 whatever produced the html. ──
+function initTranslate(sheet, holder){
+  const blocks=[...sheet.children].filter(el=>!el.classList.contains('xen')&&(el.textContent||'').trim().length>1);
+  if(!blocks.length) return;
+  const sample=blocks.map(el=>el.textContent.trim()).join(' ').slice(0,700);
+  const post=body=>fetch(API_BASE+'/translate',{method:'POST',credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+  post({probe:sample}).then(p=>{
+    if(!p||!p.needed) return;
+    const chip=document.createElement('button'); chip.className='tr-chip';
+    chip.innerHTML='<span class="tx">English translation</span>';
+    holder.appendChild(chip);
+    const label=t=>{ chip.querySelector('.tx').textContent=t; };
+    let on=false, running=false;
+    chip.addEventListener('click',async()=>{
+      on=!on;
+      chip.classList.toggle('on',on);
+      sheet.classList.toggle('bilingual',on);
+      if(!on||running) return;
+      const todo=blocks.filter(el=>!el._xen);
+      if(!todo.length) return;
+      running=true;
+      let done=blocks.length-todo.length;
+      for(let i=0;i<todo.length;i+=30){
+        const slice=todo.slice(i,i+30);
+        label('Translating… '+done+'/'+blocks.length);
+        try{
+          const d=await post({lang:p.lang,blocks:slice.map(el=>el.textContent.trim().slice(0,4000))});
+          (d.en||[]).forEach((en,j)=>{
+            if(!en) return;
+            const x=document.createElement('div'); x.className='xen'; x.textContent=en;
+            slice[j].insertAdjacentElement('afterend',x); slice[j]._xen=x; done++;
+          });
+        }catch(_){ break; }
+      }
+      running=false;
+      const missed=blocks.length-done;
+      label(missed?'English translation ('+missed+' left — tap twice to retry)':'English translation');
+    });
+  }).catch(()=>{});
+}
 
 // Desktop PDF: offer a Reader (reflowed, SELECTABLE text — enables the
 // right-click study menu) alongside the Original native viewer. Falls back to
@@ -313,10 +397,10 @@ async function renderPdfDesktop(wrap){
   const origHold=document.createElement('div'); origHold.className='pdfhold';
   const scroll=document.createElement('div'); scroll.className='docscroll';
   const sheet=document.createElement('div'); sheet.className='docsheet';
-  if(readerDoc.mode==='html'){ sheet.innerHTML=readerDoc.html; }
-  else { sheet.classList.add('plain'); const pre=document.createElement('pre'); pre.textContent=readerDoc.text; sheet.appendChild(pre); }
+  fillSheet(sheet, readerDoc);
   scroll.appendChild(sheet); readerHold.appendChild(scroll);
   wrap.appendChild(bar); wrap.appendChild(readerHold); wrap.appendChild(origHold);
+  initTranslate(sheet, readerHold);
 
   const MODE_KEY='ap-pdfmode-desktop'; let origLoaded=false;
   function setMode(m){
@@ -355,10 +439,10 @@ async function renderPdf(wrap){
   const pagesHold=document.createElement('div'); pagesHold.className='pdfhold';
   const scroll=document.createElement('div'); scroll.className='docscroll';
   const sheet=document.createElement('div'); sheet.className='docsheet';
-  if(readerDoc.mode==='html'){ sheet.innerHTML=readerDoc.html; }
-  else { sheet.classList.add('plain'); const pre=document.createElement('pre'); pre.textContent=readerDoc.text; sheet.appendChild(pre); }
+  fillSheet(sheet, readerDoc);
   scroll.appendChild(sheet); readerHold.appendChild(scroll);
   wrap.appendChild(bar); wrap.appendChild(readerHold); wrap.appendChild(pagesHold);
+  initTranslate(sheet, readerHold);
 
   const MODE_KEY='ap-pdfmode';
   let pagesLoaded=false;
@@ -384,37 +468,56 @@ async function renderPdf(wrap){
 (function renderDoc(){
   const wrap = document.getElementById('docwrap');
   if (IS_PDF){ renderPdf(wrap); return; }
-  fetch('/api/populi/file/'+encodeURIComponent(FID)+'/view', {credentials:'same-origin'})
+  fetch(API_BASE+'/view', {credentials:'same-origin'})
     .then(r=>r.json())
     .then(d=>{
       if (d.mode==='pdf'){ renderPdf(wrap); return; }
       const scroll=document.createElement('div'); scroll.className='docscroll';
       const sheet=document.createElement('div'); sheet.className='docsheet';
-      if (d.mode==='html' && d.html && d.html.trim()){ sheet.innerHTML = d.html; }
-      else if ((d.text||'').trim()){ sheet.classList.add('plain'); const pre=document.createElement('pre'); pre.textContent=d.text; sheet.appendChild(pre); }
-      else { wrap.innerHTML='<div class="loading">No readable content yet for this document. Re-sync the course materials.</div>'; return; }
+      if (!fillSheet(sheet, d)){ wrap.innerHTML='<div class="loading">No readable content yet for this document. Re-sync the course materials.</div>'; return; }
       scroll.appendChild(sheet); wrap.innerHTML=''; wrap.appendChild(scroll);
+      initTranslate(sheet, wrap);
     })
     .catch(()=>{ wrap.innerHTML='<div class="loading">Could not load the document.</div>'; });
 })();
 
-// ── clickable auto-generated insights (tap to ask; patristic-aware) ──
+// ── the paper's key points (tap a point to drill into it; patristic-aware) ──
+// Before the chat starts they live in the box above the thread; once a question is
+// asked, the remaining points join the CONVERSATION itself — rendered below each
+// answer so the thread reads question → answer → "keep exploring", in order.
+// A tapped point is retired; its number stays stable so "point 3" stays point 3.
 let INSIGHTS=[];
+const insBox=document.getElementById('insights');
+function insightHtml(head){
+  return '<div class="ih">'+head+'</div>'+INSIGHTS.map((it,i)=>
+    '<button class="insight" data-i="'+i+'"><span class="ic">'+it.n+'</span><span class="tx">'+esc(it.label||it.question)+'</span></button>').join('');
+}
+function wireInsights(root){
+  root.querySelectorAll('.insight').forEach(b=>b.addEventListener('click',()=>{
+    const it=INSIGHTS.splice(+b.dataset.i,1)[0];
+    qEl.value=it.question; ask();
+  }));
+}
+function showFollowUps(){
+  document.querySelectorAll('.insights-inline').forEach(e=>e.remove());
+  if(!INSIGHTS.length) return;
+  const d=document.createElement('div'); d.className='insights insights-inline';
+  d.innerHTML=insightHtml('Keep exploring — tap a point');
+  wireInsights(d); msgs.appendChild(d);
+}
 (function loadInsights(){
-  const box=document.getElementById('insights');
-  box.style.display='flex'; box.classList.add('loading-ins');
-  box.innerHTML='<div class="ih">Insights <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div>';
-  fetch('/api/populi/file/'+encodeURIComponent(FID)+'/insights',{credentials:'same-origin'})
+  if(!insBox) return;
+  insBox.style.display='flex'; insBox.classList.add('loading-ins');
+  insBox.innerHTML='<div class="ih">Key points <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div>';
+  fetch(API_BASE+'/insights',{credentials:'same-origin'})
     .then(r=>r.json()).then(d=>{
       INSIGHTS=(d.insights||[]).filter(x=>x&&x.question);
-      box.classList.remove('loading-ins');
-      if(!INSIGHTS.length){ box.style.display='none'; return; }
-      box.innerHTML='<div class="ih">Insights — tap to explore</div>'+INSIGHTS.map((it,i)=>
-        '<button class="insight" data-i="'+i+'"><span class="ic">✦</span><span class="tx">'+esc(it.label||it.question)+'</span></button>').join('');
-      box.querySelectorAll('.insight').forEach(b=>b.addEventListener('click',()=>{
-        qEl.value=INSIGHTS[+b.dataset.i].question; ask();
-      }));
-    }).catch(()=>{ box.style.display='none'; });
+      INSIGHTS.forEach((it,i)=>{ it.n=i+1; });
+      insBox.classList.remove('loading-ins');
+      if(!INSIGHTS.length){ insBox.style.display='none'; return; }
+      insBox.innerHTML=insightHtml('Key points — tap to drill in');
+      wireInsights(insBox);
+    }).catch(()=>{ insBox.style.display='none'; });
 })();
 
 // Safe, self-contained markdown → HTML. esc() first (LLM output is untrusted), then
@@ -514,7 +617,8 @@ let busy=false;
 async function ask(){
   const q=qEl.value.trim(); if(!q||busy) return;
   busy=true; sendBtn.disabled=true; qEl.value=''; qEl.style.height='auto';
-  const ib=document.getElementById('insights'); if(ib) ib.style.display='none';  // collapse once the chat starts
+  if(insBox) insBox.style.display='none';       // top box retires; follow-ups render inline after the answer
+  document.querySelectorAll('.insights-inline').forEach(e=>e.remove());
   const deep = document.getElementById('deep').checked;
   const hist = convo.slice(-8);          // prior turns (before this question)
   convo.push({role:'user', content:q});
@@ -525,7 +629,7 @@ async function ask(){
   const slow=setTimeout(()=>{const w=bot.querySelector('.wait em'); if(w) w.textContent=
     deep?'still loading the GPU model — this can take a minute…':'thinking…';}, deep?4000:9000);
   try{
-    const r=await fetch('/api/populi/file/'+encodeURIComponent(FID)+'/chat',{
+    const r=await fetch(API_BASE+'/chat',{
       method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
       body:JSON.stringify({message:q, deep, history:hist})});
     const d=await r.json();
@@ -542,6 +646,7 @@ async function ask(){
     }
   }catch(e){ clearTimeout(slow); bot.innerHTML='<div class="notice">Request failed. Please try again.</div>'; }
   busy=false; sendBtn.disabled=false; qEl.focus();
+  showFollowUps();                               // remaining points continue the thread below the answer
   msgs.scrollTop=msgs.scrollHeight;
 }
 
