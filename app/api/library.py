@@ -60,9 +60,15 @@ async def library_view_doc(source_key: str, work_slug: str, request: Request):
 
 @router.get("/library/work/{source_key}/{work_slug}/insights")
 async def library_insights(source_key: str, work_slug: str, request: Request):
-    # The reader hides the panel on an empty list. Highlight-to-explain (the core
-    # ask) lives in /chat; generated insights can be added later without a schema change.
-    return {"insights": []}
+    """5 clickable key points of the work (Travis, 2026-07-11: every reading
+    gets them) — same shape as coursework insights, entitlement-gated."""
+    email = _email(request)
+    if not email:
+        return JSONResponse({"error": "auth"}, status_code=401)
+    graph_name = await _entitled(email, source_key)
+    if not graph_name:
+        return JSONResponse({"error": "not_entitled"}, status_code=403)
+    return {"insights": await library.work_key_points(graph_name, work_slug)}
 
 
 @router.post("/library/work/{source_key}/{work_slug}/translate")

@@ -157,9 +157,16 @@ async def load_requirements_node(state: MoldState) -> dict:
         parts.append(f"Points: {requirements['points']}")
     if requirements["due_date"]:
         parts.append(f"Due: {requirements['due_date']}")
-    body = (prompt_text or requirements["description"] or "").strip()
+    # The crawled assignments-index text is the MASTER RECORD of the
+    # requirements (Travis, 2026-07-11); ingested attachment chunks are
+    # supplementary and can even belong to a different topic.
+    desc = (requirements["description"] or "").strip()
+    body = desc or (prompt_text or "").strip()
     parts.append("Assignment prompt / description:\n"
                  + (body if body else "(the LMS provided no written prompt for this assignment)"))
+    if desc and (prompt_text or "").strip() and prompt_text.strip() != desc:
+        parts.append("Attached assignment material (supplementary):\n"
+                     + prompt_text.strip()[:4000])
     if requirements["objectives"]:
         parts.append("Stated learning objectives:\n"
                      + "\n".join(f"- {o}" for o in requirements["objectives"][:6]))

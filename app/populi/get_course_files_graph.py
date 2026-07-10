@@ -198,6 +198,34 @@ async def _download_store(state: FilesState, config) -> dict:
     return {"stored": stored, "status": status}
 
 
+async def _lessons(state: FilesState, config) -> dict:
+    """Crawl the course's Lessons (weeks): professor summaries + LINKS —
+    core material the files page never shows (Travis, 2026-07-11)."""
+    ctx = config["configurable"]["ctx"]
+    base = f"{urlparse(state['portal_url']).scheme}://{urlparse(state['portal_url']).netloc}"
+    from app.populi.lessons import (crawl_course_assignments, crawl_course_lessons,
+                                    persist_course_assignments, persist_course_lessons)
+    try:
+        lessons = await crawl_course_lessons(ctx["page"], base, state["offering_id"])
+        summary = await persist_course_lessons(
+            ctx["context"], state["student_email"], state["offering_id"], base, lessons)
+        logger.info("[populi lessons] %s: %s", state["offering_id"], summary)
+    except Exception as e:
+        logger.warning("[populi lessons] crawl failed for %s: %s",
+                       state["offering_id"], e)
+    try:
+        asgs = await crawl_course_assignments(ctx["page"], base, state["offering_id"])
+        n = persist_course_assignments(state["student_email"], state["offering_id"], asgs)
+        from app.populi.lessons import classify_assignments
+        k = await classify_assignments(state["student_email"], state["offering_id"])
+        logger.info("[populi assignments] %s: %d requirements captured, %d classified",
+                    state["offering_id"], n, k)
+    except Exception as e:
+        logger.warning("[populi assignments] crawl failed for %s: %s",
+                       state["offering_id"], e)
+    return {}
+
+
 def _route_after_login(state: FilesState) -> str:
     if state.get("mfa_required") or state.get("status") == "login_failed":
         return "stop"
@@ -210,11 +238,13 @@ def build_graph():
     g.add_node("open_files", _open_files)
     g.add_node("extract", _extract)
     g.add_node("download_store", _download_store)
+    g.add_node("lessons", _lessons)
     g.set_entry_point("login")
     g.add_conditional_edges("login", _route_after_login, {"stop": END, "go": "open_files"})
     g.add_edge("open_files", "extract")
     g.add_edge("extract", "download_store")
-    g.add_edge("download_store", END)
+    g.add_edge("download_store", "lessons")
+    g.add_edge("lessons", END)
     return g.compile()
 
 

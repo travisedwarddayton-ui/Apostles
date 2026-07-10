@@ -286,10 +286,12 @@ async def course_page(offering_id: str, request: Request):
     if not email:
         return RedirectResponse("/")
     from app.populi.materials import read_course, read_course_files
+    from app.populi.lessons import build_course_weeks
     course = read_course(email, offering_id)
     if not course:
         return RedirectResponse("/dashboard")
-    files = read_course_files(email, offering_id)
+    files = read_course_files(email, offering_id)   # only to detect "never synced"
+    lessons = build_course_weeks(email, offering_id)
     student = {
         "email": email,
         "name": email.split("@")[0],
@@ -298,7 +300,7 @@ async def course_page(offering_id: str, request: Request):
     resp = templates.TemplateResponse(
         "course.html",
         {"request": request, "student": student, "course": course,
-         "files": files, "offering_id": offering_id,
+         "files": files, "lessons": lessons, "offering_id": offering_id,
          "institution": branding_for_institution(student["domain"])},
     )
     resp.headers["Cache-Control"] = "no-store"
@@ -451,6 +453,35 @@ async def coach_page(request: Request):
     resp = templates.TemplateResponse(
         "coach.html", {"request": request, "student": student,
                        "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/course/{offering_id}/week/{lesson_id}", response_class=HTMLResponse)
+async def week_page(offering_id: str, lesson_id: str, request: Request):
+    """One week of the course, complete: the professor's summary in full, the
+    week's assignments with live Socratic-paper status, and every reading
+    (files + captured links) opening in the in-app reader."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    from app.populi.materials import read_course
+    from app.populi.lessons import build_course_weeks, read_week
+    course = read_course(email, offering_id)
+    week = read_week(email, offering_id, lesson_id)
+    if not course or not week:
+        return RedirectResponse(f"/course/{offering_id}")
+    weeks = [w for w in build_course_weeks(email, offering_id) if w.get("id")]
+    idx = next((i for i, w in enumerate(weeks) if w["id"] == lesson_id), -1)
+    prev_week = weeks[idx - 1] if idx > 0 else None
+    next_week = weeks[idx + 1] if 0 <= idx < len(weeks) - 1 else None
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else ""}
+    resp = templates.TemplateResponse(
+        "week.html",
+        {"request": request, "student": student, "course": course, "week": week,
+         "offering_id": offering_id, "prev_week": prev_week, "next_week": next_week,
+         "institution": branding_for_institution(student["domain"])})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 

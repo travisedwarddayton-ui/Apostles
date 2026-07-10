@@ -30,6 +30,30 @@
   .mhead{display:flex;align-items:center;justify-content:space-between;padding:16px 20px 14px;border-bottom:1px solid #EDEDED}
   .mtitle{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:600;color:#1B1B1B}
   .mtitle .n{color:#8A8A8A;font-weight:500}
+  /* course-by-week */
+  .weeks{padding:4px 0 8px}
+  .week{border-bottom:1px solid #F0F0F0}
+  .week:last-child{border-bottom:none}
+  .week summary{display:flex;align-items:center;gap:12px;padding:13px 20px;cursor:pointer;list-style:none}
+  .week summary::-webkit-details-marker{display:none}
+  .week summary:hover{background:#FAFAFF}
+  .wk-num{flex:0 0 auto;width:26px;height:26px;border-radius:8px;background:#EDEBFF;color:#3B29FF;font-weight:700;font-size:12.5px;display:grid;place-items:center}
+  .wk-title{flex:1;font-weight:600;font-size:14.5px;color:#1B1B1B}
+  .wk-meta{font-size:11.5px;color:#9A9A9A}
+  .wk-summary{margin:2px 20px 10px 58px;padding:12px 14px;background:#F6F5FF;border:1px solid #E6E3FF;border-radius:10px}
+  .wk-h{font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:#3B29FF;margin-bottom:5px}
+  .wk-prose{font-size:13px;line-height:1.65;color:#3A3A3A;white-space:pre-line;max-height:150px;overflow:hidden;position:relative}
+  .wk-summary.open .wk-prose{max-height:none}
+  .wk-summary:not(.open) .wk-prose::after{content:"";position:absolute;bottom:0;left:0;right:0;height:34px;background:linear-gradient(transparent,#F6F5FF)}
+  .wk-summary::after{content:"read more";display:inline-block;margin-top:6px;font-size:11px;font-weight:700;color:#3B29FF;cursor:pointer}
+  .wk-summary.open::after{content:"show less"}
+  .wkrow{display:flex;align-items:center;gap:12px;padding:13px 20px;text-decoration:none}
+  .wkrow:hover{background:#FAFAFF}
+  .wk-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .wk-peek{font-size:11.5px;color:#9A9A9A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
+  .wk-go{font-size:11px;font-weight:700;letter-spacing:.5px;color:#3B29FF;white-space:nowrap}
+  .file.slim{padding:9px 20px 9px 58px}
+  .file-ic.link{background:#E7F5EE;color:#1A9E5C}
   .file{display:flex;align-items:center;gap:14px;padding:13px 20px;border-bottom:1px solid #F0F0F0;transition:background 140ms}
   .file:last-of-type{border-bottom:none}
   .file:hover{background:#F6F5FF}
@@ -79,116 +103,101 @@
       </div>
     </section>
 
-    <section class="mcard">
+    <section class="mcard" id="weeks-card">
       <div class="mhead">
         <div class="mtitle">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3B29FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg>
-          Materials <span class="n" id="file-count">{% if files %}· {{ files|length }}{% endif %}</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3B29FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+          Course by week {% if lessons %}<span class="n">· {{ lessons|length }}</span>{% endif %}
         </div>
         <button class="btn btn-primary" id="sync-materials" type="button">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
-          {% if files %}Re-sync materials{% else %}Download materials{% endif %}
+          {% if lessons or files %}Re-sync course{% else %}Sync course{% endif %}
         </button>
       </div>
-      <div id="files-body">
-        {% if files %}
-          {% for f in files %}
-          <a class="file" href="/material/{{ f.file_id }}" target="_blank" rel="noopener">
-            <div class="file-ic {% if f.content_type and 'pdf' in f.content_type %}pdf{% endif %}">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg>
-            </div>
-            <div class="file-main">
-              <div class="file-name">{{ f.name }}</div>
-              <div class="file-meta">{% if f.kind %}<span>{{ f.kind }}</span>{% endif %}{% if f.size %}<span>{{ f.size }}</span>{% endif %}</div>
-            </div>
+      {% if lessons %}
+      <div class="weeks">
+        {% for l in lessons %}
+        {% if l.id %}
+        <a class="week wkrow" href="/course/{{ offering_id }}/week/{{ l.id }}">
+          <span class="wk-num">{{ loop.index }}</span>
+          <span class="wk-main">
+            <span class="wk-title">{{ l.title }}</span>
+            {% if l.summary %}<span class="wk-peek">{{ l.summary[:130] }}{% if l.summary|length > 130 %}…{% endif %}</span>{% endif %}
+          </span>
+          <span class="wk-meta">{% if l.assignments %}{{ l.assignments|length }} assignment{{ '' if l.assignments|length == 1 else 's' }} · {% endif %}{{ l.files|length }} file{{ '' if l.files|length == 1 else 's' }}{% if l.links %} · {{ l.links|length }} link{{ '' if l.links|length == 1 else 's' }}{% endif %}</span>
+          <span class="wk-go">OPEN →</span>
+        </a>
+        {% else %}
+        <details class="week">
+          <summary>
+            <span class="wk-num">✦</span>
+            <span class="wk-title">{{ l.title }}</span>
+            <span class="wk-meta">{% if l.assignments %}{{ l.assignments|length }} assignment{{ '' if l.assignments|length == 1 else 's' }} · {% endif %}{{ l.files|length }} file{{ '' if l.files|length == 1 else 's' }}{% if l.links %} · {{ l.links|length }} link{{ '' if l.links|length == 1 else 's' }}{% endif %}</span>
+          </summary>
+          {% for a in l.assignments %}
+          <a class="file slim" href="/paper/{{ a.id }}">
+            <div class="file-ic asg"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
+            <div class="file-main"><div class="file-name">{{ a.title }}</div>
+              <div class="file-meta"><span>Assignment</span>{% if a.due %}<span>Due {{ a.due }}</span>{% endif %}</div></div>
+            <span class="file-open write">WRITE →</span>
+          </a>
+          {% endfor %}
+          {% for f in l.files %}
+          <a class="file slim" href="/material/{{ f.id }}" target="_blank" rel="noopener">
+            <div class="file-ic"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg></div>
+            <div class="file-main"><div class="file-name">{{ f.name }}</div><div class="file-meta"><span>{{ f.kind or 'File' }}</span></div></div>
             <span class="file-open">OPEN →</span>
           </a>
           {% endfor %}
-        {% else %}
-          <div class="empty">
-            <svg viewBox="0 0 24 24"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg>
-            No materials downloaded yet.<br>Click <strong>Download materials</strong> to fetch this course's files.
-          </div>
+          {% for k in l.links %}
+          <a class="file slim lnk" href="{% if k.ingested %}/material/{{ k.id }}{% else %}{{ k.url }}{% endif %}" target="_blank" rel="noopener">
+            <div class="file-ic link"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
+            <div class="file-main"><div class="file-name">{{ k.name }}</div><div class="file-meta"><span>{% if k.ingested %}Reading · in your library{% else %}External link{% endif %}</span></div></div>
+            <span class="file-open">{% if k.ingested %}READ →{% else %}VISIT ↗{% endif %}</span>
+          </a>
+          {% endfor %}
+        </details>
         {% endif %}
+        {% endfor %}
       </div>
-    </section>
-
-    <section class="mcard" id="assignments-card">
-      <div class="mhead">
-        <div class="mtitle">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1A9E5C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-          Assignments <span class="n" id="asg-count"></span>
-        </div>
+      {% else %}
+      <div class="empty" id="weeks-empty">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+        This course hasn't been synced yet.<br>Click <strong>Sync course</strong> to pull its weeks — lessons, readings, links, and assignments.
       </div>
-      <div class="asg-hint">Open an assignment to draft a paper from its requirements — grounded in your course material, with real citations and in your own voice. It's a first draft you develop, not a finished submission.</div>
-      <div id="asg-body">
-        <div class="empty">Loading assignments…</div>
-      </div>
+      {% endif %}
     </section>
   </div>
 </div>
 
 <script>
+  // professor-summary read-more toggles
+  document.querySelectorAll('.wk-summary').forEach(el=>{
+    el.addEventListener('click',e=>{ if(e.target.closest('a'))return; el.classList.toggle('open'); });
+  });
   // course hero fallback monogram source
   (function(){var a=document.getElementById('hero-art');if(a)a.dataset.mono={{ (course.code or course.title or 'Course') | tojson }};})();
 (function () {
   const OFF = {{ offering_id | tojson }};
   const btn = document.getElementById('sync-materials');
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  function render(files) {
-    const body = document.getElementById('files-body');
-    document.getElementById('file-count').textContent = files.length ? '· ' + files.length : '';
-    if (!files.length) { body.innerHTML = '<div class="empty">No materials found for this course.</div>'; return; }
-    body.innerHTML = files.map(f => {
-      const pdf = f.content_type && f.content_type.indexOf('pdf') >= 0 ? ' pdf' : '';
-      const meta = [f.kind, f.size].filter(Boolean).map(esc).join('</span><span>');
-      return `<a class="file" href="/material/${encodeURIComponent(f.file_id)}" target="_blank" rel="noopener">`
-        + `<div class="file-ic${pdf}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M13 2v7h7"/></svg></div>`
-        + `<div class="file-main"><div class="file-name">${esc(f.name)}</div>`
-        + `<div class="file-meta">${meta ? '<span>' + meta + '</span>' : ''}</div></div>`
-        + `<span class="file-open">OPEN →</span></a>`;
-    }).join('');
-  }
+  const HAD = {{ 'true' if lessons else 'false' }};
   function poll(n) {
     fetch(`/api/populi/course/${encodeURIComponent(OFF)}/files`, { credentials: 'same-origin' })
       .then(r => r.json())
       .then(d => {
-        if ((d.files || []).length) { render(d.files); btn.disabled = false; btn.textContent = 'Re-sync materials'; }
-        else if (n > 0) { setTimeout(() => poll(n - 1), 3000); }
-        else { btn.disabled = false; btn.textContent = 'Download materials'; }
+        if ((d.files || []).length && n < 6) { location.reload(); }   // give lessons a beat, then re-render server-side
+        else if (n > 0) { setTimeout(() => poll(n - 1), 4000); }
+        else { location.reload(); }
       })
       .catch(() => { btn.disabled = false; btn.textContent = 'Retry'; });
   }
   btn.addEventListener('click', () => {
-    btn.disabled = true; btn.textContent = 'Downloading…';
+    btn.disabled = true; btn.textContent = 'Syncing…';
     fetch(`/api/populi/course/${encodeURIComponent(OFF)}/materials`, { method: 'POST', credentials: 'same-origin' })
       .then(r => r.json())
-      .then(() => setTimeout(() => poll(8), 4000))
+      .then(() => setTimeout(() => poll(9), 8000))
       .catch(() => { btn.disabled = false; btn.textContent = 'Retry'; });
   });
-})();
-
-// ── load the course's assignments (clickable → paper generator) ──
-(function(){
-  const OFF = {{ offering_id | tojson }};
-  const body=document.getElementById('asg-body');
-  const cnt=document.getElementById('asg-count');
-  const esc=(s)=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  fetch(`/api/populi/course/${encodeURIComponent(OFF)}/assignments`,{credentials:'same-origin'})
-    .then(r=>r.json()).then(d=>{
-      const a=d.assignments||[];
-      cnt.textContent=a.length?'· '+a.length:'';
-      if(!a.length){ body.innerHTML='<div class="empty">No assignments synced yet.<br>They\'ll appear here once assignments are pulled from Populi.</div>'; return; }
-      body.innerHTML=a.map(x=>{
-        const meta=[x.due?('Due '+x.due):'', x.points?(x.points+' pts'):'', x.status].filter(Boolean).map(esc).join('</span><span>');
-        return `<a class="file" href="/paper/${encodeURIComponent(x.id)}">`
-          +`<div class="file-ic asg"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>`
-          +`<div class="file-main"><div class="file-name">${esc(x.title)}</div>`
-          +`<div class="file-meta">${meta?'<span>'+meta+'</span>':''}</div></div>`
-          +`<span class="file-open write">WRITE PAPER →</span></a>`;
-      }).join('');
-    })
-    .catch(()=>{ body.innerHTML='<div class="empty">Could not load assignments.</div>'; });
 })();
 </script>
 </body>

@@ -241,6 +241,14 @@ async def populi_course_files(offering_id: str, request: Request):
     return {"offering_id": offering_id, "files": files, "count": len(files)}
 
 
+@router.get("/populi/course/{offering_id}/week/{lesson_id}/keypoints")
+async def week_keypoints(offering_id: str, lesson_id: str, request: Request):
+    """AI bullet summary of the professor's weekly prose (cached by hash)."""
+    email = _student_email(request)
+    from app.populi.lessons import lesson_key_points
+    return {"points": await lesson_key_points(email, offering_id, lesson_id)}
+
+
 @router.post("/populi/course/{offering_id}/materials")
 async def populi_sync_materials(offering_id: str, request: Request, background_tasks: BackgroundTasks):
     """Fire-and-forget: download this course's Files into GridFS + Falkor."""

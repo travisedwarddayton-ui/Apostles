@@ -243,6 +243,18 @@ async def generate_insights(student_email: str, file_id: str, refresh: bool = Fa
         {"email": student_email, "fid": file_id})
     texts = [t or "" for (t,) in rows.result_set]
     if not any(t.strip() for t in texts):
+        # Not embedded yet (fresh link readings, new files) — key points must
+        # not wait for the embed window: extract straight from the stored bytes.
+        try:
+            from app.populi.embed_materials import chunk_text, extract_text
+            from app.populi.materials import open_material
+            got = await open_material(student_email, file_id)
+            if got:
+                data, gname, ctype = got
+                texts = chunk_text(extract_text(data, gname or "", ctype or ""))
+        except Exception as e:
+            logger.warning("[doc key points] byte-extract fallback failed: %s", e)
+    if not any(t.strip() for t in texts):
         return []
     picks = (texts if len(texts) <= 10
              else [texts[round(i * (len(texts) - 1) / 9)] for i in range(10)])
@@ -255,7 +267,7 @@ async def generate_insights(student_email: str, file_id: str, refresh: bool = Fa
     pat_block, _ = await patristic_overlay(text[:1000], k=3)
     from app.qwen import chat_json, QwenError
     sys = ('/no_think Output ONLY {"points":[{"label":"...","question":"..."}]}. '
-           "Extract the 4-6 KEY POINTS of THIS document — the main claims or steps of its "
+           "Extract the 5 KEY POINTS of THIS document — the main claims or steps of its "
            "argument, in the order the paper makes them. label: the point itself as one short "
            "assertive sentence (6-12 words) in the paper's own terms — a claim, never a topic "
            '("X causes Y", not "About X"). question: what a student who taps that point wants '
@@ -275,7 +287,7 @@ async def generate_insights(student_email: str, file_id: str, refresh: bool = Fa
         logger.warning("[doc key points] model unavailable: %s", e)
         return []
     pts = [{"label": (x.get("label") or "").strip(), "question": (x.get("question") or "").strip()}
-           for x in (out.get("points") or []) if (x.get("question") or "").strip()][:6]
+           for x in (out.get("points") or []) if (x.get("question") or "").strip()][:5]
     if pts:
         try:
             graph.query(

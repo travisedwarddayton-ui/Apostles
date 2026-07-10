@@ -148,6 +148,62 @@ def _strip_running_headers(full: str) -> str:
     return "\n".join("" if is_boiler(l) else l for l in lines)
 
 
+async def work_key_points(graph_name: str, work_slug: str) -> list[dict]:
+    """5 clickable key points of a library work, in the same {label, question}
+    shape as coursework insights so material.html renders them unchanged.
+    Cached on the shared Work node (content-derived, no student data)."""
+    import hashlib
+    import json as _json
+    g = schema.graph(graph_name)
+    row = g.query(
+        "MATCH (w:Work {slug:$slug}) RETURN w.insights_json, w.insights_hash",
+        {"slug": work_slug}).result_set
+    chunks = _work_chunks(graph_name, work_slug)
+    if not chunks:
+        return []
+    # sample across the whole work (intros don't hold the argument)
+    texts = [c.get("text") or "" for c in chunks]
+    picks = (texts if len(texts) <= 10
+             else [texts[round(i * (len(texts) - 1) / 9)] for i in range(10)])
+    sample = ""
+    for t in picks:
+        if len(sample) >= 8000:
+            break
+        sample += ("\n\n" if sample else "") + t[:1200]
+    digest = hashlib.sha256(sample.encode()).hexdigest()[:16]
+    if row and row[0][0] and row[0][1] == digest:
+        try:
+            return _json.loads(row[0][0])
+        except Exception:
+            pass
+    from app.qwen import QwenError, chat_json
+    sys_p = ('/no_think Output ONLY {"points":[{"label":"...","question":"..."}]}. '
+             "Extract the 5 KEY POINTS of THIS work — its main claims or movements, "
+             "in the order it makes them. label: the point as one short assertive "
+             "sentence (6-12 words) in the work's own terms. question: what a reader "
+             "who taps that point wants opened up — where the work says it, the "
+             "reasoning given, and what follows; answerable from the work alone.")
+    try:
+        out = await chat_json([{"role": "system", "content": sys_p},
+                               {"role": "user", "content": f"WORK EXCERPTS:\n{sample}"}],
+                              max_tokens=800, temperature=0.3)
+        points = [{"label": str(x.get("label") or "").strip(),
+                   "question": str(x.get("question") or "").strip()}
+                  for x in (out.get("points") or [])
+                  if str(x.get("question") or "").strip()][:5]
+    except QwenError as e:
+        logger.warning("[library keypoints] model unavailable: %s", e)
+        return []
+    if points:
+        try:
+            g.query("MATCH (w:Work {slug:$slug}) "
+                    "SET w.insights_json = $j, w.insights_hash = $h",
+                    {"slug": work_slug, "j": _json.dumps(points), "h": digest})
+        except Exception:
+            pass
+    return points
+
+
 def read_work_html(graph_name: str, work_slug: str) -> str:
     """The work as clean, flowing reader HTML for the .docsheet pane: chunk
     overlap removed, recurring page headers/footers stripped, hard extraction

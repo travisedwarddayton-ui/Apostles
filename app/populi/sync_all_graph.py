@@ -118,9 +118,26 @@ async def _crawl_materials(state: SyncAllState, config) -> dict:
                 pass
             files = await page.evaluate(FILES_JS)
             stored = await persist_course_files(context, email, off, base, files or [])
-            materials[off] = {"files": files or [], "stored": stored}
-            logger.info("[populi sync-all] %s (%s): %d files, %d stored",
-                        c.get("code"), off, len(files or []), len(stored))
+            # Lessons (weeks): professor summaries + external links — core
+            # material the files page never lists (Travis, 2026-07-11).
+            from app.populi.lessons import (crawl_course_assignments, crawl_course_lessons,
+                                            persist_course_assignments, persist_course_lessons)
+            try:
+                lessons = await crawl_course_lessons(page, base, off)
+                lsummary = await persist_course_lessons(context, email, off, base, lessons)
+            except Exception as le:
+                logger.warning("[populi sync-all] lessons for %s failed: %s", off, le)
+                lsummary = {"error": str(le)[:120]}
+            try:
+                asgs = await crawl_course_assignments(page, base, off)
+                lsummary["assignment_reqs"] = persist_course_assignments(email, off, asgs)
+                from app.populi.lessons import classify_assignments
+                lsummary["assignment_kinds"] = await classify_assignments(email, off)
+            except Exception as ae:
+                logger.warning("[populi sync-all] assignments for %s failed: %s", off, ae)
+            materials[off] = {"files": files or [], "stored": stored, "lessons": lsummary}
+            logger.info("[populi sync-all] %s (%s): %d files, %d stored, lessons=%s",
+                        c.get("code"), off, len(files or []), len(stored), lsummary)
         except Exception as e:  # one bad course must not abort the rest
             logger.warning("[populi sync-all] course %s crawl failed: %s", off, e)
             materials[off] = {"files": [], "stored": [], "error": str(e)[:200]}
