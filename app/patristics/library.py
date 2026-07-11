@@ -90,12 +90,43 @@ def work_meta(graph_name: str, work_slug: str) -> dict | None:
             "source_url": src_url, "foreign": foreign}
 
 
+def _maybe_beta_to_uni(text: str) -> str:
+    r"""TLG Beta Code → Greek Unicode, display-time and self-validating.
+
+    Some harvested sources (Philo et al.) store Greek as Beta Code — ASCII
+    with diacritic markers (``sofi/a``, ``qeo/j``, ``a)lla\``) — which is
+    unreadable in the reader and untranslatable by the LLM. Detect by marker
+    density, convert, and keep the conversion only if the result is actually
+    Greek. Non-destructive: the stored corpus (ingest frozen) is untouched."""
+    import re
+    if not text:
+        return text
+    n = len(text)
+    greek = sum(1 for ch in text if "\u0370" <= ch <= "\u03ff" or "\u1f00" <= ch <= "\u1fff")
+    if greek > 0.02 * n:                      # already real Greek
+        return text
+    markers = len(re.findall(r"[a-z][)(/\\=|+]", text))
+    if markers < 0.02 * n:                    # not Beta-Code-dense
+        return text
+    try:
+        import betacode.conv
+        # Perseus-flavor Beta Code writes final sigma as "j"; the converter
+        # only knows "s" (auto-finalized), so normalize first. Safe here:
+        # this branch is already detected-Beta-Code, not English.
+        uni = betacode.conv.beta_to_uni(text.replace("j", "s"))
+    except Exception as e:
+        logger.warning("[library] betacode conversion failed: %s", e)
+        return text
+    g2 = sum(1 for ch in uni if "\u0370" <= ch <= "\u03ff" or "\u1f00" <= ch <= "\u1fff")
+    return uni if g2 > 0.3 * max(len(uni), 1) else text
+
+
 def _work_chunks(graph_name: str, work_slug: str) -> list[dict]:
     r = schema.graph(graph_name).query(
         "MATCH (w:Work {slug:$s})-[:HAS_CHUNK]->(k:PatristicChunk) "
         "RETURN coalesce(k.ordinal,0), coalesce(k.ref,''), coalesce(k.text,'') "
         "ORDER BY k.ordinal", {"s": work_slug})
-    return [{"ordinal": int(o or 0), "ref": ref, "text": txt}
+    return [{"ordinal": int(o or 0), "ref": ref, "text": _maybe_beta_to_uni(txt)}
             for (o, ref, txt) in (r.result_set or [])]
 
 

@@ -68,3 +68,5 @@ ruff==0.6.0
 langgraph==0.2.62
 langgraph-checkpoint-mongodb==0.1.0
 reportlab==4.2.5
+betacode==1.0
+pygtrie==2.5.0
