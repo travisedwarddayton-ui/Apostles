@@ -14,6 +14,10 @@ Shape (JSON on the node):
 from __future__ import annotations
 
 import json
+import re
+
+_ALLOWED_INLINE = re.compile(r"<[^>]*>")
+_BARE_OK = re.compile(r"</?(?:b|strong|i|em|u|br)\s*/?>", re.I)
 import logging
 from datetime import datetime, timezone
 
@@ -173,10 +177,17 @@ def save_segment_blocks(email: str, assignment_lms_id: str, idx: int, blocks: li
         txt = str(b.get("text") or "").strip()
         if not txt:
             continue
-        if b.get("type") == "heading":
-            clean.append({"type": "heading", "level": int(b.get("level", 2) or 2), "text": txt})
-        else:
-            clean.append({"type": "paragraph", "text": txt})
+        # rich canvas: keep the student's inline formatting, sanitized to a
+        # tiny allowlist (b/strong/i/em/u/br, bare tags only) — anything else,
+        # attributes included, is stripped so innerHTML round-trips safely
+        html = str(b.get("html") or "")
+        html = _ALLOWED_INLINE.sub(lambda m: m.group(0)
+                                   if _BARE_OK.fullmatch(m.group(0)) else "", html).strip()
+        row = {"type": "heading", "level": int(b.get("level", 2) or 2), "text": txt} \
+            if b.get("type") == "heading" else {"type": "paragraph", "text": txt}
+        if html and html != txt:
+            row["html"] = html
+        clean.append(row)
     seg = paper["segments"][idx]
     seg["blocks"] = clean
     seg["word_count"] = sum(len(b["text"].split()) for b in clean if b["type"] == "paragraph")

@@ -362,6 +362,78 @@ async def rewrite_span(aid: str, request: Request):
     return {"action": action, "span": span, "result": result}
 
 
+@router.post("/paper/{aid}/ask")
+async def ask_coach(aid: str, request: Request):
+    """Free-form Socratic chat for the studio's left rail: the student probes
+    the requirements, the section questions, or the sources. Answers are
+    COACHING ONLY — the system prompt forbids drafting paper prose, and the
+    Socratic invariant holds because the reply renders in the chat panel and
+    has no path into the writing canvas."""
+    email = _email(request)
+    asg = _assignment(email, aid)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    q = str(body.get("message") or "").strip()[:2000]
+    if not q:
+        raise HTTPException(400, "message required")
+    idx = body.get("section")
+    paper = store.load_paper(email, aid) or {}
+
+    crits = paper.get("criteria") or []
+    crit_txt = "\n".join(f"R{i+1}: {str(c.get('text') or '').strip()}"
+                          for i, c in enumerate(crits))
+    sec_txt = ""
+    segs = paper.get("segments") or []
+    outline = paper.get("outline") or []
+    if isinstance(idx, int) and 0 <= idx < len(segs):
+        seg = segs[idx]
+        brief = seg.get("brief") or {}
+        qs = brief.get("questions") or (outline[idx].get("questions")
+                                        if idx < len(outline) else []) or []
+        sec_txt = (f"THE SECTION THE STUDENT IS WRITING NOW — "
+                   f"section {idx+1}: {seg.get('title','')}\n"
+                   f"Purpose: {brief.get('purpose','')}\n"
+                   + "\n".join(f"- {x}" for x in qs))
+
+    from app.qwen import QwenError, chat
+    from app.patristics.context import patristic_overlay
+    pat_block, _p = await patristic_overlay(f"{q} {(asg or {}).get('title','')}"[:1200], k=3)
+    passages = retrieve_grounding(email, q, scope="all",
+                                  course_lms_id=(asg or {}).get("course_lms_id"), k=5)
+    course_ctx = context_block(passages)
+
+    sys = ("/no_think You are a Socratic writing coach beside a student who is writing "
+           "their own paper. Help them UNDERSTAND: what a requirement is really asking, "
+           "what a section question is driving at, where the sources speak to their "
+           "point. Quote requirements/questions/sources by their labels. You NEVER "
+           "write, draft, rephrase, or dictate any sentence of their paper — if asked "
+           "to, decline in one line and turn it back into a question they can answer. "
+           "Be concrete and brief (under 180 words). Never invent a source.")
+    user = [f"ASSIGNMENT: {(asg or {}).get('title','')}"]
+    if crit_txt:
+        user.append(f"REQUIREMENTS (the paper is graded on these):\n{crit_txt}")
+    if sec_txt:
+        user.append(sec_txt)
+    ctx = "\n\n".join(b for b in (course_ctx, pat_block) if b)
+    if ctx:
+        user.append(f"SOURCES you may point to (exact labels only):\n{ctx[:2800]}")
+    user.append(f"STUDENT'S QUESTION:\n{q}")
+
+    msgs = [{"role": "system", "content": sys}]
+    for h in (body.get("history") or [])[-6:]:
+        role, content = h.get("role"), h.get("content")
+        if role in ("user", "assistant") and content:
+            msgs.append({"role": role, "content": str(content)[:1500]})
+    msgs.append({"role": "user", "content": "\n\n".join(user)})
+    try:
+        out = await chat(msgs, max_tokens=600, temperature=0.4)
+    except QwenError as e:
+        raise HTTPException(503, f"coach model unavailable: {e}")
+    return {"answer": (out or "").strip()}
+
+
 @router.put("/paper/{aid}/segment/{idx}/blocks")
 async def save_segment_blocks(aid: str, idx: int, request: Request):
     """Persist student-edited prose for a section (after a right-click edit)."""
