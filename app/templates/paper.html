@@ -214,8 +214,8 @@
         <div class="rb-right">
           <span class="wc" id="wc"></span>
           <span class="savestate" id="savestate"></span>
-          <a class="btn btn-ghost" id="dl-docx" style="display:none" href="#">.docx</a>
-          <a class="btn btn-ghost" id="dl-pdf" style="display:none" href="#">PDF</a>
+          <a class="btn btn-ghost" id="dl-docx" href="#">⤓ .docx</a>
+          <a class="btn btn-ghost" id="dl-pdf" href="#">⤓ PDF</a>
         </div>
       </div>
       <div class="desk">
@@ -401,10 +401,10 @@ function renderBib(){
   $('bibwrap').style.display=out.length?'block':'none';
   $('bib').innerHTML=out.sort((a,b)=>a.localeCompare(b)).map(e=>'<div class="bibentry">'+esc(e)+'</div>').join('');
   const any=PAPER.segments.some(s=>s.blocks&&s.blocks.length);
-  $('dl-docx').style.display=any?'inline-flex':'none';
-  $('dl-pdf').style.display=any?'inline-flex':'none';
-  if(any){ $('dl-docx').href='/api/paper/'+encodeURIComponent(AID)+'/export.docx';
-           $('dl-pdf').href='/api/paper/'+encodeURIComponent(AID)+'/export.pdf'; }
+  $('dl-docx').style.opacity=any?'1':'.45';
+  $('dl-pdf').style.opacity=any?'1':'.45';
+  $('dl-docx').href=any?'/api/paper/'+encodeURIComponent(AID)+'/export.docx':'#';
+  $('dl-pdf').href=any?'/api/paper/'+encodeURIComponent(AID)+'/export.pdf':'#';
 }
 function updateWC(){
   let n=0; document.querySelectorAll('.sec-ed').forEach(ed=>{ n+=(ed.innerText||'').trim().split(/\s+/).filter(Boolean).length; });
@@ -569,6 +569,13 @@ async function ensureStarted(){
   }
   $('boot-status').classList.remove('on'); $('boot-status').innerHTML=''; return true;
 }
+['dl-docx','dl-pdf'].forEach(id=>$(id).addEventListener('click',e=>{
+  if($(id).getAttribute('href')==='#'){
+    e.preventDefault();
+    notice('Nothing to export yet — write a section on the canvas first. The export carries your own words only.');
+  }
+}));
+
 (async function boot(){
   $('coach-send').addEventListener('click',coachAsk);
   $('coach-q').addEventListener('keydown',e=>{ if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();coachAsk();} });
