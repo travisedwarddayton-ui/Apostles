@@ -34,6 +34,7 @@ from app.api.today import router as today_router
 from app.api.threads import router as threads_router
 from app.api.homework import router as homework_router
 from app.api.sync import router as sync_api_router
+from app.api.mastery import router as mastery_router
 from app.api.paper import router as paper_router
 from app.api.initiative import router as initiative_router
 from app.api.library import router as library_router
@@ -274,6 +275,7 @@ app.include_router(threads_router,  prefix="/api", tags=["threads"])
 app.include_router(homework_router, prefix="/api", tags=["homework"])
 app.include_router(sync_api_router, prefix="/api", tags=["sync"])
 app.include_router(paper_router, prefix="/api", tags=["paper"])
+app.include_router(mastery_router, prefix="/api", tags=["mastery"])
 app.include_router(initiative_router, prefix="/api", tags=["initiative"])
 app.include_router(library_router, prefix="/api", tags=["library"])
 app.include_router(quizlets_router, prefix="/api", tags=["quizlets"])
@@ -439,6 +441,22 @@ async def branding_logo(domain: str):
         return Response(status_code=404)
     return Response(content=data, media_type=doc.get("content_type") or "image/jpeg",
                     headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/mastery", response_class=HTMLResponse)
+async def mastery_page(request: Request):
+    """Mastery Map — the student's own trajectory, week by week."""
+    email = request.session.get("student_email")
+    if not email:
+        return RedirectResponse("/")
+    student = {"email": email, "name": email.split("@")[0],
+               "domain": email.split("@")[1] if "@" in email else "",
+               "school": "Apostles Student Accelerator"}
+    resp = templates.TemplateResponse(
+        "mastery.html", {"request": request, "student": student,
+                         "institution": branding_for_institution(student["domain"])})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.get("/assignments", response_class=HTMLResponse)
