@@ -512,7 +512,30 @@ def _kind_fallback(title: str, req: str) -> str:
 
 _CHROME_LINE = re.compile(
     r"^(?:\d+px|\d+\s*WORDS?|Save|Submit|Post|Comment|Comments|File|Video|Audio|"
-    r"Photo|Grade|Essay|Discussion|Test|\||\d+ points?)$", re.I)
+    r"Photo|Grade|Grade-only|Essay|Discussion|Test|\||\d+ points?|"
+    r"\d+\s*/\s*\d+ points?|There are no comments about this assignment)$", re.I)
+
+
+def _fold(t: str) -> str:
+    """Normalization for verbatim comparison: curly quotes/dashes folded,
+    whitespace collapsed, case dropped."""
+    t = (t.replace("\u2019", "'").replace("\u2018", "'")
+          .replace("\u201c", '"').replace("\u201d", '"')
+          .replace("\u2013", "-").replace("\u2014", "-").replace("\u2026", "..."))
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def _is_verbatim(clean: str, raw: str) -> bool:
+    """Every sentence/line fragment of `clean` must appear literally in `raw`.
+    This is the fail-closed gate that makes hallucinated requirements
+    structurally impossible: output ⊆ input, or the output is discarded."""
+    nraw = _fold(raw)
+    for line in clean.splitlines():
+        for frag in re.split(r"(?<=[.!?])\s+", line):
+            f = _fold(frag)
+            if len(f) > 3 and f not in nraw:
+                return False
+    return True
 
 
 def _strip_chrome(raw: str) -> str:
@@ -548,7 +571,7 @@ async def distill_requirements(email: str, offering_id: str) -> int:
     for aid, title, desc, dhash in rows:
         if not (desc or "").strip():
             continue
-        digest = hashlib.sha256(desc.encode()).hexdigest()[:16]
+        digest = hashlib.sha256(b"v2|" + desc.encode()).hexdigest()[:16]
         if dhash == digest:
             continue
         clean = ""
@@ -567,6 +590,12 @@ async def distill_requirements(email: str, offering_id: str) -> int:
             clean = str((out or {}).get("instruction") or "").strip()
         except QwenError:
             pass
+        if clean and not _is_verbatim(clean, desc):
+            # the model added words that are not in the capture — a
+            # fabricated requirement is worse than a raw one. Discard.
+            logger.warning("[populi distill] %s: model output failed the "
+                           "verbatim gate — falling back to chrome-strip", aid)
+            clean = ""
         if not clean:
             clean = _strip_chrome(desc)
         graph.query(
