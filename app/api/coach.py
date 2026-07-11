@@ -570,11 +570,18 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
         "no preamble, no code fences."
     )
 
+    try:
+        from app.grounding.performance import performance_block
+        PERF = await performance_block(email)
+    except Exception:
+        PERF = ""
+
     def _build_messages(extra: str = "") -> list[dict]:
         user_payload = (
             f"Concept: {concept['name']}\n\n"
             f"Retrieved context:\n---\n{context_blocks}\n---\n"
-            f"{_agency_block(email)}\n"
+            f"{_agency_block(email)}"
+            f"{PERF}\n"
             f"Student question: {question}\n"
             f"{extra}\n"
             f"Respond with ONLY a JSON object: {{\"answer\": \"...\"}}"
@@ -595,7 +602,7 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
 
     # ── Generate → faithfulness gate (N9) → one stricter retry → downgrade ────
     answer = await _generate()
-    verdict = await judge_faithfulness(answer, context_blocks)
+    verdict = await judge_faithfulness(answer, context_blocks + "\n" + PERF)
 
     if verdict["verdict"] == "unfaithful":
         drop = "; ".join(verdict["unsupported"]) or "any claim not directly supported by the context"
@@ -604,7 +611,7 @@ async def concept_chat(name: str, body: _ConceptChatBody, request: Request):
             f"({drop}). Rewrite grounding EVERY claim strictly in the context; "
             f"drop or explicitly flag anything you cannot support."
         )
-        verdict = await judge_faithfulness(answer, context_blocks)
+        verdict = await judge_faithfulness(answer, context_blocks + "\n" + PERF)
 
     if verdict["verdict"] == "unfaithful":
         # Downgrade, never commit unsupported prose. Hand back what we *can*

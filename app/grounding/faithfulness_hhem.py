@@ -51,6 +51,38 @@ async def _ensure():
     return _MODEL
 
 
+# HHEM-2.1's effective premise window is 512 tokens (~2000 chars). Feeding a
+# 15k-char context truncates to garbage and scores ~0.03 for ANSWERS THAT ARE
+# FAITHFUL — every long coach answer was being downgraded. Correct usage is
+# pairwise: split the context into windows and the answer into sentences; a
+# sentence is supported if ANY window entails it; the answer's score is the
+# mean of its sentences' best scores.
+_WIN = 1800          # chars per premise window (≈450 tokens, safe margin)
+_OVERLAP = 300
+
+
+def _windows(context: str) -> list[str]:
+    out, i = [], 0
+    while i < len(context):
+        out.append(context[i:i + _WIN])
+        i += _WIN - _OVERLAP
+    return out[:24]   # cost ceiling: 24 windows × sentences
+
+
+def _score_windowed(model, context: str, answer: str) -> float:
+    import re as _re
+    wins = _windows(context)
+    sents = [x.strip() for x in _re.split(r"(?<=[.!?])\s+", answer) if len(x.strip()) > 25]
+    if not wins or not sents:
+        return _score_sync(model, context, answer)
+    per_sent = []
+    for sent in sents[:16]:
+        pairs = [(w, sent) for w in wins]
+        scores = model.predict(pairs)
+        per_sent.append(float(max(scores)))
+    return float(sum(per_sent) / len(per_sent))
+
+
 def _score_sync(model, context: str, answer: str) -> float:
     import torch
     with torch.no_grad():
@@ -71,7 +103,7 @@ async def score_faithfulness(context: str, answer: str) -> float | None:
     if model is None:
         return None
     try:
-        return await asyncio.to_thread(_score_sync, model, context[:8000], answer[:4000])
+        return await asyncio.to_thread(_score_windowed, model, context[:24000], answer[:4000])
     except Exception as e:
         logger.warning("[hhem] scoring failed (fail-open): %s", e)
         return None

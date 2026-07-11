@@ -63,6 +63,7 @@ class CoachState(TypedDict, total=False):
     context_blocks: str
     citations: list[dict]
     agency: str
+    performance: str
     # generation / gate
     retried: bool
     retry_extra: str
@@ -123,10 +124,23 @@ async def resolve_sources(state: CoachState) -> dict:
 
 
 def _score_lexical(question: str, chunks: list[dict], top_k: int) -> list[dict]:
-    terms = re.findall(r"[a-z]{3,}", question.lower())
+    """TF-IDF-weighted keyword scoring. Raw counts let ubiquitous words
+    ('scripture', 'prophet') drown the rare terms that actually identify the
+    right document ('Ishmaelites' in 2 of 5000 chunks) — rarity IS the
+    signal in a theological corpus where every text mentions God."""
+    import math
+    terms = list(dict.fromkeys(re.findall(r"[a-z]{3,}", question.lower())))
+    if not terms or not chunks:
+        return chunks[:top_k]
+    lows = [(c.get("text") or "").lower() for c in chunks]
+    n = len(lows)
+    idf = {}
+    for t in terms:
+        df = sum(1 for lt in lows if t in lt)
+        idf[t] = math.log((n + 1) / (df + 1)) + 1.0
     scored = [{**dict(c),
-               "score": float(sum((c.get("text") or "").lower().count(t) for t in terms))}
-              for c in chunks]
+               "score": float(sum(lt.count(t) * idf[t] for t in terms))}
+              for c, lt in zip(chunks, lows)]
     scored.sort(key=lambda x: x["score"], reverse=True)
     top = [t for t in scored[:top_k] if t["score"] > 0] or scored[:top_k]
     return top
@@ -176,6 +190,7 @@ async def retrieve(state: CoachState) -> dict:
                 passages = []
             if not passages:
                 continue
+            tlabel = tradition_label(s.get("tradition"))
             if s.get("role") == "context":
                 header = (f"[CONTEXT SHELF: {s.get('label') or s['key']}] historical/background "
                           f"material the student deliberately opened — it may INFORM the answer "
@@ -183,7 +198,6 @@ async def retrieve(state: CoachState) -> dict:
                           f"is NOT a tradition's voice; never present it as one. Cite with the "
                           f"exact label shown; never invent a source:")
             else:
-                tlabel = tradition_label(s.get("tradition"))
                 header = (f"[TRADITION: {s.get('tradition') or s['key']} — {tlabel}] "
                           f"shared reference passages (cite any you use with the exact label "
                           f"shown; NEVER invent a source, work, or quotation):")
@@ -221,7 +235,12 @@ async def assemble(state: CoachState) -> dict:
         agency = _agency_block(state["email"])
     except Exception:
         agency = ""
-    return {"agency": agency}
+    try:
+        from app.grounding.performance import performance_block
+        performance = await performance_block(state["email"])
+    except Exception:
+        performance = ""
+    return {"agency": agency, "performance": performance}
 
 
 def route_after_assemble(state: CoachState) -> str:
@@ -252,9 +271,13 @@ _QUOTE_RULE = (
 
 def _base_system() -> str:
     return (
-        "You are a study coach for a college theology student.  Ground your answer "
-        "ONLY in the retrieved context below.  Be pedagogical: explain the idea, then "
-        "a concrete example.  " + _QUOTE_RULE + "\n\n"
+        "You are a study COACH for a college theology student — your job is to "
+        "maximise the trajectory of their learning, not just answer. Ground every "
+        "factual claim ONLY in the retrieved context below. Be pedagogical: explain "
+        "the idea, then a concrete example. If a PERFORMANCE SNAPSHOT is provided "
+        "and the question genuinely touches a demonstrated weak spot, say so and "
+        "steer their next step; if it doesn't relate, don't force it.  "
+        + _QUOTE_RULE + "\n\n"
     )
 
 
@@ -290,7 +313,8 @@ def _messages(state: CoachState, extra: str = "") -> list[dict]:
     ask = ('Respond with ONLY: {"sections":[{"tradition":"...","body":"..."}],"synthesis":"..."}'
            if structured else 'Respond with ONLY a JSON object: {"answer": "..."}')
     payload = (f"Retrieved context:\n---\n{state['context_blocks']}\n---\n"
-               f"{state.get('agency') or ''}\n"
+               f"{state.get('agency') or ''}"
+               f"{state.get('performance') or ''}\n"
                f"Student question: {state['question']}\n{extra}\n{ask}")
     msgs = [{"role": "system", "content": _system_prompt(state)}]
     for h in (state.get("history") or [])[-6:]:
@@ -350,7 +374,7 @@ async def generate(state: CoachState) -> dict:
 
 
 async def judge(state: CoachState) -> dict:
-    verdict = await judge_faithfulness(state.get("answer", ""), state["context_blocks"])
+    verdict = await judge_faithfulness(state.get("answer", ""), state["context_blocks"] + "\n" + (state.get("performance") or ""))
     # Cheap independent faithfulness gate (HHEM-2.1-open, 110M, CPU). Additive and
     # fail-open: it can only make the gate STRICTER — flipping an LLM-passed answer
     # to "unfaithful" when its consistency with the retrieved context is clearly low

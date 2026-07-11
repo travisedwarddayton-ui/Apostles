@@ -378,6 +378,7 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
             UNWIND $chunks AS ch
             MERGE (r)-[:HAS_CHUNK]->(k:LMSChunk {lms_id: ch.cid})
             SET k.idx = ch.idx, k.text = ch.text, k.resource_id = $fid,
+                k.student_email = $email,
                 k.embedding = vecf32(ch.vec), k.dim = $dim, k.model = $model
             """,
             {"email": email, "fid": fid, "chunks": payload, "dim": EMBED_DIM, "model": EMBED_MODEL},
