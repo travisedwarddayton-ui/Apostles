@@ -412,7 +412,33 @@ async def load_schedule(state: TodayState) -> dict:
                 """,
                 {"iso": iso, "horizon": horizon_iso},
             )
-            for row in up_asg.result_set:
+            rows = up_asg.result_set
+            if not rows:
+                # nothing due inside the horizon (self-paced courses often
+                # have one end-of-term deadline) — show the NEXT deadlines
+                # instead of an empty panel, round-robining across courses
+                # so one course's stack doesn't fill every slot
+                rows = graph.query(
+                    """
+                    MATCH (c:LMSCourse)-[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+                    WHERE a.due_date > $iso
+                    RETURN a.title, c.code, a.due_date
+                    ORDER BY a.due_date ASC, c.code ASC LIMIT 24
+                    """, {"iso": iso}).result_set
+                by_course: dict = {}
+                for r in rows:
+                    by_course.setdefault(r[1], []).append(r)
+                mixed, queues = [], list(by_course.values())
+                while queues and len(mixed) < 6:
+                    for q in list(queues):
+                        if q:
+                            mixed.append(q.pop(0))
+                        if not q:
+                            queues.remove(q)
+                        if len(mixed) >= 6:
+                            break
+                rows = mixed
+            for row in rows:
                 atitle, code, due = row
                 d = str(due) or ""
                 upcoming_rows.append({

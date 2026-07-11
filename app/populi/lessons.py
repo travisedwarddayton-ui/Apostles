@@ -462,6 +462,23 @@ async def crawl_course_assignments(page, base: str, offering_id: str) -> list[di
     return out
 
 
+def _populi_dt_to_iso(text: str) -> str:
+    """'Aug 21, 2026 11:59pm' → '2026-08-21T23:59:00'. For availability
+    windows ('Jun 12, ... to Aug 21, ...') the END is the deadline. Returns
+    '' when unparseable — never guesses."""
+    t = (text or "").strip()
+    if not t or t == "--":
+        return ""
+    if " to " in t:
+        t = t.rsplit(" to ", 1)[-1].strip()
+    for fmt in ("%b %d, %Y %I:%M%p", "%b %d, %Y", "%m/%d/%Y %I:%M%p", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(t, fmt).isoformat()
+        except ValueError:
+            continue
+    return ""
+
+
 def persist_course_assignments(email: str, offering_id: str, assignments: list[dict]) -> int:
     """Write the crawled requirements as the assignment's authoritative
     description. MERGE so an assignment the API sync hasn't seen yet still
@@ -482,6 +499,7 @@ def persist_course_assignments(email: str, offering_id: str, assignments: list[d
             MERGE (c)-[:HAS_ASSIGNMENT]->(x:LMSAssignment {lms_id:$aid})
             SET x.title = coalesce(x.title, $title), x.student_email = $email,
                 x.description = $req, x.requirements_source = 'populi-assignments-index',
+                x.due_date = CASE WHEN $due_iso <> '' THEN $due_iso ELSE x.due_date END,
                 x.populi_type = CASE WHEN $ptype <> '' THEN $ptype ELSE x.populi_type END,
                 x.points = CASE WHEN $points <> '' THEN $points ELSE x.points END,
                 x.due_window = CASE WHEN $window <> '' THEN $window ELSE x.due_window END,
@@ -490,6 +508,8 @@ def persist_course_assignments(email: str, offering_id: str, assignments: list[d
             """,
             {"email": email, "off": offering_id, "aid": a["id"],
              "title": a["title"], "req": a["requirements"],
+             "due_iso": (_populi_dt_to_iso(a.get("due") or "")
+                         or _populi_dt_to_iso(a.get("window") or "")),
              "ptype": a.get("type") or "", "points": a.get("points") or "",
              "window": a.get("window") or "", "weight": a.get("weight") or "",
              "now": now})
