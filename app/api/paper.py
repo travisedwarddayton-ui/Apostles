@@ -353,14 +353,29 @@ async def rewrite_span(aid: str, request: Request):
     elif src_block:
         user.append(f"\nReference context you may draw on if genuinely relevant (cite with its exact label if used):\n{src_block[:1400]}")
     user.append("\nReturn your coaching text now.")
+    sys += (' Return ONLY JSON: {"answer": "<your coaching, with the FORMAT above>", '
+            '"concepts": ["2-4 key concept phrases, each an EXACT substring of answer"]}.')
+    from app.qwen import chat_json
+    result, concepts = "", []
     try:
-        out = await chat([{"role": "system", "content": sys},
-                          {"role": "user", "content": "\n".join(user)}],
-                         max_tokens=520, temperature=0.4)
-    except QwenError as e:
-        raise HTTPException(503, f"editor model unavailable: {e}")
-    result = (out or "").strip().strip('"').strip()
-    return {"action": action, "span": span, "result": result}
+        out = await chat_json([{"role": "system", "content": sys},
+                               {"role": "user", "content": "\n".join(user)}],
+                              max_tokens=620, temperature=0.4)
+        if isinstance(out, dict):
+            result = str(out.get("answer") or "").strip()
+            concepts = [str(c).strip() for c in (out.get("concepts") or [])
+                        if str(c).strip()][:4]
+    except QwenError:
+        pass
+    if not result:
+        try:
+            out = await chat([{"role": "system", "content": sys},
+                              {"role": "user", "content": "\n".join(user)}],
+                             max_tokens=520, temperature=0.4)
+            result = (out or "").strip().strip('"').strip()
+        except QwenError as e:
+            raise HTTPException(503, f"editor model unavailable: {e}")
+    return {"action": action, "span": span, "result": result, "concepts": concepts}
 
 
 @router.post("/paper/{aid}/ask")
@@ -423,17 +438,30 @@ async def ask_coach(aid: str, request: Request):
         user.append(f"SOURCES you may point to (exact labels only):\n{ctx[:2800]}")
     user.append(f"STUDENT'S QUESTION:\n{q}")
 
+    sys += (' Return ONLY JSON: {"answer": "<your coaching, with the FORMAT above>", '
+            '"concepts": ["2-5 key concept phrases, each an EXACT substring of answer"]}.')
     msgs = [{"role": "system", "content": sys}]
     for h in (body.get("history") or [])[-6:]:
         role, content = h.get("role"), h.get("content")
         if role in ("user", "assistant") and content:
             msgs.append({"role": role, "content": str(content)[:1500]})
     msgs.append({"role": "user", "content": "\n\n".join(user)})
+    from app.qwen import chat_json
+    answer, concepts = "", []
     try:
-        out = await chat(msgs, max_tokens=600, temperature=0.4)
-    except QwenError as e:
-        raise HTTPException(503, f"coach model unavailable: {e}")
-    return {"answer": (out or "").strip()}
+        out = await chat_json(msgs, max_tokens=700, temperature=0.4)
+        if isinstance(out, dict):
+            answer = str(out.get("answer") or "").strip()
+            concepts = [str(c).strip() for c in (out.get("concepts") or [])
+                        if str(c).strip()][:5]
+    except QwenError:
+        pass
+    if not answer:
+        try:
+            answer = (await chat(msgs, max_tokens=600, temperature=0.4) or "").strip()
+        except QwenError as e:
+            raise HTTPException(503, f"coach model unavailable: {e}")
+    return {"answer": answer, "concepts": concepts}
 
 
 @router.put("/paper/{aid}/segment/{idx}/blocks")

@@ -78,6 +78,8 @@
   .msg.ai ul,.msg.ai ol{margin:5px 0 5px 17px;padding:0}
   .msg.ai li{margin:3px 0}
   .msg.ai .rn{font-size:10px;font-weight:700;color:#3B29FF;background:#fff;border:1px solid #D9D4FF;border-radius:5px;padding:0 5px;white-space:nowrap}
+  .c-legend{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;padding-bottom:6px;border-bottom:1px dashed #DDD6FF}
+  .c-legend .concept{font-size:10.5px}
   .concept{padding:0 5px;border-radius:5px;font-weight:600;white-space:nowrap}
   .c0{background:#E4E0FF;color:#3323C9}
   .c1{background:#DCF3E6;color:#116A3E}
@@ -487,8 +489,16 @@ async function approveSegment(idx){
 // [[concept]] tags, R-numbers, "-" bullets. Render it — same concept, same
 // color, every time (hash → palette), so ideas separate visually.
 function conceptHue(str){ let h=0; for(const c of str) h=(h*31+c.charCodeAt(0))>>>0; return h%6; }
-function mdCoach(t){
+function reEsc(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+function mdCoach(t, concepts){
   let x=esc(t);
+  // explicit concept list from the coach: color EVERY occurrence — same
+  // concept, same color, across the whole conversation
+  (concepts||[]).slice().sort((a,b)=>b.length-a.length).forEach(c=>{
+    const cc=esc(c.trim()); if(cc.length<3) return;
+    x=x.replace(new RegExp('(?<!>)'+reEsc(cc)+'(?![^<]*</span>)','gi'),
+      m=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+m+'</span>');
+  });
   x=x.replace(/\[\[([^\]\n]{1,60})\]\]/g,(m,c)=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+c.trim()+'</span>');
   x=x.replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
   x=x.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/gm,'$1<i>$2</i>');
@@ -503,10 +513,16 @@ function mdCoach(t){
   }
   close(); return out.join('');
 }
-function coachSay(role, text){
+function coachSay(role, text, concepts){
   const log=$('coach-log');
   const d=document.createElement('div'); d.className='msg '+(role==='me'?'me':'ai');
-  if(role==='me') d.textContent=text; else d.innerHTML=mdCoach(text);
+  if(role==='me'){ d.textContent=text; }
+  else{
+    let h='';
+    if(concepts&&concepts.length)
+      h+='<div class="c-legend">'+concepts.map(c=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+esc(c)+'</span>').join('')+'</div>';
+    d.innerHTML=h+mdCoach(text, concepts);
+  }
   log.appendChild(d); log.scrollTop=log.scrollHeight;
 }
 async function coachAsk(){
@@ -524,7 +540,7 @@ async function coachAsk(){
     w.remove();
     if(!r.ok){ coachSay('ai','The coach is unavailable right now ('+r.status+'). Try again in a moment.'); return; }
     const d=await r.json(); const a=(d.answer||'').trim();
-    coachSay('ai',a); CHAT.push({role:'assistant',content:a});
+    coachSay('ai',a,d.concepts||[]); CHAT.push({role:'assistant',content:a});
   }catch(e){ w.remove(); coachSay('ai','The coach hit an error. Please try again.'); }
 }
 
@@ -583,7 +599,7 @@ ctx.querySelectorAll('button').forEach(btn=>btn.addEventListener('click',async e
       body:JSON.stringify({action:btn.dataset.a, span:t.span, paragraph:t.paragraph})});
     w.remove();
     if(!r.ok){ coachSay('ai','Could not get coaching ('+r.status+').'); return; }
-    const d=await r.json(); coachSay('ai',(d.result||'').trim());
+    const d=await r.json(); coachSay('ai',(d.result||'').trim(),d.concepts||[]);
   }catch(err){ w.remove(); coachSay('ai','Coaching failed. Please try again.'); }
 }));
 
