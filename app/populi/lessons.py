@@ -78,6 +78,24 @@ LESSON_SECTIONS_JS = r"""
 """
 
 
+async def _stable_eval(page, js: str, *, settle_ms: int = 700,
+                       timeout_ms: int = 9000) -> list:
+    """Evaluate a list-extractor until its length is stable across two polls.
+    Populi renders index rows asynchronously AFTER navigation completes — a
+    single evaluate races the render and silently under-captures (DT I: 1 of
+    7 lessons). Generic fix: poll until the count stops growing."""
+    import asyncio as _aio
+    prev, out, waited = -1, [], 0
+    while waited <= timeout_ms:
+        out = await page.evaluate(js) or []
+        if len(out) == prev and out:
+            return out
+        prev = len(out)
+        await _aio.sleep(settle_ms / 1000)
+        waited += settle_ms
+    return out
+
+
 def _html_to_text(body: bytes) -> str:
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(body, "html.parser")
@@ -93,10 +111,13 @@ async def crawl_course_lessons(page, base: str, offering_id: str) -> list[dict]:
     await page.goto(f"{base}/router/courseofferings/{offering_id}/lessons/index",
                     wait_until="domcontentloaded", timeout=30000)
     try:
-        await page.wait_for_selector('a[href*="/lessons/"]', timeout=10000)
+        # row anchors specifically — the sidebar 'Lessons' nav link also
+        # matches a bare /lessons/ selector and satisfies the wait before
+        # the rows have rendered (the DT I 1-of-7 bug)
+        await page.wait_for_selector('a[href*="/lessons/"][href*="/show"]', timeout=12000)
     except Exception:
         return []
-    lessons = await page.evaluate(LESSONS_INDEX_JS) or []
+    lessons = await _stable_eval(page, LESSONS_INDEX_JS)
     out = []
     for pos, les in enumerate(lessons):
         lid = les["id"]
@@ -113,7 +134,12 @@ async def crawl_course_lessons(page, base: str, offering_id: str) -> list[dict]:
                 pass
             secs = await page.evaluate(LESSON_SECTIONS_JS) or []
         except Exception as e:
+            # store the shell rather than silently dropping the lesson — the
+            # gap report then shows it as prose-less instead of nonexistent
             logger.warning("[populi lessons] lesson %s failed: %s", lid, e)
+            out.append({"id": lid, "title": les["title"], "position": pos,
+                        "summary_inline": [], "content_srcs": [],
+                        "links": [], "file_ids": []})
             continue
         summary_parts, content_srcs, links, file_ids = [], [], [], []
         # content frames are only visible on page.frames (no src attribute)
@@ -366,10 +392,10 @@ async def crawl_course_assignments(page, base: str, offering_id: str) -> list[di
     await page.goto(f"{base}/router/courseofferings/{offering_id}/assignments/index",
                     wait_until="domcontentloaded", timeout=30000)
     try:
-        await page.wait_for_selector('a[href*="/assignments/"]', timeout=10000)
+        await page.wait_for_selector('a[href*="/assignments/"][href*="/show"]', timeout=12000)
     except Exception:
         return []
-    rows = await page.evaluate(ASSIGNMENTS_INDEX_JS) or []
+    rows = await _stable_eval(page, ASSIGNMENTS_INDEX_JS)
     out = []
     for a in rows:
         aid = a["id"]
