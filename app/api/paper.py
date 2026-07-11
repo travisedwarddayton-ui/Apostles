@@ -47,7 +47,7 @@ def _assignment(email: str, aid: str) -> dict | None:
         """
         MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse)
               -[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid})
-        RETURN a.title, coalesce(a.description,''), c.lms_id, c.code
+        RETURN a.title, coalesce(coalesce(a.description_clean, a.description),''), c.lms_id, c.code
         """, {"e": email, "aid": aid})
     if not r.result_set:
         return None

@@ -145,7 +145,8 @@ async def heal_gaps(email: str) -> dict:
     - rebuild missing classification + assignment→lesson maps (cached calls).
     Embeds stay honest: they wait for an embed window (fail-closed rule)."""
     import httpx
-    from app.populi.lessons import classify_assignments, map_assignments_to_lessons
+    from app.populi.lessons import (classify_assignments, distill_requirements,
+                                    map_assignments_to_lessons)
     graph = get_student_graph(email)
     bucket = AsyncIOMotorGridFSBucket(get_db(), bucket_name="populi_materials")
     now = datetime.now(timezone.utc).isoformat()
@@ -209,6 +210,7 @@ async def heal_gaps(email: str) -> dict:
     for g in course_gaps(email):
         if g["gaps"].get("assignments_unclassified"):
             healed["classified"] += await classify_assignments(email, g["offering_id"])
+            healed["distilled"] = healed.get("distilled", 0) + await distill_requirements(email, g["offering_id"])
         if g["gaps"].get("assignment_map_missing"):
             if await map_assignments_to_lessons(email, g["offering_id"]):
                 healed["maps_refreshed"] += 1

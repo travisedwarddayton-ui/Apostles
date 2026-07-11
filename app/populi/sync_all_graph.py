@@ -131,8 +131,10 @@ async def _crawl_materials(state: SyncAllState, config) -> dict:
             try:
                 asgs = await crawl_course_assignments(page, base, off)
                 lsummary["assignment_reqs"] = persist_course_assignments(email, off, asgs)
-                from app.populi.lessons import classify_assignments, map_assignments_to_lessons
+                from app.populi.lessons import (classify_assignments, distill_requirements,
+                                                map_assignments_to_lessons)
                 lsummary["assignment_kinds"] = await classify_assignments(email, off)
+                lsummary["requirements_distilled"] = await distill_requirements(email, off)
                 lsummary["assignment_map"] = len(await map_assignments_to_lessons(email, off))
             except Exception as ae:
                 logger.warning("[populi sync-all] assignments for %s failed: %s", off, ae)

@@ -510,6 +510,73 @@ def _kind_fallback(title: str, req: str) -> str:
     return "other"
 
 
+_CHROME_LINE = re.compile(
+    r"^(?:\d+px|\d+\s*WORDS?|Save|Submit|Post|Comment|Comments|File|Video|Audio|"
+    r"Photo|Grade|Essay|Discussion|Test|\||\d+ points?)$", re.I)
+
+
+def _strip_chrome(raw: str) -> str:
+    """Deterministic fallback: drop the obvious Populi submission-UI lines
+    (word counters, Save/Submit, comment widgets) from a /show capture."""
+    keep = []
+    for ln in (raw or "").splitlines():
+        t = ln.strip()
+        if not t or _CHROME_LINE.match(t):
+            continue
+        if t.startswith("Your grade for this assignment"):
+            continue
+        keep.append(t)
+    return "\n".join(keep).strip()
+
+
+async def distill_requirements(email: str, offering_id: str) -> int:
+    """The assignments /show capture includes Populi's own submission UI
+    (font sizes, word counters, Save/Submit, comment tools). Distill the
+    instructor's actual instruction into a.description_clean — VERBATIM
+    sentences only, model never paraphrases; cached by description hash.
+    a.description stays raw: the master record is never rewritten."""
+    from app.qwen import QwenError, chat_json
+    graph = get_student_graph(email)
+    rows = graph.query(
+        """
+        MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})
+              -[:HAS_ASSIGNMENT]->(a:LMSAssignment)
+        RETURN a.lms_id, coalesce(a.title,''), coalesce(a.description,''),
+               a.desc_clean_hash
+        """, {"e": email, "off": offering_id}).result_set
+    n = 0
+    for aid, title, desc, dhash in rows:
+        if not (desc or "").strip():
+            continue
+        digest = hashlib.sha256(desc.encode()).hexdigest()[:16]
+        if dhash == digest:
+            continue
+        clean = ""
+        try:
+            out = await chat_json(
+                [{"role": "system", "content":
+                    '/no_think Output ONLY {"instruction":"..."}. The user pastes a '
+                    "raw scrape of an LMS assignment page. Extract the instructor's "
+                    "instruction text — every sentence that tells the student what to "
+                    "do, requirements, word counts, topics, due details — COPIED "
+                    "VERBATIM, in order. Drop interface chrome: buttons (Save/Submit/"
+                    "Post), grade widgets, comment/file/video tools, font sizes, word "
+                    "counters, type labels. Never paraphrase, never add words."},
+                 {"role": "user", "content": f"Title: {title}\n\n{desc[:4000]}"}],
+                max_tokens=900, temperature=0.0)
+            clean = str((out or {}).get("instruction") or "").strip()
+        except QwenError:
+            pass
+        if not clean:
+            clean = _strip_chrome(desc)
+        graph.query(
+            "MATCH (a:LMSAssignment {lms_id:$aid}) "
+            "SET a.description_clean = $c, a.desc_clean_hash = $h",
+            {"aid": aid, "c": clean, "h": digest})
+        n += 1
+    return n
+
+
 async def classify_assignments(email: str, offering_id: str) -> int:
     """Type each assignment (essay | discussion | other) so the UI only offers
     the Socratic paper builder where a paper is actually asked for (Travis,
@@ -591,7 +658,8 @@ def build_course_weeks(email: str, offering_id: str) -> list[dict]:
         MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})
               -[:HAS_ASSIGNMENT]->(a:LMSAssignment)
         RETURN a.lms_id, a.title, a.due_date, coalesce(a.points,''),
-               coalesce(a.deliverable_kind,''), coalesce(a.description,''),
+               coalesce(a.deliverable_kind,''),
+               coalesce(coalesce(a.description_clean, a.description),''),
                coalesce(a.due_window,''), coalesce(a.weight_pct,'')
         ORDER BY coalesce(a.due_date,'9999') ASC, a.title ASC
         """, {"email": email, "off": offering_id})

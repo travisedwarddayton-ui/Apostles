@@ -87,7 +87,8 @@ async def load_requirements_node(state: MoldState) -> dict:
     asg = first_dict(graph.query(
         """
         MATCH (a:LMSAssignment {student_email: $e, lms_id: $lid})
-        RETURN a.title AS title, a.description AS description,
+        RETURN a.title AS title,
+               coalesce(a.description_clean, a.description) AS description,
                a.body_plain AS body_plain, a.summary AS summary,
                a.points AS points, a.due_date AS due_date,
                a.material_kind AS kind, a.html_url AS url,
