@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 
 from app.grounding import sources as _sources
-from app.grounding.institution import active_sources_for
+from app.grounding.institution import active_sources_for, available_sources_for
 from app.patristics import schema
 
 logger = logging.getLogger(__name__)
@@ -40,8 +40,12 @@ def _ready_works(graph_name: str) -> list:
 async def library_view(email: str) -> list[dict]:
     """Grouped browse model: tradition → Father → works, across every corpus the
     student is entitled to. Orthodox-first tradition order (the taxonomy)."""
-    active = await active_sources_for(email)
-    corpora = [s for s in active if s.kind == "corpus" and s.graph_name]
+    available = await available_sources_for(email)
+    # the library shelves the AUTHORITY corpora (a context shelf's authors
+    # live inside the same graphs — separate shelving in the reading room
+    # can come later); entitlement = institution ceiling, NOT Coach toggles
+    corpora = [s for s in available
+               if s.kind == "corpus" and s.graph_name and s.role == "authority"]
     trads: dict[str, dict] = {}
     for s in corpora:
         for (fslug, fname, ftrad, fera, wslug, wtitle, nch, lang) in _ready_works(s.graph_name):
@@ -70,7 +74,7 @@ async def entitled_graph_for_key(email: str, source_key: str):
     """Resolve a source_key → (graph_name, Source) ONLY if the student is
     entitled to it (fail-closed). Returns (None, None) otherwise — this is the
     read-side isolation gate: an unentitled corpus is never named in any query."""
-    for s in await active_sources_for(email):
+    for s in await available_sources_for(email):
         if s.key == source_key and s.kind == "corpus" and s.graph_name:
             return s.graph_name, s
     return None, None

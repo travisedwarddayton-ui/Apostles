@@ -256,6 +256,21 @@ async def _default_extra_for(email: str) -> list[str]:
             if s.tradition in confs and s.ready]
 
 
+async def available_sources_for(email: str):
+    """Every READY source the institution makes AVAILABLE — the entitlement
+    CEILING, independent of the student's Coach checkboxes. This is what
+    READ surfaces (the library) key on: unticking a lens steers the Coach's
+    grounding, it must never vanish the student's reading room."""
+    inst_id = await resolve_institution_id(email)
+    cfg = await institution_config(inst_id)
+    out = []
+    for k in _sources.available_keys(_available_for(cfg)):
+        src = _sources.get_source(k)
+        if src and src.ready:
+            out.append(src)
+    return out
+
+
 async def active_sources_for(email: str):
     """Resolve the student's ACTIVE grounding sources: institution-available ∩
     student-enabled (+ locked). Default when unconfigured = the student's own
