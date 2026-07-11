@@ -501,6 +501,10 @@ function conceptHue(str){ let h=0; for(const c of str) h=(h*31+c.charCodeAt(0))>
 function reEsc(s){ return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
 function mdCoach(t, concepts){
   let x=esc(t);
+  // legacy inline [[tags]] the model may still emit: unwrap to plain text
+  // FIRST so the single list-driven highlighter below is the only colorer
+  // (running both left stray brackets around already-colored spans)
+  x=x.replace(/\[\[([^\]\n]{1,80})\]\]/g,'$1');
   // explicit concept list from the coach: color EVERY occurrence — same
   // concept, same color, across the whole conversation
   (concepts||[]).slice().sort((a,b)=>b.length-a.length).forEach(c=>{
@@ -508,7 +512,6 @@ function mdCoach(t, concepts){
     x=x.replace(new RegExp('(?<!>)'+reEsc(cc)+'(?![^<]*</span>)','gi'),
       m=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+m+'</span>');
   });
-  x=x.replace(/\[\[([^\]\n]{1,60})\]\]/g,(m,c)=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+c.trim()+'</span>');
   x=x.replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
   x=x.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/gm,'$1<i>$2</i>');
   x=x.replace(/\bR(\d{1,2})\b/g,'<span class="rn">R$1</span>');
@@ -529,7 +532,7 @@ function coachSay(role, text, concepts){
   else{
     let h='';
     if(concepts&&concepts.length)
-      h+='<div class="c-legend">'+concepts.map(c=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+esc(c)+'</span>').join('')+'</div>';
+      h+='<div class="c-legend">'+concepts.map(c=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+esc(c)+'</span>').join(' ')+'</div>';
     d.innerHTML=h+mdCoach(text, concepts);
   }
   log.appendChild(d); log.scrollTop=log.scrollHeight;

@@ -342,7 +342,7 @@ async def rewrite_span(aid: str, request: Request):
            "paper. You never write or rewrite their prose. " + _SPAN_ACTIONS[action] +
            " Return ONLY your coaching text — short, direct, to-the-student. Never fabricate "
            "facts or citations."
-           " FORMAT: use **bold** only for the few words that carry the point; wrap each distinct key concept in [[double brackets]] (2-4 per reply, reuse the exact same wording for a repeated concept); refer to requirements as R1, R2...; short - bullet lists where a list helps. No headings, no tables, no other markdown.")
+           " FORMAT: use **bold** only for the few words that carry the point; refer to requirements as R1, R2...; short - bullet lists where a list helps. No double-bracket tags, no headings, no tables, no other markdown.")
     user = [f'SELECTED TEXT:\n"""{span[:1500]}"""']
     if paragraph and paragraph != span:
         user.append(f"\nIt sits inside this paragraph (context only — do not rewrite the rest):\n{paragraph[:1800]}")
@@ -427,7 +427,7 @@ async def ask_coach(aid: str, request: Request):
            "write, draft, rephrase, or dictate any sentence of their paper — if asked "
            "to, decline in one line and turn it back into a question they can answer. "
            "Be concrete and brief (under 180 words). Never invent a source."
-           " FORMAT: use **bold** only for the few words that carry the point; wrap each distinct key concept in [[double brackets]] (2-4 per reply, reuse the exact same wording for a repeated concept); refer to requirements as R1, R2...; short - bullet lists where a list helps. No headings, no tables, no other markdown.")
+           " FORMAT: use **bold** only for the few words that carry the point; refer to requirements as R1, R2...; short - bullet lists where a list helps. No double-bracket tags, no headings, no tables, no other markdown.")
     user = [f"ASSIGNMENT: {(asg or {}).get('title','')}"]
     if crit_txt:
         user.append(f"REQUIREMENTS (the paper is graded on these):\n{crit_txt}")
