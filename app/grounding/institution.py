@@ -275,7 +275,9 @@ async def coach_config_view(email: str) -> dict:
     enabled = await student_enabled_sources(email)
     extra = await _default_extra_for(email) if enabled is None else None
     active = _sources.config_view(_available_for(cfg), enabled, extra)
-    n_lenses = sum(1 for s in active if s["kind"] == "corpus" and s["checked"])
+    n_lenses = sum(1 for s in active
+                   if s["kind"] == "corpus" and s["checked"]
+                   and s.get("role") == "authority")
     return {
         "institution_id": inst_id,
         "display_name": cfg.get("display_name"),

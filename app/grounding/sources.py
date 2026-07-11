@@ -33,6 +33,9 @@ class Source:
     locked: bool = False      # student cannot untick (e.g. their own coursework)
     ready: bool = True        # corpus ingested & searchable; False → visible but
                               # unselectable ("in preparation") and NEVER active
+    role: str = "authority"   # authority (confessional lens) | context (shelf —
+                              # may inform, never norm; excluded from comparison)
+    category: str | None = None   # Father.category filter inside graph_name
 
 
 # The catalog. Order = display order. Keys are a persistence contract.
@@ -79,6 +82,60 @@ _REGISTRY: dict[str, Source] = {
             tradition="reformed",
             default_on=False,
             ready=False,
+        ),
+        # ── Context shelves — logical sub-clusters of the shared graph
+        # (Father.category filter). They may INFORM an answer as clearly
+        # labeled background; they never carry authority and never count
+        # toward tradition comparison. Default OFF, always.
+        Source(
+            key="shelf_judaica",
+            label="Second Temple & Jewish records",
+            kind="corpus",
+            description="Philo, Josephus, and Jewish sources — historical context, never authority.",
+            graph_name="patristic_data",
+            category="judaica",
+            role="context",
+            default_on=False,
+        ),
+        Source(
+            key="shelf_philosophy",
+            label="Classical philosophy",
+            kind="corpus",
+            description="Plato, Aristotle, the Stoics — the world the Fathers answered.",
+            graph_name="patristic_data",
+            category="philosophy_classics",
+            role="context",
+            default_on=False,
+        ),
+        Source(
+            key="shelf_islamica",
+            label="Islamic sources",
+            kind="corpus",
+            description="Islamic texts the polemical Fathers engaged — context for comparative study.",
+            graph_name="patristic_data",
+            category="islamica",
+            role="context",
+            default_on=False,
+        ),
+        Source(
+            key="shelf_scholarship",
+            label="Modern scholarship",
+            kind="corpus",
+            description="Academic studies about the sources — commentary, never the voice of a tradition.",
+            graph_name="patristic_data",
+            category="modern_scholarship",
+            role="context",
+            default_on=False,
+        ),
+        Source(
+            key="shelf_gnostica",
+            label="Gnostic texts",
+            kind="corpus",
+            description="The texts the Fathers refuted — read them as the Fathers' opponents.",
+            graph_name="patristic_data",
+            category="gnostica",
+            role="context",
+            default_on=False,
         ),
     ]
 }
@@ -203,5 +260,7 @@ def config_view(
             "checked": k in active,
             "locked": s.locked,
             "ready": s.ready,
+            "role": s.role,
+            "category": s.category,
         })
     return out

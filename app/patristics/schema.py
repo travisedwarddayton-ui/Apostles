@@ -177,7 +177,21 @@ async def ingest_chunks(
     return result
 
 
-def keyword_search(query: str, k: int = 6, graph_name: str | None = None) -> list[dict]:
+# shelf filter fragments (see app.patristics.shelves): a lens searches the
+# authority shelves (plus not-yet-classified authors, so nothing silently
+# vanishes mid-classification); a context shelf searches ONLY its category.
+_AUTH_CATS = ["patristic", "liturgical", "scripture_adjacent"]
+
+
+def _cat_where(category: str | None) -> tuple[str, dict]:
+    if category:
+        return "AND f.category = $fcat ", {"fcat": category}
+    return ("AND (f.category IS NULL OR f.category IN $fauth) ",
+            {"fauth": _AUTH_CATS})
+
+
+def keyword_search(query: str, k: int = 6, graph_name: str | None = None,
+                   category: str | None = None) -> list[dict]:
     """Keyword retrieval over the corpus. Returns passages tagged with the
     Father/Work so a paper cites the source, not 'course material'. Semantic
     KNN drops in later once chunks are embedded (same contract).
@@ -188,10 +202,12 @@ def keyword_search(query: str, k: int = 6, graph_name: str | None = None) -> lis
     uni, bi = _terms(query)
     if not uni:
         return []
+    _cw, _cp = _cat_where(category)
     try:
         res = graph(graph_name).query(
             """
             MATCH (f:Father)-[:WROTE]->(w:Work)-[:HAS_CHUNK]->(k:PatristicChunk)
+            WHERE true """ + _cw + """
             WITH k, f, w, toLower(k.text) AS lt
             WITH k, f, w,
                  size([t IN $uni WHERE lt CONTAINS t]) AS u,
@@ -200,7 +216,7 @@ def keyword_search(query: str, k: int = 6, graph_name: str | None = None) -> lis
             RETURN k.text AS text, f.name AS father, w.title AS work,
                    k.ref AS ref, score
             ORDER BY score DESC LIMIT $k
-            """, {"uni": uni, "bi": bi, "k": k})
+            """, {"uni": uni, "bi": bi, "k": k, **_cp})
     except Exception:
         return []
     out = []
@@ -214,7 +230,8 @@ def keyword_search(query: str, k: int = 6, graph_name: str | None = None) -> lis
     return out
 
 
-async def semantic_search(query: str, k: int = 6, graph_name: str | None = None) -> list[dict]:
+async def semantic_search(query: str, k: int = 6, graph_name: str | None = None,
+                          category: str | None = None) -> list[dict]:
     """4096-d KNN over the corpus when the embedder is resident; otherwise
     keyword. Same return shape as ``keyword_search`` so callers are agnostic.
     Live retrieval usually lands on keyword (the chat model owns the card); the
@@ -225,7 +242,8 @@ async def semantic_search(query: str, k: int = 6, graph_name: str | None = None)
     patristic_data; e.g. ``western_data`` for the Summa)."""
     from app.populi.embed_materials import embed_texts, embedder_ready
     if not await embedder_ready():
-        return keyword_search(query, k, graph_name)
+        return keyword_search(query, k, graph_name, category=category)
+    _cw, _cp = _cat_where(category)
     try:
         qv = (await embed_texts([query], is_query=True))[0]
         res = graph(graph_name).query(
@@ -233,13 +251,14 @@ async def semantic_search(query: str, k: int = 6, graph_name: str | None = None)
             CALL db.idx.vector.queryNodes('PatristicChunk','embedding',$fetch, vecf32($qv))
                  YIELD node, score
             MATCH (f:Father)-[:WROTE]->(w:Work)-[:HAS_CHUNK]->(node)
+            WHERE true """ + _cw + """
             RETURN node.text AS text, f.name AS father, w.title AS work,
                    node.ref AS ref, score
             ORDER BY score ASC LIMIT $k
-            """, {"qv": qv, "fetch": max(40, k * 6), "k": k})
+            """, {"qv": qv, "fetch": max(40, k * 6), "k": k, **_cp})
     except Exception as e:
         logger.warning("[patristic] semantic search failed, keyword fallback: %s", e)
-        return keyword_search(query, k, graph_name)
+        return keyword_search(query, k, graph_name, category=category)
     out = []
     for t, fa, wk, rf, s in res.result_set:
         mat = f"{fa}, {wk}" if (fa and wk) else (fa or wk or "Patristics")

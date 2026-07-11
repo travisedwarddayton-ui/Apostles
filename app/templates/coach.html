@@ -404,7 +404,16 @@ async function loadSources(){
     const c = await fetch('/api/coach/config').then(r=>r.json());
     srcInst.textContent = c.display_name ? '· '+c.display_name : '';
     srcList.innerHTML='';
+    let lastRole=null;
     (c.sources||[]).forEach(s=>{
+      const role=s.role||'authority';
+      if(role!==lastRole){
+        const h=document.createElement('div');
+        h.style.cssText='margin:'+(lastRole?'12px':'2px')+' 0 4px;font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:#9A9A9A';
+        h.textContent = role==='context' ? 'Context shelves — background, never authority' : 'Your materials & traditions';
+        srcList.appendChild(h);
+        lastRole=role;
+      }
       const row=document.createElement('label');
       const off = s.ready===false;
       row.className='srcrow'+(s.locked?' locked':'')+(off?' locked':'');
