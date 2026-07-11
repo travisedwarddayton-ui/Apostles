@@ -69,7 +69,8 @@ async def lifespan(app: FastAPI):
     # persistence point.
     try:
         from app.neo4j_driver import falkor_client
-        falkor_client.connection.execute_command("GRAPH.CONFIG", "SET", "TIMEOUT", "15000")
+        for k in ("TIMEOUT_MAX", "TIMEOUT_DEFAULT"):
+            falkor_client.connection.execute_command("GRAPH.CONFIG", "SET", k, "15000")
     except Exception as e:
         log.warning(f"Graph timeout config warning: {e}")
 
