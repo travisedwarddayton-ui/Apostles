@@ -58,18 +58,20 @@ def _qid(question: str) -> str:
 
 
 def _sample_material(email: str, offering_id: str,
-                     cursor: int = 0) -> tuple[str, list[str]]:
+                     cursor: int = 0, lesson_id: str | None = None) -> tuple[str, list[str]]:
     """Excerpts sampled across the course's documents. The context budget
     only fits a handful of documents per deck, so ``cursor`` ROTATES the
     starting document (and the within-document pick offsets) — each "New
     set" walks a different stretch of the corpus until, over successive
     decks, every document has been in scope. No silent fixed cap."""
     graph = get_student_graph(email)
+    lesson_filter = "AND r.lesson_id = $lid " if lesson_id else ""
     rows = graph.query(
         "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})"
         "-[:HAS_RESOURCE]->(r:LMSResource)-[:HAS_CHUNK]->(k:LMSChunk) "
+        "WHERE true " + lesson_filter +
         "RETURN r.name AS rn, k.idx AS idx, k.text AS t ORDER BY rn, idx",
-        {"email": email, "off": offering_id})
+        {"email": email, "off": offering_id, "lid": lesson_id or ""})
     by_doc: dict[str, list[str]] = {}
     for rn, _idx, t in rows.result_set:
         if (t or "").strip():
@@ -100,10 +102,22 @@ def _sample_material(email: str, offering_id: str,
     return block.strip(), names
 
 
-def _read_cached(graph, email: str, offering_id: str) -> dict | None:
+def _cache_anchor(lesson_id: str | None) -> str:
+    """Cypher anchor for where a deck lives: the course node for the whole-
+    course deck, the LMSLesson node for a week/lesson deck. Same shape,
+    same student-rooted path — one machine, scope is a parameter."""
+    if lesson_id:
+        return ("MATCH (s:Student {email:$email})-[:ENROLLED_IN]->"
+                "(c:LMSCourse {lms_id:$off})-[:HAS_LESSON]->(n:LMSLesson {lms_id:$lid}) ")
+    return ("MATCH (s:Student {email:$email})-[:ENROLLED_IN]->"
+            "(n:LMSCourse {lms_id:$off}) ")
+
+
+def _read_cached(graph, email: str, offering_id: str,
+                 lesson_id: str | None = None) -> dict | None:
     rows = graph.query(
-        "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "
-        "RETURN c.quizlets_json", {"email": email, "off": offering_id})
+        _cache_anchor(lesson_id) + "RETURN n.quizlets_json",
+        {"email": email, "off": offering_id, "lid": lesson_id or ""})
     if not rows.result_set or not rows.result_set[0][0]:
         return None
     try:
@@ -115,12 +129,14 @@ def _read_cached(graph, email: str, offering_id: str) -> dict | None:
     return None
 
 
-def read_cached_deck(email: str, offering_id: str) -> dict | None:
+def read_cached_deck(email: str, offering_id: str,
+                     lesson_id: str | None = None) -> dict | None:
     """Cached deck or None — never generates (used by the decks listing)."""
-    return _read_cached(get_student_graph(email), email, offering_id)
+    return _read_cached(get_student_graph(email), email, offering_id, lesson_id)
 
 
-async def get_deck(email: str, offering_id: str, refresh: bool = False) -> dict:
+async def get_deck(email: str, offering_id: str, refresh: bool = False,
+                   lesson_id: str | None = None) -> dict:
     """The course's deck, generating (and caching) if the material changed,
     the cache is missing, or the student asked for a fresh set.
 
@@ -130,24 +146,24 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False) -> dict:
     No material → {"cards": [], "reason": "no_material"}: fail closed.
     """
     graph = get_student_graph(email)
-    crow = graph.query(
-        "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "
-        "RETURN coalesce(c.quiz_cursor, 0)", {"email": email, "off": offering_id}).result_set
+    params = {"email": email, "off": offering_id, "lid": lesson_id or ""}
+    crow = graph.query(_cache_anchor(lesson_id) + "RETURN coalesce(n.quiz_cursor, 0)",
+                       params).result_set
     cursor = int(crow[0][0]) if crow else 0
-    material, doc_names = _sample_material(email, offering_id, cursor=cursor)
+    material, doc_names = _sample_material(email, offering_id, cursor=cursor,
+                                           lesson_id=lesson_id)
     if not material:
         return {"cards": [], "reason": "no_material"}
     mhash = hashlib.sha1(material.encode()).hexdigest()[:16]
 
-    cached = _read_cached(graph, email, offering_id)
+    cached = _read_cached(graph, email, offering_id, lesson_id)
     if cached and cached.get("hash") == mhash and not refresh:
         return cached
 
     # a fresh deck is being generated — advance the rotation so the NEXT
     # set covers the next stretch of the corpus
-    graph.query(
-        "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "
-        "SET c.quiz_cursor = $n", {"email": email, "off": offering_id, "n": cursor + 1})
+    graph.query(_cache_anchor(lesson_id) + "SET n.quiz_cursor = $n",
+                {**params, "n": cursor + 1})
 
     meta = graph.query(
         "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "
@@ -198,9 +214,8 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False) -> dict:
     deck = {"v": DECK_VERSION, "hash": mhash, "cards": cards}
     try:
         graph.query(
-            "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "
-            "SET c.quizlets_json=$j",
-            {"email": email, "off": offering_id, "j": json.dumps(deck)})
+            _cache_anchor(lesson_id) + "SET n.quizlets_json=$j",
+            {**params, "j": json.dumps(deck)})
     except Exception as e:
         logger.warning("[quizlets] deck cache write failed: %s", e)
     return deck
@@ -212,10 +227,11 @@ def deal(deck: dict) -> list[dict]:
              "source": c.get("source", "")} for c in deck.get("cards", [])]
 
 
-def grade(email: str, offering_id: str, qid: str, choice: int) -> dict | None:
+def grade(email: str, offering_id: str, qid: str, choice: int,
+          lesson_id: str | None = None) -> dict | None:
     """Settle an attempt against the cached deck. None → unknown card
     (deck was regenerated since it was dealt); caller fails closed."""
-    deck = read_cached_deck(email, offering_id)
+    deck = read_cached_deck(email, offering_id, lesson_id)
     if not deck:
         return None
     card = next((c for c in deck["cards"] if c["qid"] == qid), None)

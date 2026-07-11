@@ -33,6 +33,15 @@
   .score{display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid #DFDFDF;border-radius:20px;padding:7px 14px;font-size:12.5px;font-weight:700}
   .score .ok{color:#1F9D55}.score .bad{color:#D64545}
   .newset{border:none;background:#F1F0FF;color:#3B29FF;border-radius:8px;padding:8px 13px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+  /* scope picker: whole course or one week/lesson */
+  .scopes{display:flex;flex-direction:column;gap:9px;max-width:620px;margin:0 auto}
+  .scope{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #DFDFDF;border-radius:12px;
+    padding:14px 16px;font:inherit;font-size:13.5px;text-align:left;cursor:pointer;touch-action:manipulation}
+  @media(hover:hover){ .scope:not(:disabled):hover{border-color:#3B29FF} }
+  .scope:disabled{opacity:.45;cursor:default}
+  .scope .t{flex:1;font-weight:600;color:#1B1B1B;line-height:1.35}
+  .scope .m{font-size:11.5px;color:#8A8A8A;white-space:nowrap}
+  .scope.all .t{color:#3B29FF}
   /* ── study mode: ONE flashcard at a time, real card proportions ── */
   .stage{max-width:620px;margin:0 auto}
   .prow{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:#8A8A8A;margin:4px 0 7px}
@@ -107,6 +116,7 @@
         <button class="newset" id="newset">↻ New set</button>
       </div>
       <div id="deck-msg"></div>
+      <div class="scopes" id="scopes" style="display:none"></div>
       <div class="stage" id="stage" style="display:none">
         <div class="prow"><span><b id="p-cur">1</b> of <span id="p-all">0</span></span><span id="p-hint">pick your answer</span></div>
         <div class="pbar"><i id="p-fill" style="width:0%"></i></div>
@@ -145,8 +155,33 @@ async function loadDecks(){
         +(acc!==null?'<span class="acc"><i style="width:'+acc+'%"></i></span>':'')
         +'<span class="play">'+(st.attempts?'Play again':'Play')+'</span></button>';
     }).join('');
-    document.querySelectorAll('.deck').forEach(b=>b.addEventListener('click',()=>openDeck(b.dataset.off,b.dataset.title)));
+    document.querySelectorAll('.deck').forEach(b=>b.addEventListener('click',()=>openCourse(b.dataset.off,b.dataset.title)));
   }catch(e){ $('decks-loading').innerHTML='Could not load decks — please refresh.'; }
+}
+
+// ── scope picker: whole course or one week/lesson ──
+let LESSON=null, CTITLE='';
+async function openCourse(off,title){
+  CUR=off; CTITLE=title||'Deck'; LESSON=null;
+  $('home').style.display='none'; $('deckview').style.display='';
+  $('deck-title').textContent=CTITLE;
+  $('fin').style.display='none'; $('stage').style.display='none'; $('scopes').style.display='none';
+  $('deck-msg').innerHTML='<div class="loading">Loading study scopes <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div>';
+  let sc;
+  try{ sc=await fetch('/api/quizlets/deck/'+encodeURIComponent(off)+'/scopes',{credentials:'same-origin'}).then(r=>r.json()); }
+  catch(e){ sc={scopes:[]}; }
+  $('deck-msg').innerHTML='';
+  const weeks=(sc.scopes||[]);
+  if(!weeks.length){ openDeck(off,CTITLE); return; }   // no lessons → whole-course deck
+  $('scopes').style.display='';
+  $('scopes').innerHTML='<button class="scope all" data-lid=""><span class="t">Whole course</span><span class="m">everything ingested</span></button>'
+    + weeks.map(w=>'<button class="scope" data-lid="'+esc(w.lesson_id)+'" '+(w.quizzable?'':'disabled')+'>'
+        +'<span class="t">'+esc(w.title)+'</span>'
+        +'<span class="m">'+(w.quizzable?'quiz this unit':'no readable material yet')+'</span></button>').join('');
+  document.querySelectorAll('.scope').forEach(b=>b.addEventListener('click',()=>{
+    LESSON=b.dataset.lid||null;
+    openDeck(CUR, LESSON ? (CTITLE+' — '+b.querySelector('.t').textContent) : CTITLE);
+  }));
 }
 
 // ── deck play ──
@@ -154,10 +189,10 @@ async function openDeck(off,title,refresh){
   CUR=off; ANSWERED=0; CORRECT=0;
   $('home').style.display='none'; $('deckview').style.display='';
   $('deck-title').textContent=title||'Deck';
-  $('fin').style.display='none'; $('stage').style.display='none'; updateScore(0);
+  $('fin').style.display='none'; $('stage').style.display='none'; $('scopes').style.display='none'; updateScore(0);
   $('deck-msg').innerHTML='<div class="loading">Writing your quiz from the course material <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div>';
   let d;
-  try{ d=await fetch('/api/quizlets/deck/'+encodeURIComponent(off)+(refresh?'?refresh=1':''),{credentials:'same-origin'}).then(r=>r.json()); }
+  try{ d=await fetch('/api/quizlets/deck/'+encodeURIComponent(off)+'?x=1'+(refresh?'&refresh=1':'')+(LESSON?'&lesson='+encodeURIComponent(LESSON):''),{credentials:'same-origin'}).then(r=>r.json()); }
   catch(e){ $('deck-msg').innerHTML='<div class="notice">Request failed. Please try again.</div>'; return; }
   if(d.error==='generation_model_down'){ $('deck-msg').innerHTML='<div class="notice">The answer model isn\'t loaded right now — try again in a minute.</div>'; return; }
   if(!(d.cards||[]).length){ $('deck-msg').innerHTML='<div class="notice">No readable material is ingested for this course yet, so there\'s nothing to quiz on. Sync the course materials first.</div>'; return; }
@@ -207,7 +242,7 @@ async function answer(btn){
   try{
     g=await fetch('/api/quizlets/attempt',{method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({offering_id:CUR,qid:CARDS[IDX].qid,choice:+btn.dataset.j})}).then(r=>{
+      body:JSON.stringify({offering_id:CUR,qid:CARDS[IDX].qid,choice:+btn.dataset.j,lesson_id:LESSON})}).then(r=>{
         if(!r.ok) throw new Error(r.status); return r.json();});
   }catch(e){
     document.querySelectorAll('#f-choices .choice').forEach(x=>x.disabled=false);
@@ -246,7 +281,10 @@ document.addEventListener('keydown',e=>{
 
 function updateScore(){ $('s-ok').textContent=CORRECT; $('s-all').textContent=ANSWERED; }
 
-$('back').addEventListener('click',()=>{ $('deckview').style.display='none'; $('home').style.display=''; loadDecks(); });
+$('back').addEventListener('click',()=>{
+  if($('stage').style.display!=='none'||$('fin').style.display!=='none'){ openCourse(CUR,CTITLE); return; }
+  $('deckview').style.display='none'; $('home').style.display=''; loadDecks();
+});
 $('newset').addEventListener('click',()=>{ if(confirm('Deal a brand-new set for this course?')) openDeck(CUR,$('deck-title').textContent,1); });
 loadDecks();
 </script>
