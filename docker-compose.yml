@@ -1,4 +1,15 @@
 services:
+  leadboard:
+    build: .
+    command: uvicorn scripts.leadboard:app --host 0.0.0.0 --port 8030
+    ports:
+      - 8030:8030   # LAN/Tailscale only — NOT routed by the public tunnel
+    environment:
+      MONGO_URL: mongodb://mongodb:27017
+    depends_on:
+      - mongodb
+    restart: unless-stopped
+
   web:
     build: .
     ports:
