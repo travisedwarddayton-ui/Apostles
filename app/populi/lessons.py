@@ -174,6 +174,13 @@ async def persist_course_lessons(context, email: str, offering_id: str,
     graph = get_student_graph(email)
     bucket = AsyncIOMotorGridFSBucket(get_db(), bucket_name="populi_materials")
     now = datetime.now(timezone.utc).isoformat()
+    # capture-verification contract: what the index CLAIMED vs what we hold.
+    # course_gaps compares this against stored :LMSLesson count — the check
+    # that would have caught the DT I 1-of-7 silent loss immediately.
+    graph.query(
+        "MATCH (c:LMSCourse {lms_id:$off}) "
+        "SET c.lessons_index_count = $n, c.lessons_synced_at = $now",
+        {"off": offering_id, "n": len(lessons or []), "now": now})
     n_links = n_sums = 0
     for les in lessons or []:
         lid = les["id"]
@@ -422,6 +429,10 @@ def persist_course_assignments(email: str, offering_id: str, assignments: list[d
     lands under the course."""
     graph = get_student_graph(email)
     now = datetime.now(timezone.utc).isoformat()
+    graph.query(
+        "MATCH (c:LMSCourse {lms_id:$off}) "
+        "SET c.assignments_index_count = $n, c.assignments_synced_at = $now",
+        {"off": offering_id, "n": len(assignments or []), "now": now})
     n = 0
     for a in assignments or []:
         if not a.get("requirements"):

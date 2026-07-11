@@ -69,6 +69,20 @@ def course_gaps(email: str) -> list[dict]:
         n_lessons, last_lesson = (graph.query(
             "MATCH (:LMSCourse {lms_id:$c})-[:HAS_LESSON]->(l:LMSLesson) "
             "RETURN count(l), max(l.updated_at)", {"c": cid}).result_set or [[0, None]])[0]
+        idx_lessons, idx_asgs, n_asgs = (graph.query(
+            "MATCH (c:LMSCourse {lms_id:$c}) "
+            "OPTIONAL MATCH (c)-[:HAS_ASSIGNMENT]->(a:LMSAssignment) "
+            "RETURN c.lessons_index_count, c.assignments_index_count, count(a)",
+            {"c": cid}).result_set or [[None, None, 0]])[0]
+        # capture verification: the index's own count is ground truth for
+        # what a sync should have produced (the DT I silent-loss class)
+        if idx_lessons is not None and n_lessons < idx_lessons:
+            row["gaps"]["lessons_capture_loss"] = f"{n_lessons} stored of {idx_lessons} on index"
+        if idx_lessons is not None and idx_lessons < n_lessons:
+            # never delete on shrink (professor may have unpublished) — flag it
+            row["gaps"]["lessons_index_shrunk"] = f"index {idx_lessons} < stored {n_lessons}"
+        if idx_asgs is not None and n_asgs < idx_asgs:
+            row["gaps"]["assignments_capture_loss"] = f"{n_asgs} stored of {idx_asgs} on index"
         if not n_lessons:
             row["gaps"]["lessons_never_crawled"] = True
         else:
