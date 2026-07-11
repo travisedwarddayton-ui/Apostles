@@ -127,6 +127,14 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
     except Exception as e:
         logger.warning(f"[portal_login] could not enqueue PostAuthSync for {student_email}: {e}")
 
+    # first login from an unknown campus: harvest its logo/name from the
+    # public portal page so the nav wears the school's own mark (fail-soft)
+    try:
+        from app.branding_config import harvest_institution_branding
+        background_tasks.add_task(harvest_institution_branding, body.university_domain)
+    except Exception:
+        pass
+
     return {
         "success": True,
         "student_email": student_email,

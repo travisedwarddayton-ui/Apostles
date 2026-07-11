@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -55,6 +55,12 @@ async def lifespan(app: FastAPI):
         await run_migrations()
     except Exception as e:
         log.warning(f"Migration warning: {e}")
+
+    try:
+        from app.branding_config import load_dynamic_branding
+        await load_dynamic_branding()
+    except Exception as e:
+        log.warning(f"Dynamic branding load warning: {e}")
 
     try:
         from app.mongo_driver import ensure_mongo_indexes
@@ -400,6 +406,27 @@ async def library_reader_page(source_key: str, work_slug: str, request: Request)
          "institution": branding_for_institution(student["domain"])})
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+@app.get("/api/branding/logo/{domain}")
+async def branding_logo(domain: str):
+    """Serve a harvested institution logo from GridFS (localized at first
+    login — no external hotlink at render time)."""
+    from motor.motor_asyncio import AsyncIOMotorGridFSBucket
+    from app.mongo_driver import get_db
+    db = get_db()
+    doc = await db.institution_branding.find_one({"domain": domain.lower().strip()})
+    if not doc:
+        return Response(status_code=404)
+    bucket = AsyncIOMotorGridFSBucket(db, bucket_name="institution_branding")
+    from bson import ObjectId
+    try:
+        stream = await bucket.open_download_stream(ObjectId(doc["grid_id"]))
+        data = await stream.read()
+    except Exception:
+        return Response(status_code=404)
+    return Response(content=data, media_type=doc.get("content_type") or "image/jpeg",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/assignments", response_class=HTMLResponse)
