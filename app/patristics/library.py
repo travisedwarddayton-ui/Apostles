@@ -23,18 +23,44 @@ logger = logging.getLogger(__name__)
 
 def _ready_works(graph_name: str) -> list:
     """Fully-embedded (reader-visible) works in one corpus graph, with their
-    Father. Fails soft: a missing/empty graph returns []."""
+    Father (incl. its shelf category). Fails soft: missing graph → []."""
     try:
         r = schema.graph(graph_name).query(
             "MATCH (f:Father)-[:WROTE]->(w:Work) WHERE coalesce(w.ready,false)=true "
             "RETURN f.slug, coalesce(f.name,f.slug), coalesce(f.tradition,''), "
             "       coalesce(f.era,''), w.slug, coalesce(w.title,w.slug), "
-            "       coalesce(w.n_chunks,0), coalesce(w.language,'') "
+            "       coalesce(w.n_chunks,0), coalesce(w.language,''), "
+            "       coalesce(f.category,'') "
             "ORDER BY coalesce(f.name,f.slug), coalesce(w.title,w.slug)")
         return r.result_set or []
     except Exception as e:
         logger.warning("[library] ready-works query failed for %s: %s", graph_name, e)
         return []
+
+
+# The reading room's shelf order — the taxonomy applied to navigation
+# (Travis, 2026-07-11). Authority shelves first (Fathers grouped by their
+# tradition, Orthodox-first), then the context shelves in registry order.
+# Unclassified authors ride the patristic shelf, same as retrieval.
+SHELF_ORDER = ["scripture_adjacent", "patristic", "liturgical", "judaica",
+               "philosophy_classics", "islamica", "gnostica", "modern_scholarship"]
+SHELF_LABELS = {
+    "scripture_adjacent": "Scripture & Deuterocanon",
+    "patristic": "The Fathers",
+    "liturgical": "Liturgy & Hymnography",
+    "judaica": "Second Temple & Jewish Records",
+    "philosophy_classics": "Classical Philosophy",
+    "islamica": "Islamic Sources",
+    "gnostica": "Gnostic Texts",
+    "modern_scholarship": "Modern Scholarship",
+}
+SHELF_NOTES = {
+    "judaica": "Historical context the Fathers knew — never doctrinal authority.",
+    "philosophy_classics": "The world the Fathers answered.",
+    "islamica": "Texts the polemical Fathers engaged.",
+    "gnostica": "The texts the Fathers refuted.",
+    "modern_scholarship": "Studies about the sources — commentary, not the voice of a tradition.",
+}
 
 
 async def library_view(email: str) -> list[dict]:
@@ -46,11 +72,15 @@ async def library_view(email: str) -> list[dict]:
     # can come later); entitlement = institution ceiling, NOT Coach toggles
     corpora = [s for s in available
                if s.kind == "corpus" and s.graph_name and s.role == "authority"]
-    trads: dict[str, dict] = {}
+    # shelf → (sub-group key) → father. The patristic shelf sub-groups by
+    # tradition (Orthodox-first); every other shelf is a single group.
+    shelves: dict[str, dict] = {}
     for s in corpora:
-        for (fslug, fname, ftrad, fera, wslug, wtitle, nch, lang) in _ready_works(s.graph_name):
-            trad = ftrad or s.tradition or ""
-            fathers = trads.setdefault(trad, {})
+        for (fslug, fname, ftrad, fera, wslug, wtitle, nch, lang, fcat) in _ready_works(s.graph_name):
+            cat = fcat if fcat in SHELF_LABELS else "patristic"
+            sub = (ftrad or s.tradition or "") if cat == "patristic" else ""
+            groups = shelves.setdefault(cat, {})
+            fathers = groups.setdefault(sub, {})
             f = fathers.setdefault(
                 fslug, {"slug": fslug, "name": fname, "era": fera, "works": []})
             f["works"].append({
@@ -59,13 +89,26 @@ async def library_view(email: str) -> list[dict]:
                 "foreign": bool(lang) and lang.strip().lower() not in ("english", "en", ""),
             })
     out: list[dict] = []
-    for trad in _sources.order_traditions(list(trads.keys())):
-        fathers = sorted(trads[trad].values(), key=lambda x: x["name"].lower())
+    for cat in SHELF_ORDER:
+        groups = shelves.get(cat)
+        if not groups:
+            continue
+        rendered_groups = []
+        for sub in (_sources.order_traditions([k for k in groups if k]) + ([""] if "" in groups else [])):
+            fathers = sorted(groups[sub].values(), key=lambda x: x["name"].lower())
+            rendered_groups.append({
+                "tradition": sub,
+                "label": _sources.tradition_label(sub) if sub else "",
+                "fathers": fathers,
+                "n_works": sum(len(f["works"]) for f in fathers),
+            })
         out.append({
-            "tradition": trad,
-            "label": _sources.tradition_label(trad),
-            "fathers": fathers,
-            "n_works": sum(len(f["works"]) for f in fathers),
+            "shelf": cat,
+            "label": SHELF_LABELS[cat],
+            "note": SHELF_NOTES.get(cat, ""),
+            "context": cat not in ("scripture_adjacent", "patristic", "liturgical"),
+            "groups": rendered_groups,
+            "n_works": sum(g["n_works"] for g in rendered_groups),
         })
     return out
 

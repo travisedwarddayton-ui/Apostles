@@ -30,9 +30,9 @@ async def library_data(request: Request):
     email = _email(request)
     if not email:
         return JSONResponse({"error": "auth"}, status_code=401)
-    groups = await library.library_view(email)
-    total = sum(g["n_works"] for g in groups)
-    return {"traditions": groups, "total_works": total}
+    shelves = await library.library_view(email)
+    total = sum(g["n_works"] for g in shelves)
+    return {"shelves": shelves, "total_works": total}
 
 
 async def _entitled(email: str, source_key: str):
