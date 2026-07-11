@@ -106,12 +106,18 @@ def _available_for(cfg: dict) -> list[str] | None:
     av = cfg.get("available_sources")
     if isinstance(av, list):
         return av
+    # DECISION 2026-07-11 (Travis, supersedes the hard availability ceiling):
+    # an institution's confession sets the student's DEFAULT lens, not what
+    # they may deliberately compare against. All READY lenses stay available
+    # so 2+ selections produce the per-tradition comparison; blending is
+    # prevented by the answer FORMAT (separate per-tradition sections),
+    # not by hiding the other shelves.
     confs = _confessions_of(cfg)
-    if confs is not None:
-        return _sources.keys_for_confessions(confs, fail_closed=True)
-    if settings.confession_gate_enabled:
-        return _sources.keys_for_confessions(None, fail_closed=True)   # fail-closed
-    return None                                                        # legacy fail-open
+    if confs is not None or not settings.confession_gate_enabled:
+        # not-ready lenses stay VISIBLE (greyed "in preparation" in the UI);
+        # resolve_active() is what keeps them from ever grounding an answer
+        return [s.key for s in _sources.all_sources()]
+    return _sources.keys_for_confessions(None, fail_closed=True)   # unknown + gate on → coursework only
 
 
 async def set_institution_confession(institution_id: str, confessions: list[str],
@@ -159,13 +165,106 @@ async def set_student_enabled_sources(email: str, enabled: list[str]) -> list[st
     return stored
 
 
+_TRADITION_KEYS = {"eastern_orthodox", "roman_catholic", "reformed",
+                   "lutheran", "oriental_orthodox"}
+
+# Confession labels (CRM-researched, admin-set, or inferred) → the corpus
+# tradition that serves as that school's lens. Data, never branches.
+_CONFESSION_TO_TRADITION = {
+    "eastern_orthodox": "eastern_orthodox",
+    "oriental_orthodox": "oriental_orthodox",
+    "orthodox": "eastern_orthodox",
+    "roman_catholic": "roman_catholic",
+    "catholic": "roman_catholic",
+    "reformed": "reformed",
+    "protestant": "reformed",
+    "evangelical": "reformed",
+    "baptist": "reformed",
+    "lutheran": "lutheran",
+    "non-denominational": "reformed",
+    "nondenominational": "reformed",
+}
+
+
+async def infer_institution_tradition(email: str) -> str | None:
+    """The school's tradition, inferred from the classes it actually teaches
+    (Travis: 'this is known by the classes defined in the database for each
+    school'). Qwen reads the course titles; the verdict is cached on the
+    institution doc keyed by a hash of the title list, so it re-derives only
+    when the catalog changes. Fail-closed: unknown → None (no lens default)."""
+    import hashlib
+    import json as _json
+    from app.neo4j_driver import get_student_graph
+    try:
+        titles = sorted({(r[0] or "").strip() for r in get_student_graph(email).query(
+            "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse) "
+            "RETURN coalesce(c.title, c.code)", {"e": email}).result_set if r[0]})
+    except Exception:
+        titles = []
+    if not titles:
+        return None
+    domain = _domain_of(email)
+    inst_id = f"domain:{domain}"
+    digest = hashlib.sha256(("|".join(titles)).encode()).hexdigest()[:16]
+    coll = _institutions_coll()
+    doc = await coll.find_one({"_id": inst_id},
+                              {"inferred_tradition": 1, "inferred_tradition_hash": 1}) or {}
+    if doc.get("inferred_tradition_hash") == digest:
+        t = doc.get("inferred_tradition")
+        return t if t in _TRADITION_KEYS else None
+    verdict = None
+    try:
+        from app.qwen import QwenError, chat_json
+        out = await chat_json(
+            [{"role": "system", "content":
+                '/no_think Output ONLY {"tradition":"eastern_orthodox|roman_catholic|'
+                'reformed|unknown"}. Given a school\'s course catalog, name the '
+                "Christian tradition the school teaches FROM (its own confessional "
+                "standpoint — not traditions it merely studies). Answer unknown "
+                "unless the catalog clearly signals one."},
+             {"role": "user", "content": "Courses:\n" + "\n".join(f"- {t}" for t in titles[:40])}],
+            max_tokens=24, temperature=0.0)
+        v = str((out or {}).get("tradition") or "").strip().lower()
+        if v in _TRADITION_KEYS:
+            verdict = v
+    except Exception as e:
+        logger.warning("[institution] tradition inference failed for %s: %s", inst_id, e)
+        return None                       # transient failure — don't cache
+    await coll.update_one(
+        {"_id": inst_id},
+        {"$set": {"inferred_tradition": verdict, "inferred_tradition_hash": digest}},
+        upsert=True)
+    return verdict
+
+
+async def _default_extra_for(email: str) -> list[str]:
+    """When the student has never configured sources, their school's inferred
+    tradition switches that lens on by default (Travis: 'if the school is
+    Protestant, then it defaults' to the Protestant lens). Unknown → nothing:
+    coursework only."""
+    inst_id = await resolve_institution_id(email)
+    cfg = await institution_config(inst_id)
+    confs = {_CONFESSION_TO_TRADITION.get(str(c).lower().strip())
+             for c in (_confessions_of(cfg) or [])}
+    confs.discard(None)
+    if not confs:
+        trad = await infer_institution_tradition(email)
+        confs = {trad} if trad else set()
+    if not confs:
+        return []
+    return [s.key for s in _sources.all_sources()
+            if s.tradition in confs and s.ready]
+
+
 async def active_sources_for(email: str):
     """Resolve the student's ACTIVE grounding sources: institution-available ∩
-    student-enabled (+ locked). Returns list[Source]."""
+    student-enabled (+ locked). Default when unconfigured = the student's own
+    coursework plus their school's inferred-tradition lens."""
     inst_id = await resolve_institution_id(email)
     cfg = await institution_config(inst_id)
     enabled = await student_enabled_sources(email)
-    return _sources.resolve_active(_available_for(cfg), enabled)
+    extra = await _default_extra_for(email) if enabled is None else None
+    return _sources.resolve_active(_available_for(cfg), enabled, extra)
 
 
 async def coach_config_view(email: str) -> dict:
@@ -174,8 +273,12 @@ async def coach_config_view(email: str) -> dict:
     inst_id = await resolve_institution_id(email)
     cfg = await institution_config(inst_id)
     enabled = await student_enabled_sources(email)
+    extra = await _default_extra_for(email) if enabled is None else None
+    active = _sources.config_view(_available_for(cfg), enabled, extra)
+    n_lenses = sum(1 for s in active if s["kind"] == "corpus" and s["checked"])
     return {
         "institution_id": inst_id,
         "display_name": cfg.get("display_name"),
-        "sources": _sources.config_view(_available_for(cfg), enabled),
+        "sources": active,
+        "comparison_mode": n_lenses >= 2,
     }

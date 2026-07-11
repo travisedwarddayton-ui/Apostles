@@ -31,6 +31,8 @@ class Source:
     tradition: str | None = None     # eastern_orthodox | roman_catholic | reformed | ...
     default_on: bool = True   # checked by default (institution can override)
     locked: bool = False      # student cannot untick (e.g. their own coursework)
+    ready: bool = True        # corpus ingested & searchable; False → visible but
+                              # unselectable ("in preparation") and NEVER active
 
 
 # The catalog. Order = display order. Keys are a persistence contract.
@@ -46,23 +48,37 @@ _REGISTRY: dict[str, Source] = {
             default_on=True,
             locked=True,   # a student always grounds in their own materials
         ),
+        # Confessional lenses. Travis (2026-07-11): the DEFAULT is the
+        # student's own materials only — a lens is a deliberate choice (or
+        # the school's inferred tradition). Two or more lenses → the Coach
+        # produces a per-tradition comparison (coach_graph does this).
         Source(
             key="patristic_eastern",
-            label="Eastern Church Fathers (Orthodox)",
+            label="Orthodox",
             kind="corpus",
-            description="Philokalia, St John Chrysostom, and the Greek Fathers.",
+            description="Eastern Church Fathers — Philokalia, St John Chrysostom, the Greek Fathers.",
             graph_name="patristic_data",
             tradition="eastern_orthodox",
-            default_on=True,
+            default_on=False,
         ),
         Source(
             key="western_scholastic",
-            label="Western Scholastics (Aquinas)",
+            label="Catholic",
             kind="corpus",
-            description="Thomas Aquinas, Summa Theologica — the Latin/scholastic West.",
+            description="Western Scholastics — Thomas Aquinas, Summa Theologica.",
             graph_name="western_data",
             tradition="roman_catholic",
-            default_on=True,
+            default_on=False,
+        ),
+        Source(
+            key="protestant_reformed",
+            label="Protestant",
+            kind="corpus",
+            description="Reformers & Evangelical divines — corpus in preparation.",
+            graph_name="reformed_data",
+            tradition="reformed",
+            default_on=False,
+            ready=False,
         ),
     ]
 }
@@ -137,19 +153,24 @@ def keys_for_confessions(confessions: list[str] | None,
 def resolve_active(
     available: list[str] | None,
     enabled: list[str] | None,
+    default_extra: list[str] | None = None,
 ) -> list[Source]:
     """Active grounding sources = available ∩ enabled, plus every locked source
     (a student can never turn their own coursework off).
 
     - ``available``: institution ceiling (None → all registered sources).
     - ``enabled``: the student's checked boxes (None → the institution/registry
-      defaults, i.e. every available source whose ``default_on`` is True).
+      defaults, i.e. every available source whose ``default_on`` is True, plus
+      ``default_extra`` — the school's inferred-tradition lens).
+    - not-``ready`` sources are NEVER active (visible in the UI as
+      "in preparation", but they cannot ground an answer).
     """
     avail = available_keys(available)
     avail_set = set(avail)
 
     if enabled is None:
         chosen = {k for k in avail if _REGISTRY[k].default_on}
+        chosen |= {k for k in (default_extra or []) if k in avail_set}
     else:
         chosen = {k for k in enabled if k in avail_set}
 
@@ -158,17 +179,18 @@ def resolve_active(
         if _REGISTRY[k].locked:
             chosen.add(k)
 
-    return [_REGISTRY[k] for k in avail if k in chosen]
+    return [_REGISTRY[k] for k in avail if k in chosen and _REGISTRY[k].ready]
 
 
 def config_view(
     available: list[str] | None,
     enabled: list[str] | None,
+    default_extra: list[str] | None = None,
 ) -> list[dict]:
     """Shape for the UI: every available source with its current checked state and
     whether it is locked. Drives the checkbox panel."""
     avail = available_keys(available)
-    active = {s.key for s in resolve_active(available, enabled)}
+    active = {s.key for s in resolve_active(available, enabled, default_extra)}
     out: list[dict] = []
     for k in avail:
         s = _REGISTRY[k]
@@ -180,5 +202,6 @@ def config_view(
             "tradition": s.tradition,
             "checked": k in active,
             "locked": s.locked,
+            "ready": s.ready,
         })
     return out

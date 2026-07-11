@@ -406,11 +406,19 @@ async function loadSources(){
     srcList.innerHTML='';
     (c.sources||[]).forEach(s=>{
       const row=document.createElement('label');
-      row.className='srcrow'+(s.locked?' locked':'');
-      row.innerHTML=`<input type="checkbox" ${s.checked?'checked':''} ${s.locked?'disabled':''} data-key="${esc(s.key)}">`
+      const off = s.ready===false;
+      row.className='srcrow'+(s.locked?' locked':'')+(off?' locked':'');
+      row.innerHTML=`<input type="checkbox" ${s.checked?'checked':''} ${(s.locked||off)?'disabled':''} data-key="${esc(s.key)}">`
         +`<span><span class="l">${esc(s.label)}</span><span class="d">${esc(s.description||'')}</span></span>`;
       srcList.appendChild(row);
     });
+    const hint=document.createElement('div');
+    hint.className='srchint';
+    hint.style.cssText='margin-top:8px;font-size:11.5px;color:#8A8A8A;line-height:1.5';
+    hint.textContent = c.comparison_mode
+      ? 'Comparison mode: with two or more traditions selected, answers present each tradition\u2019s position separately, then where they converge and diverge.'
+      : 'Default is your own course materials. Select a tradition to add its voices \u2014 select two or more and answers become a comparison across them.';
+    srcList.appendChild(hint);
     srcList.querySelectorAll('input:not([disabled])').forEach(i=>i.addEventListener('change', saveSources));
   }catch(e){ srcList.textContent='Could not load sources.'; }
 }
