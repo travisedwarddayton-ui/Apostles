@@ -539,7 +539,8 @@ async def paper_page(assignment_id: str, request: Request):
         """
         MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse)
               -[:HAS_ASSIGNMENT]->(a:LMSAssignment {lms_id:$aid})
-        RETURN a.title, coalesce(a.description,''), coalesce(a.due_date,''),
+        RETURN a.title, coalesce(coalesce(a.description_clean, a.description),''),
+               coalesce(a.due_date,''),
                coalesce(a.points,''), c.lms_id, c.code, c.title
         """, {"email": email, "aid": assignment_id})
     if not res.result_set:
