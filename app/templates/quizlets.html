@@ -33,46 +33,48 @@
   .score{display:inline-flex;align-items:center;gap:7px;background:#fff;border:1px solid #DFDFDF;border-radius:20px;padding:7px 14px;font-size:12.5px;font-weight:700}
   .score .ok{color:#1F9D55}.score .bad{color:#D64545}
   .newset{border:none;background:#F1F0FF;color:#3B29FF;border-radius:8px;padding:8px 13px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
-  /* tiles */
-  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-  .tile{perspective:1100px;min-height:110px}
-  .tile .inner{position:relative;width:100%;height:100%;min-height:110px;transform-style:preserve-3d;transition:transform .55s cubic-bezier(.35,0,.25,1)}
-  .tile.flip .inner{transform:rotateY(180deg)}
-  .tile.flip{grid-column:1/-1}
-  .face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:12px;display:flex;flex-direction:column}
-  .face.front{align-items:center;justify-content:center;gap:6px;cursor:pointer;color:#fff;touch-action:manipulation;
-    background:linear-gradient(135deg,#3B29FF,#6D5BE0);box-shadow:0 3px 12px rgba(59,41,255,.25)}
-  .face.front .n{font-size:26px;font-weight:800}
-  .face.front .h{font-size:11px;font-weight:600;letter-spacing:.6px;opacity:.85;text-transform:uppercase}
-  .face.back{position:relative;transform:rotateY(180deg);background:#fff;border:1px solid #DFDFDF;padding:15px 16px;gap:10px}
-  .tile.flip .inner{min-height:0}
-  .tile.flip{min-height:0}
-  .tile.flip .face.back{position:relative;inset:auto}
-  .tile.flip .face.front{position:absolute}
-  .face.back .q{font-size:14.5px;font-weight:700;line-height:1.45;color:#1B1B1B}
-  .face.back .src{font-size:11px;color:#8A8A8A}
-  .choices{display:flex;flex-direction:column;gap:8px}
-  .choice{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;background:#F8F8FC;border:1px solid #E4E4EE;
-    border-radius:9px;padding:10px 12px;font:inherit;font-size:13.5px;line-height:1.4;color:#2A2A2A;cursor:pointer;touch-action:manipulation}
-  @media(hover:hover){ .choice:not(:disabled):hover{border-color:#3B29FF;background:#F3F1FF} }
+  /* ── study mode: ONE flashcard at a time, real card proportions ── */
+  .stage{max-width:620px;margin:0 auto}
+  .prow{display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:#8A8A8A;margin:4px 0 7px}
+  .prow b{color:#3B29FF;font-weight:700}
+  .pbar{height:4px;border-radius:3px;background:#ECECF3;overflow:hidden}
+  .pbar i{display:block;height:100%;background:#3B29FF;border-radius:3px;transition:width .3s}
+  .fcard{position:relative;background:#fff;border:1px solid #E4E4EE;border-radius:18px;
+    box-shadow:0 2px 6px rgba(20,20,45,.06), 0 14px 34px rgba(20,20,45,.09);
+    min-height:270px;max-height:56vh;display:flex;align-items:center;justify-content:center;
+    padding:30px 34px 40px;margin:16px 0 18px;overflow-y:auto}
+  .fcard .q{font-family:Georgia,'Times New Roman',serif;font-size:19px;line-height:1.65;
+    text-align:center;color:#17171F}
+  .fcard .src{position:absolute;bottom:12px;left:0;right:0;text-align:center;font-size:10.5px;color:#A5A5B2}
+  .fcard.ok{border-color:#22A55B;box-shadow:0 2px 6px rgba(34,165,91,.12), 0 14px 34px rgba(34,165,91,.14)}
+  .fcard.bad{border-color:#D64545;box-shadow:0 2px 6px rgba(214,69,69,.10), 0 14px 34px rgba(214,69,69,.12)}
+  .choices{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .choice{display:flex;gap:10px;align-items:flex-start;text-align:left;width:100%;background:#fff;border:1px solid #E4E4EE;
+    border-radius:12px;padding:13px 14px;font:inherit;font-size:13.5px;line-height:1.45;color:#2A2A2A;cursor:pointer;touch-action:manipulation}
+  @media(hover:hover){ .choice:not(:disabled):hover{border-color:#3B29FF;background:#F6F5FF} }
   .choice .k{flex:0 0 auto;font-weight:800;color:#3B29FF}
-  .choice:disabled{cursor:default;opacity:.92}
-  /* graded states — green for correct, red for not */
-  .tile.done .face.back{border-width:2px}
-  .tile.done.ok .face.back{background:#EAF9F0;border-color:#22A55B}
-  .tile.done.bad .face.back{background:#FDEEEE;border-color:#D64545}
+  .choice:disabled{cursor:default;opacity:.95}
   .choice.right{background:#22A55B!important;border-color:#22A55B!important;color:#fff}
   .choice.right .k{color:#fff}
   .choice.wrong{background:#D64545!important;border-color:#D64545!important;color:#fff}
   .choice.wrong .k{color:#fff}
-  .verdict{display:flex;gap:8px;align-items:baseline;font-size:13px;line-height:1.5}
+  .verdict{display:none;gap:9px;align-items:baseline;font-size:13.5px;line-height:1.55;margin-top:14px;
+    background:#F8F8FC;border:1px solid #E4E4EE;border-radius:12px;padding:12px 14px}
+  .verdict.on{display:flex}
   .verdict b{flex:0 0 auto}
-  .tile.ok .verdict b{color:#1F9D55}.tile.bad .verdict b{color:#D64545}
-  .fin{background:#fff;border:1px solid #DFDFDF;border-radius:12px;padding:18px;margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .verdict.ok b{color:#1F9D55}.verdict.bad b{color:#D64545}
+  .navrow{display:flex;align-items:center;justify-content:space-between;margin-top:14px;gap:10px}
+  .navbtn{border:1px solid #DFDFDF;background:#fff;border-radius:10px;padding:10px 16px;font:inherit;font-size:13px;
+    font-weight:700;color:#5B5B5B;cursor:pointer;touch-action:manipulation}
+  .navbtn:disabled{opacity:.35;cursor:default}
+  .navbtn.go{background:#3B29FF;border-color:#3B29FF;color:#fff}
+  .fin{background:#fff;border:1px solid #DFDFDF;border-radius:16px;padding:20px;margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;max-width:620px;margin-left:auto;margin-right:auto}
   .fin .big{font-size:17px;font-weight:800}
   @media(max-width:720px){
     .page{padding:20px 14px 48px}
-    .tiles{grid-template-columns:repeat(2,1fr)}
+    .fcard{min-height:230px;padding:24px 20px 36px}
+    .fcard .q{font-size:17px}
+    .choices{grid-template-columns:1fr}
   }
 </style>
 </head>
@@ -96,7 +98,17 @@
         <button class="newset" id="newset">↻ New set</button>
       </div>
       <div id="deck-msg"></div>
-      <div id="tiles" class="tiles"></div>
+      <div class="stage" id="stage" style="display:none">
+        <div class="prow"><span><b id="p-cur">1</b> of <span id="p-all">0</span></span><span id="p-hint">pick your answer</span></div>
+        <div class="pbar"><i id="p-fill" style="width:0%"></i></div>
+        <div class="fcard" id="fcard"><div class="q" id="f-q"></div><div class="src" id="f-src"></div></div>
+        <div class="choices" id="f-choices"></div>
+        <div class="verdict" id="f-verdict"></div>
+        <div class="navrow">
+          <button class="navbtn" id="nav-prev">← Previous</button>
+          <button class="navbtn go" id="nav-next" style="display:none">Continue →</button>
+        </div>
+      </div>
       <div id="fin" class="fin" style="display:none"></div>
     </div>
   </div>
@@ -133,7 +145,7 @@ async function openDeck(off,title,refresh){
   CUR=off; ANSWERED=0; CORRECT=0;
   $('home').style.display='none'; $('deckview').style.display='';
   $('deck-title').textContent=title||'Deck';
-  $('fin').style.display='none'; $('tiles').innerHTML=''; updateScore(0);
+  $('fin').style.display='none'; $('stage').style.display='none'; updateScore(0);
   $('deck-msg').innerHTML='<div class="loading">Writing your quiz from the course material <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div>';
   let d;
   try{ d=await fetch('/api/quizlets/deck/'+encodeURIComponent(off)+(refresh?'?refresh=1':''),{credentials:'same-origin'}).then(r=>r.json()); }
@@ -141,61 +153,87 @@ async function openDeck(off,title,refresh){
   if(d.error==='generation_model_down'){ $('deck-msg').innerHTML='<div class="notice">The answer model isn\'t loaded right now — try again in a minute.</div>'; return; }
   if(!(d.cards||[]).length){ $('deck-msg').innerHTML='<div class="notice">No readable material is ingested for this course yet, so there\'s nothing to quiz on. Sync the course materials first.</div>'; return; }
   $('deck-msg').innerHTML='';
-  TOTAL=d.cards.length; updateScore();
-  $('tiles').innerHTML=d.cards.map((c,i)=>
-    '<div class="tile" data-qid="'+esc(c.qid)+'">'
-    +'<div class="inner">'
-    +'<div class="face front" role="button" tabindex="0"><span class="n">'+(i+1)+'</span><span class="h">tap to flip</span></div>'
-    +'<div class="face back">'
-      +'<div class="q">'+esc(c.q)+'</div>'
-      +(c.source?'<div class="src">from '+esc(c.source)+'</div>':'')
-      +'<div class="choices">'+c.choices.map((ch,j)=>
-        '<button class="choice" data-j="'+j+'"><span class="k">'+String.fromCharCode(65+j)+'</span><span>'+esc(ch)+'</span></button>').join('')+'</div>'
-      +'<div class="verdict" style="display:none"></div>'
-    +'</div></div></div>').join('');
-  document.querySelectorAll('.tile .face.front').forEach(f=>f.addEventListener('click',()=>{
-    f.closest('.tile').classList.add('flip');
-    f.closest('.tile').scrollIntoView({behavior:'smooth',block:'nearest'});
-  }));
-  document.querySelectorAll('.tile .choice').forEach(b=>b.addEventListener('click',()=>answer(b)));
+  CARDS=d.cards; STATE=CARDS.map(()=>null); IDX=0;
+  TOTAL=CARDS.length; updateScore();
+  $('stage').style.display=''; $('p-all').textContent=TOTAL;
+  renderCard();
 }
 
+// ── one flashcard at a time ──
+let CARDS=[], STATE=[], IDX=0;
+function renderCard(){
+  const c=CARDS[IDX], st=STATE[IDX];
+  $('p-cur').textContent=IDX+1;
+  $('p-fill').style.width=Math.round(100*(IDX+(st?1:0))/TOTAL)+'%';
+  $('f-q').textContent=c.q;
+  $('f-src').textContent=c.source?('from '+c.source):'';
+  const card=$('fcard'); card.classList.remove('ok','bad');
+  $('f-choices').innerHTML=c.choices.map((ch,j)=>
+    '<button class="choice" data-j="'+j+'"><span class="k">'+String.fromCharCode(65+j)+'</span><span>'+esc(ch)+'</span></button>').join('');
+  const v=$('f-verdict'); v.className='verdict'; v.innerHTML='';
+  $('p-hint').textContent='pick your answer';
+  if(st){ paintGraded(st); }
+  document.querySelectorAll('#f-choices .choice').forEach(b=>b.addEventListener('click',()=>answer(b)));
+  $('nav-prev').disabled = IDX===0;
+  $('nav-next').style.display = st ? '' : 'none';
+  $('nav-next').textContent = (IDX+1>=TOTAL) ? 'Finish' : 'Continue →';
+}
+function paintGraded(st){
+  const btns=document.querySelectorAll('#f-choices .choice');
+  btns.forEach(x=>x.disabled=true);
+  btns[st.answer] && btns[st.answer].classList.add('right');
+  if(!st.correct && btns[st.chose]) btns[st.chose].classList.add('wrong');
+  $('fcard').classList.add(st.correct?'ok':'bad');
+  const v=$('f-verdict');
+  v.className='verdict on '+(st.correct?'ok':'bad');
+  v.innerHTML='<b>'+(st.correct?'✓ Correct':'✗ Not quite')+'</b><span>'+esc(st.why||'')
+    +(st.source?' <em style="color:#8A8A8A">('+esc(st.source)+')</em>':'')+'</span>';
+  $('p-hint').textContent = st.correct?'nice — keep going':'worth a second look';
+  $('nav-next').style.display='';
+}
 async function answer(btn){
-  const tile=btn.closest('.tile');
-  if(tile.classList.contains('done')) return;
-  tile.classList.add('done');
-  tile.querySelectorAll('.choice').forEach(x=>x.disabled=true);
+  if(STATE[IDX]) return;
+  document.querySelectorAll('#f-choices .choice').forEach(x=>x.disabled=true);
   let g;
   try{
     g=await fetch('/api/quizlets/attempt',{method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({offering_id:CUR,qid:tile.dataset.qid,choice:+btn.dataset.j})}).then(r=>{
+      body:JSON.stringify({offering_id:CUR,qid:CARDS[IDX].qid,choice:+btn.dataset.j})}).then(r=>{
         if(!r.ok) throw new Error(r.status); return r.json();});
   }catch(e){
-    tile.classList.remove('done');
-    tile.querySelectorAll('.choice').forEach(x=>x.disabled=false);
-    const v=tile.querySelector('.verdict');
-    v.style.display='flex'; v.innerHTML='<b>!</b><span>Could not record that — tap your answer again.</span>';
+    document.querySelectorAll('#f-choices .choice').forEach(x=>x.disabled=false);
+    const v=$('f-verdict'); v.className='verdict on';
+    v.innerHTML='<b>!</b><span>Could not record that — tap your answer again.</span>';
     return;
   }
-  const choices=tile.querySelectorAll('.choice');
-  choices[g.answer].classList.add('right');
-  if(g.correct){ tile.classList.add('ok'); CORRECT++; }
-  else { tile.classList.add('bad'); btn.classList.add('wrong'); }
-  const v=tile.querySelector('.verdict');
-  v.style.display='flex';
-  v.innerHTML='<b>'+(g.correct?'✓ Correct':'✗ Not quite')+'</b><span>'+esc(g.why||'')
-    +(g.source?' <em style="color:#8A8A8A">('+esc(g.source)+')</em>':'')+'</span>';
+  STATE[IDX]={answer:g.answer, chose:+btn.dataset.j, correct:!!g.correct,
+              why:g.why||'', source:g.source||''};
+  if(g.correct) CORRECT++;
   ANSWERED++; updateScore();
-  if(ANSWERED>=TOTAL){
-    const pct=Math.round(100*CORRECT/TOTAL);
-    $('fin').style.display='flex';
-    $('fin').innerHTML='<span class="big">'+CORRECT+'/'+TOTAL+' — '+pct+'%</span>'
-      +'<span style="color:#5B5B5B">'+(pct>=80?'Strong. Ask for a new set to go deeper.':'Worth another pass — replay or deal a new set.')+'</span>'
-      +'<button class="newset" onclick="openDeck(CUR,document.getElementById(\'deck-title\').textContent,1)">↻ New set</button>';
-    $('fin').scrollIntoView({behavior:'smooth',block:'nearest'});
-  }
+  paintGraded(STATE[IDX]);
+  $('p-fill').style.width=Math.round(100*(IDX+1)/TOTAL)+'%';
 }
+function nextCard(){
+  if(IDX+1>=TOTAL){ finish(); return; }
+  IDX++; renderCard();
+}
+function finish(){
+  const pct=Math.round(100*CORRECT/TOTAL);
+  $('stage').style.display='none';
+  $('fin').style.display='flex';
+  $('fin').innerHTML='<span class="big">'+CORRECT+'/'+TOTAL+' — '+pct+'%</span>'
+    +'<span style="color:#5B5B5B">'+(pct>=80?'Strong. Ask for a new set to go deeper.':'Worth another pass — replay or deal a new set.')+'</span>'
+    +'<button class="newset" onclick="openDeck(CUR,document.getElementById(\'deck-title\').textContent,1)">↻ New set</button>';
+}
+$('nav-prev').addEventListener('click',()=>{ if(IDX>0){ IDX--; renderCard(); } });
+$('nav-next').addEventListener('click',nextCard);
+document.addEventListener('keydown',e=>{
+  if($('deckview').style.display==='none'||$('stage').style.display==='none') return;
+  if(!STATE[IDX] && /^[1-4]$/.test(e.key)){ const b=document.querySelectorAll('#f-choices .choice')[+e.key-1]; if(b&&!b.disabled) b.click(); }
+  else if(!STATE[IDX] && /^[a-dA-D]$/.test(e.key)){ const b=document.querySelectorAll('#f-choices .choice')[e.key.toLowerCase().charCodeAt(0)-97]; if(b&&!b.disabled) b.click(); }
+  else if(STATE[IDX] && (e.key==='Enter'||e.key===' '||e.key==='ArrowRight')){ e.preventDefault(); nextCard(); }
+  else if(e.key==='ArrowLeft' && IDX>0){ IDX--; renderCard(); }
+});
 
 function updateScore(){ $('s-ok').textContent=CORRECT; $('s-all').textContent=ANSWERED; }
 
