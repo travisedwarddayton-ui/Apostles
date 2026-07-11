@@ -73,7 +73,18 @@
   .coach-log{flex:1;overflow-y:auto;padding:8px 20px;display:flex;flex-direction:column;gap:8px;min-height:52px}
   .msg{max-width:92%;padding:8px 11px;border-radius:11px;font-size:12.5px;line-height:1.55;white-space:pre-wrap}
   .msg.me{align-self:flex-end;background:#3B29FF;color:#fff;border-bottom-right-radius:4px}
-  .msg.ai{align-self:flex-start;background:#F1EFFF;color:#26203F;border-bottom-left-radius:4px}
+  .msg.ai{align-self:flex-start;background:#F1EFFF;color:#26203F;border-bottom-left-radius:4px;white-space:normal}
+  .msg.ai b{color:#17103F}
+  .msg.ai ul,.msg.ai ol{margin:5px 0 5px 17px;padding:0}
+  .msg.ai li{margin:3px 0}
+  .msg.ai .rn{font-size:10px;font-weight:700;color:#3B29FF;background:#fff;border:1px solid #D9D4FF;border-radius:5px;padding:0 5px;white-space:nowrap}
+  .concept{padding:0 5px;border-radius:5px;font-weight:600;white-space:nowrap}
+  .c0{background:#E4E0FF;color:#3323C9}
+  .c1{background:#DCF3E6;color:#116A3E}
+  .c2{background:#FBEBC2;color:#8A5A06}
+  .c3{background:#FBDFEA;color:#A81E60}
+  .c4{background:#D8EFF2;color:#0B6B85}
+  .c5{background:#EFDFFC;color:#7318BE}
   .msg.hint{align-self:stretch;background:none;color:#9A9A9A;font-size:11.5px;text-align:center;padding:2px}
   .coach-in{display:flex;gap:8px;padding:10px 20px 14px}
   .coach-in textarea{flex:1;border:1px solid #DFDFDF;border-radius:10px;padding:9px 12px;font-family:inherit;font-size:12.5px;resize:none;height:40px;max-height:90px}
@@ -339,7 +350,7 @@ function renderBrief(){
     <div class="bp"><b>${esc(seg.title)}</b></div>
     ${brief.purpose?'<div class="bp">'+esc(brief.purpose)+'</div>':(intent?'<div class="bp">'+intent+'</div>':'')}
     ${(brief.serves&&brief.serves.length)?'<div class="briefserves">Serves: '+brief.serves.map(c=>'<span class="rn">R'+c.n+'</span>'+esc(c.text)).join(' · ')+'</div>':''}
-    ${qs.length?'<div class="bq-h">Questions — your answers ARE this section:</div><ol class="bq">'+qs.map(q=>'<li title="Ask the coach about this question">'+esc(q)+'</li>').join('')+'</ol>':''}
+    ${qs.length?'<div class="bq-h">Questions — your answers ARE this section:</div><ol class="bq">'+qs.map(q=>'<li title="Ask the coach about this question">'+mdCoach(q)+'</li>').join('')+'</ol>':''}
     ${(brief.look_for&&brief.look_for.length)?'<div class="bq-h">Worth noticing in the readings:</div><ul class="bq">'+brief.look_for.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':''}
     ${(brief.readings&&brief.readings.length)?'<details class="brd"><summary>Readings pulled for this section ('+brief.readings.length+')</summary>'+brief.readings.map(r=>'<div class="brx"><b>'+esc(r.label)+'</b><div>'+esc(r.excerpt)+'</div></div>').join('')+'</details>':''}
   </div>`;
@@ -472,10 +483,31 @@ async function approveSegment(idx){
 }
 
 /* ── coach chat ── */
+// The coach speaks a tiny markup contract (prompted server-side): **bold**,
+// [[concept]] tags, R-numbers, "-" bullets. Render it — same concept, same
+// color, every time (hash → palette), so ideas separate visually.
+function conceptHue(str){ let h=0; for(const c of str) h=(h*31+c.charCodeAt(0))>>>0; return h%6; }
+function mdCoach(t){
+  let x=esc(t);
+  x=x.replace(/\[\[([^\]\n]{1,60})\]\]/g,(m,c)=>'<span class="concept c'+conceptHue(c.trim().toLowerCase())+'">'+c.trim()+'</span>');
+  x=x.replace(/\*\*([^*\n]+)\*\*/g,'<b>$1</b>');
+  x=x.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/gm,'$1<i>$2</i>');
+  x=x.replace(/\bR(\d{1,2})\b/g,'<span class="rn">R$1</span>');
+  const lines=x.split('\n'); const out=[]; let mode=null;
+  const close=()=>{ if(mode){ out.push(mode==='ul'?'</ul>':'</ol>'); mode=null; } };
+  for(const ln of lines){
+    const mU=ln.match(/^\s*[-•]\s+(.*)/), mO=ln.match(/^\s*\d+[.)]\s+(.*)/);
+    if(mU){ if(mode!=='ul'){close();out.push('<ul>');mode='ul';} out.push('<li>'+mU[1]+'</li>'); }
+    else if(mO){ if(mode!=='ol'){close();out.push('<ol>');mode='ol';} out.push('<li>'+mO[1]+'</li>'); }
+    else { close(); if(ln.trim()) out.push('<p style="margin:0 0 6px">'+ln+'</p>'); }
+  }
+  close(); return out.join('');
+}
 function coachSay(role, text){
   const log=$('coach-log');
   const d=document.createElement('div'); d.className='msg '+(role==='me'?'me':'ai');
-  d.textContent=text; log.appendChild(d); log.scrollTop=log.scrollHeight;
+  if(role==='me') d.textContent=text; else d.innerHTML=mdCoach(text);
+  log.appendChild(d); log.scrollTop=log.scrollHeight;
 }
 async function coachAsk(){
   const ta=$('coach-q'); const q=(ta.value||'').trim(); if(!q) return;
