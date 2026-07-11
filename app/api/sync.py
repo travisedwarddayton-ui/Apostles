@@ -119,6 +119,16 @@ async def _run_full_sync(email: str) -> None:
             summary["status"] = "failed"
             summary["reason"] = str(e)[:300]
             logger.exception("[sync/_run_full_sync] populi ingest failed")
+        # Reconcile: close browserless gaps (failed link fetches, missing
+        # classification/maps) and record what remains, so every login ends
+        # with a known Apostles ⇄ Populi delta.
+        try:
+            from app.populi.gap import course_gaps, heal_gaps
+            summary["healed"] = await heal_gaps(email)
+            gaps = course_gaps(email)
+            summary["gaps_remaining"] = sum(g["gap_count"] for g in gaps)
+        except Exception:
+            logger.exception("[sync/_run_full_sync] gap reconciliation failed")
         summary["finished_at"] = datetime.now(timezone.utc).isoformat()
         _persist_sync_status(email, summary)
         return
@@ -239,6 +249,25 @@ async def populi_course_files(offering_id: str, request: Request):
     from app.populi.materials import read_course_files
     files = read_course_files(email, offering_id)
     return {"offering_id": offering_id, "files": files, "count": len(files)}
+
+
+@router.get("/populi/gaps")
+async def populi_gaps(request: Request):
+    """Apostles ⇄ Populi reconciliation report, per course (graph-side audit)."""
+    email = _student_email(request)
+    from app.populi.gap import course_gaps
+    gaps = course_gaps(email)
+    return {"courses": gaps, "total_gaps": sum(g["gap_count"] for g in gaps)}
+
+
+@router.post("/populi/gaps/heal")
+async def populi_gaps_heal(request: Request, background_tasks: BackgroundTasks):
+    """Close every gap that needs no Populi session (link refetch, cached
+    classification/mapping). Populi-side drift heals on the next sync."""
+    email = _student_email(request)
+    from app.populi.gap import heal_gaps
+    background_tasks.add_task(heal_gaps, email)
+    return {"ok": True, "queued": True}
 
 
 @router.get("/populi/course/{offering_id}/week/{lesson_id}/keypoints")
