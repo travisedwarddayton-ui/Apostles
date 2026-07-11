@@ -462,6 +462,60 @@ async def get_paper(aid: str, request: Request):
     return {"assignment": asg, "bibliography": build_bibliography(paper["segments"]), **paper}
 
 
+_INLINE_TAG = None  # compiled lazily below
+
+
+def _runs_from_block(b: dict):
+    """[(text, bold, italic, underline)] from a block — uses the canvas's
+    sanitized inline html when present so the student's formatting survives
+    into the exported file; plain text otherwise."""
+    import re as _re
+    from html import unescape as _unesc
+    global _INLINE_TAG
+    if _INLINE_TAG is None:
+        _INLINE_TAG = _re.compile(r"</?(?:b|strong|i|em|u|br)\s*/?>", _re.I)
+    raw = b.get("html") or ""
+    if not raw:
+        txt = (b.get("text") or "").strip()
+        return [(txt, False, False, False)] if txt else []
+    out, bold, ital, und, pos = [], 0, 0, 0, 0
+    for m in _INLINE_TAG.finditer(raw):
+        if m.start() > pos:
+            out.append((_unesc(raw[pos:m.start()]), bold > 0, ital > 0, und > 0))
+        t = m.group(0).lower()
+        closing = t.startswith("</")
+        name = t.strip("</> ").rstrip("/").strip()
+        if name in ("b", "strong"):
+            bold += -1 if closing else 1
+        elif name in ("i", "em"):
+            ital += -1 if closing else 1
+        elif name == "u":
+            und += -1 if closing else 1
+        elif name == "br":
+            out.append(("\n", bold > 0, ital > 0, und > 0))
+        pos = m.end()
+    if pos < len(raw):
+        out.append((_unesc(raw[pos:]), bold > 0, ital > 0, und > 0))
+    return [(t, b_, i_, u_) for (t, b_, i_, u_) in out if t]
+
+
+def _exportable_segments(paper: dict):
+    """Every section the student has actually written (draft or approved) —
+    with its title, so the document reads as the paper, not loose paragraphs.
+    A leading block-heading that duplicates the section title is dropped
+    (older drafts stored the title as their first block)."""
+    for seg in paper.get("segments") or []:
+        blocks = seg.get("blocks") or []
+        if not blocks:
+            continue
+        first = blocks[0]
+        if (first.get("type") == "heading" and (first.get("text") or "").strip().lower()
+                == (seg.get("title") or "").strip().lower()):
+            blocks = blocks[1:]
+        if blocks:
+            yield {**seg, "blocks": blocks}
+
+
 @router.get("/paper/{aid}/export.docx")
 async def export_paper(aid: str, request: Request):
     email = _email(request)
@@ -473,20 +527,22 @@ async def export_paper(aid: str, request: Request):
     doc = Document()
     doc.add_heading(asg["title"] if asg else (paper.get("title") or "Paper"), level=0)
     any_content = False
-    for seg in paper["segments"]:
-        if seg.get("status") != "approved" or not seg.get("blocks"):
-            continue
+    for seg in _exportable_segments(paper):
+        doc.add_heading((seg.get("title") or "").strip() or "Section", level=1)
         for b in seg["blocks"]:
             txt = (b.get("text") or "").strip()
             if not txt:
                 continue
             if b.get("type") == "heading":
-                doc.add_heading(txt, level=min(3, max(1, b.get("level", 2))))
+                doc.add_heading(txt, level=min(3, max(2, b.get("level", 2))))
             else:
-                doc.add_paragraph(txt)
+                para = doc.add_paragraph()
+                for t, b_, i_, u_ in _runs_from_block(b):
+                    run = para.add_run(t)
+                    run.bold, run.italic, run.underline = b_, i_, u_
             any_content = True
     if not any_content:
-        raise HTTPException(400, "No approved sections to export yet")
+        raise HTTPException(400, "Nothing written yet — the export carries your own words only")
     bib = build_bibliography(paper["segments"])
     if bib:
         doc.add_heading("Bibliography", level=1)
@@ -525,17 +581,32 @@ async def export_paper_pdf(aid: str, request: Request):
 
     story = [Paragraph(_esc((asg or {}).get("title") or paper.get("title") or "Paper"), title_st)]
     any_content = False
-    for seg in paper["segments"]:
-        if seg.get("status") != "approved" or not seg.get("blocks"):
-            continue
+    sec_st = ParagraphStyle("PSec", parent=h_st, fontSize=14, spaceBefore=18)
+
+    def _markup(b: dict) -> str:
+        parts = []
+        for t, b_, i_, u_ in _runs_from_block(b):
+            t = _esc(t).replace("\n", "<br/>")
+            if u_:
+                t = f"<u>{t}</u>"
+            if i_:
+                t = f"<i>{t}</i>"
+            if b_:
+                t = f"<b>{t}</b>"
+            parts.append(t)
+        return "".join(parts)
+
+    for seg in _exportable_segments(paper):
+        story.append(Paragraph(_esc((seg.get("title") or "").strip() or "Section"), sec_st))
         for b in seg["blocks"]:
             txt = (b.get("text") or "").strip()
             if not txt:
                 continue
-            story.append(Paragraph(_esc(txt), h_st if b.get("type") == "heading" else body_st))
+            story.append(Paragraph(_markup(b) or _esc(txt),
+                                   h_st if b.get("type") == "heading" else body_st))
             any_content = True
     if not any_content:
-        raise HTTPException(400, "No approved sections to export yet")
+        raise HTTPException(400, "Nothing written yet — the export carries your own words only")
     bib = build_bibliography(paper["segments"])
     if bib:
         story.append(Spacer(1, 12))

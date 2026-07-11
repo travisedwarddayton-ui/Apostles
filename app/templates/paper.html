@@ -400,7 +400,7 @@ function renderBib(){
   }));
   $('bibwrap').style.display=out.length?'block':'none';
   $('bib').innerHTML=out.sort((a,b)=>a.localeCompare(b)).map(e=>'<div class="bibentry">'+esc(e)+'</div>').join('');
-  const any=approved.length>0;
+  const any=PAPER.segments.some(s=>s.blocks&&s.blocks.length);
   $('dl-docx').style.display=any?'inline-flex':'none';
   $('dl-pdf').style.display=any?'inline-flex':'none';
   if(any){ $('dl-docx').href='/api/paper/'+encodeURIComponent(AID)+'/export.docx';
@@ -425,6 +425,7 @@ async function flushSave(i){
     const d=await r.json(); PAPER.segments[i]=Object.assign(PAPER.segments[i],d.segment);
     DIRTY.delete(i);
     if(!DIRTY.size){ $('savestate').textContent='saved'; $('savestate').classList.remove('dirty'); }
+    renderBib();
   }catch(e){ notice('Save failed. Please try again.'); }
 }
 
