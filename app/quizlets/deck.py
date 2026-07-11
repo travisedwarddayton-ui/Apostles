@@ -57,9 +57,13 @@ def _qid(question: str) -> str:
     return hashlib.sha1(question.strip().lower().encode()).hexdigest()[:12]
 
 
-def _sample_material(email: str, offering_id: str) -> tuple[str, list[str]]:
-    """Excerpts sampled evenly across every document in the course.
-    Returns (excerpts_block, document_names)."""
+def _sample_material(email: str, offering_id: str,
+                     cursor: int = 0) -> tuple[str, list[str]]:
+    """Excerpts sampled across the course's documents. The context budget
+    only fits a handful of documents per deck, so ``cursor`` ROTATES the
+    starting document (and the within-document pick offsets) — each "New
+    set" walks a different stretch of the corpus until, over successive
+    decks, every document has been in scope. No silent fixed cap."""
     graph = get_student_graph(email)
     rows = graph.query(
         "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})"
@@ -72,10 +76,22 @@ def _sample_material(email: str, offering_id: str) -> tuple[str, list[str]]:
             by_doc.setdefault(rn or "course material", []).append(t)
     if not by_doc:
         return "", []
+    doc_names = list(by_doc.keys())
+    start = cursor % len(doc_names)
+    rotated = doc_names[start:] + doc_names[:start]
     block, names = "", []
-    for rn, chunks in by_doc.items():
-        picks = (chunks if len(chunks) <= PER_DOC else
-                 [chunks[round(i * (len(chunks) - 1) / (PER_DOC - 1))] for i in range(PER_DOC)])
+    for rn in rotated:
+        chunks = by_doc[rn]
+        if len(chunks) <= PER_DOC:
+            picks = chunks
+        else:
+            # slide the sampling window with the cursor so repeat visits to a
+            # long document quiz different passages, not the same four
+            span = len(chunks) - 1
+            offs = (cursor * PER_DOC) % max(len(chunks) - PER_DOC + 1, 1)
+            picks = [chunks[min(offs + round(i * span / (PER_DOC - 1)), span)]
+                     for i in range(PER_DOC)]
+            picks = list(dict.fromkeys(picks))
         part = "\n".join(p[:SNIPPET] for p in picks)
         if len(block) + len(part) > MAX_CONTEXT and names:
             break
@@ -114,7 +130,11 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False) -> dict:
     No material → {"cards": [], "reason": "no_material"}: fail closed.
     """
     graph = get_student_graph(email)
-    material, doc_names = _sample_material(email, offering_id)
+    crow = graph.query(
+        "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "
+        "RETURN coalesce(c.quiz_cursor, 0)", {"email": email, "off": offering_id}).result_set
+    cursor = int(crow[0][0]) if crow else 0
+    material, doc_names = _sample_material(email, offering_id, cursor=cursor)
     if not material:
         return {"cards": [], "reason": "no_material"}
     mhash = hashlib.sha1(material.encode()).hexdigest()[:16]
@@ -122,6 +142,12 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False) -> dict:
     cached = _read_cached(graph, email, offering_id)
     if cached and cached.get("hash") == mhash and not refresh:
         return cached
+
+    # a fresh deck is being generated — advance the rotation so the NEXT
+    # set covers the next stretch of the corpus
+    graph.query(
+        "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "
+        "SET c.quiz_cursor = $n", {"email": email, "off": offering_id, "n": cursor + 1})
 
     meta = graph.query(
         "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off}) "

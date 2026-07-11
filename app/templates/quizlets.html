@@ -71,10 +71,19 @@
   .fin{background:#fff;border:1px solid #DFDFDF;border-radius:16px;padding:20px;margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;max-width:620px;margin-left:auto;margin-right:auto}
   .fin .big{font-size:17px;font-weight:800}
   @media(max-width:720px){
-    .page{padding:20px 14px 48px}
-    .fcard{min-height:230px;padding:24px 20px 36px}
+    .page{padding:16px 14px calc(84px + env(safe-area-inset-bottom))}
+    .fcard{min-height:210px;max-height:46vh;padding:22px 18px 34px;border-radius:16px}
     .fcard .q{font-size:17px}
-    .choices{grid-template-columns:1fr}
+    .choices{grid-template-columns:1fr;gap:9px}
+    .choice{padding:14px;min-height:48px}          /* comfortable thumb targets */
+    .deckbar h2{font-size:15px}
+    /* keep Previous/Continue under the thumb, above the home indicator */
+    .navrow{position:fixed;left:0;right:0;bottom:0;margin:0;z-index:20;
+      padding:10px 14px calc(10px + env(safe-area-inset-bottom));
+      background:rgba(255,255,255,.94);backdrop-filter:blur(8px);
+      border-top:1px solid #E8E8EF}
+    .navbtn{min-height:46px;flex:1}
+    .navbtn.go{flex:2}
   }
 </style>
 </head>
