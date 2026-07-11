@@ -124,9 +124,11 @@ async def _run_full_sync(email: str) -> None:
         # with a known Apostles ⇄ Populi delta.
         try:
             from app.populi.gap import course_gaps, heal_gaps
+            from app.populi.taxonomy import stamp_coverage
             summary["healed"] = await heal_gaps(email)
             gaps = course_gaps(email)
             summary["gaps_remaining"] = sum(g["gap_count"] for g in gaps)
+            summary["coverage"] = stamp_coverage(email)
         except Exception:
             logger.exception("[sync/_run_full_sync] gap reconciliation failed")
         summary["finished_at"] = datetime.now(timezone.utc).isoformat()
@@ -316,6 +318,36 @@ async def populi_course_image(offering_id: str, request: Request):
     data, ctype = got
     return Response(content=data, media_type=ctype,
                     headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/populi/coverage")
+async def populi_coverage(request: Request):
+    """The taxonomy coverage report — what of the declared course shape we
+    hold, with evidence. Pure read (no crawling, no healing)."""
+    email = _student_email(request)
+    from app.populi.taxonomy import course_coverage
+    report = course_coverage(email)
+    return {"courses": report,
+            "unsatisfied_total": sum(len(c["unsatisfied"]) for c in report)}
+
+
+@router.post("/populi/coverage/poll")
+async def populi_coverage_poll(request: Request):
+    """Ad-hoc poll (Travis: initial sync + on-demand): climb the browserless
+    rungs of the evolution ladder for anything unsatisfied — heal (link
+    refetch, cached classify/map/distill rebuilds) — then re-measure and
+    stamp. Populi-side rungs (recrawl) belong to the next sync."""
+    email = _student_email(request)
+    from app.populi.gap import heal_gaps
+    from app.populi.taxonomy import course_coverage, stamp_coverage
+    before = course_coverage(email)
+    healed = await heal_gaps(email)
+    summary = stamp_coverage(email)
+    after = course_coverage(email)
+    return {"healed": healed, "summary": summary,
+            "unsatisfied_before": sum(len(c["unsatisfied"]) for c in before),
+            "unsatisfied_after": sum(len(c["unsatisfied"]) for c in after),
+            "courses": after}
 
 
 @router.get("/populi/course/{offering_id}/assignments")
