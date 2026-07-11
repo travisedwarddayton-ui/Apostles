@@ -9,6 +9,7 @@ Scales to thousands of students via:
 
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 
 from app.mongo_driver import get_students_collection
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 SYNC_INTERVAL_SECONDS = 900       # 15 minutes
 CONCURRENCY = 5                    # Process N students at a time
 GDS_INTERVAL_HOURS = 6
+POPULI_RESYNC_HOURS = float(os.environ.get("POPULI_RESYNC_HOURS", "6"))
 
 
 async def _process_student(email: str):
@@ -84,6 +86,51 @@ async def _process_student_gds(email: str):
         logger.exception(f"GDS failed for {email}")
 
 
+async def _process_student_populi(email: str):
+    """Periodic Populi drift heal (every POPULI_RESYNC_HOURS) — the same full
+    pipeline the login sync runs, on a clock, so a professor publishing a new
+    lesson mid-week reaches every student without waiting for their next login.
+    General by construction: any student whose graph holds Populi courses and
+    whose credentials resolve; fail-closed otherwise (next login heals)."""
+    from app.populi.gap import course_gaps, heal_gaps
+    from app.populi.ingest import _resolve_credentials, ingest_all
+    students = get_students_collection()
+    doc = await students.find_one({"email": email}, {"populi_resynced_at": 1})
+    last = (doc or {}).get("populi_resynced_at")
+    if last is not None:
+        hours = (datetime.now(timezone.utc)
+                 - last.replace(tzinfo=timezone.utc)).total_seconds() / 3600
+        if hours < POPULI_RESYNC_HOURS:
+            return
+    graph = get_student_graph(email)
+    rs = graph.query(
+        "MATCH (:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse) "
+        "WHERE c.platform = 'populi' AND coalesce(c.is_current, true) "
+        "RETURN count(c)", {"e": email}).result_set
+    if not rs or not rs[0][0]:
+        return
+    _u, pwd = _resolve_credentials(email, None, None)
+    if not pwd:
+        return  # no standing credentials — drift heals at next portal login
+    try:
+        logger.info(f"Populi re-sync for {email}")
+        res = await ingest_all(email, do_embed=True)
+        if res.get("status") != "ok":
+            logger.warning(f"Populi re-sync for {email}: {res.get('status')} {res.get('error')}")
+            return
+        healed = await heal_gaps(email)
+        gaps = sum(g["gap_count"] for g in course_gaps(email))
+        await students.update_one(
+            {"email": email},
+            {"$set": {"populi_resynced_at": datetime.now(timezone.utc),
+                      "populi_gaps_remaining": gaps}})
+        logger.info(f"Populi re-sync complete for {email}: "
+                    f"{res.get('course_count')} courses, {res.get('files_stored')} files, "
+                    f"healed={healed}, gaps_remaining={gaps}")
+    except Exception:
+        logger.exception(f"Populi re-sync failed for {email}")
+
+
 async def sync_loop():
     """Main worker loop — processes all students concurrently."""
     try:
@@ -117,6 +164,14 @@ async def sync_loop():
                 # GDS runs sequentially (memory-intensive, can't parallelize projections)
                 for email in emails:
                     await _process_student_gds(email)
+
+            # Populi drift heal — over ALL students (portal-credential students
+            # have no refresh_token, so the OAuth list above misses them).
+            # Sequential: one CDP browser, and embed swaps the single GPU.
+            all_emails = [doc['email'] async for doc in
+                          students.find({}, {'email': 1})]
+            for email in all_emails:
+                await _process_student_populi(email)
 
         except Exception:
             logger.exception("Sync cycle failed")

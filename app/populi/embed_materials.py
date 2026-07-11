@@ -146,47 +146,79 @@ def _ocr_pdf(data: bytes) -> str:
     import fitz  # PyMuPDF
     import pytesseract
     from PIL import Image
-    doc = fitz.open(stream=data, filetype="pdf")
-    out = []
-    for i, pg in enumerate(doc):
-        pix = pg.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
-        img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    def _page_words(img):
         d = pytesseract.image_to_data(img, output_type=pytesseract.Output.DICT)
         lines: list[list[str]] = []
+        confs: list[float] = []
         prev_key = None
         for j, word in enumerate(d["text"]):
             if not word.strip() or float(d["conf"][j]) < 10:
                 continue
+            confs.append(float(d["conf"][j]))
             key = (d["block_num"][j], d["par_num"][j], d["line_num"][j])
             if key != prev_key:
                 lines.append([])
                 prev_key = key
             lines[-1].append(word)
-        out.append("\n".join(" ".join(w) for w in lines))
+        return ("\n".join(" ".join(w) for w in lines),
+                sum(confs) / len(confs) if confs else 0.0)
+
+    doc = fitz.open(stream=data, filetype="pdf")
+    out = []
+    for i, pg in enumerate(doc):
+        pix = pg.get_pixmap(dpi=200, colorspace=fitz.csGRAY)
+        img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+        text, conf = _page_words(img)
+        if conf < 40:
+            # low confidence usually means the scan is rotated (tesseract
+            # reads an upside-down page as letter soup). Ask OSD for the
+            # angle when available; otherwise race the 180° flip and keep
+            # whichever reads better.
+            rots = []
+            try:
+                m = re.search(r"Rotate:\s*(\d+)", pytesseract.image_to_osd(img))
+                if m and int(m.group(1)) % 360:
+                    rots.append(int(m.group(1)) % 360)
+            except Exception:
+                pass
+            for rot in rots or [180]:
+                t2, c2 = _page_words(img.rotate(-rot, expand=True))
+                if c2 > conf:
+                    text, conf = t2, c2
+        out.append(text)
         if i % 10 == 0:
             logger.info("[populi embed] OCR page %d/%d", i + 1, doc.page_count)
     return "\n".join(out)
 
 
 def _extract_pdf(data: bytes, *, ocr: bool = False) -> str:
+    n_pages = 1
     try:
         import pdfplumber
         out = []
         with pdfplumber.open(BytesIO(data)) as pdf:
             for pg in pdf.pages:
                 out.append(pg.extract_text() or "")
+        n_pages = max(len(out), 1)
         text = "\n".join(out)
     except Exception:
         from pypdf import PdfReader
         reader = PdfReader(BytesIO(data))
+        n_pages = max(len(reader.pages), 1)
         text = "\n".join((pg.extract_text() or "") for pg in reader.pages)
-    if not _text_garbage(text):
+
+    def _too_thin(t: str) -> bool:
+        # a scanned PDF extracts almost NOTHING (not garbage) — a page of
+        # prose is >1000 chars, so far under ~25/page means image-only
+        return len(t.strip()) < max(200, 25 * n_pages)
+
+    if not _text_garbage(text) and not _too_thin(text):
         return text
     try:
         import fitz  # PyMuPDF
         doc = fitz.open(stream=data, filetype="pdf")
         retext = "\n".join(pg.get_text() for pg in doc)
-        if retext.strip() and not _text_garbage(retext):
+        if retext.strip() and not _text_garbage(retext) and not _too_thin(retext):
             return retext
     except Exception as e:
         logger.warning("[populi embed] pymupdf fallback failed: %s", e)

@@ -160,14 +160,32 @@ async def heal_gaps(email: str) -> dict:
     async with httpx.AsyncClient(headers=_FETCH_HEADERS, timeout=25.0,
                                  follow_redirects=True) as client:
         for rid, name, url, cid in rows:
+            tls_verified = True
             try:
                 resp = await client.get(url)
                 body = resp.content
                 ctype = (resp.headers.get("content-type") or "").split(";")[0].strip()
                 ok = resp.status_code == 200 and body and len(body) <= MAX_LINK_BYTES
             except Exception as e:
-                logger.info("[populi gap] link retry failed %s: %s", url, e)
                 ok = False
+                if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                    # public reading material behind a broken cert chain
+                    # (missing intermediate — browsers tolerate it via AIA).
+                    # Fetch unverified but mark the resource so the
+                    # compromise stays visible, never silent.
+                    try:
+                        async with httpx.AsyncClient(
+                                headers=_FETCH_HEADERS, timeout=25.0,
+                                follow_redirects=True, verify=False) as c2:
+                            resp = await c2.get(url)
+                        body = resp.content
+                        ctype = (resp.headers.get("content-type") or "").split(";")[0].strip()
+                        ok = resp.status_code == 200 and body and len(body) <= MAX_LINK_BYTES
+                        tls_verified = False
+                    except Exception as e2:
+                        logger.info("[populi gap] link retry failed %s: %s", url, e2)
+                else:
+                    logger.info("[populi gap] link retry failed %s: %s", url, e)
             if not ok:
                 healed["links_still_failed"] += 1
                 continue
@@ -182,9 +200,10 @@ async def heal_gaps(email: str) -> dict:
             graph.query(
                 "MATCH (r:LMSResource {lms_id:$rid}) "
                 "SET r.mongo_id=$mid, r.content_type=$ct, r.bytes=$b, "
-                "    r.fetch_status='ok', r.embed_status=null, r.updated_at=$now",
+                "    r.fetch_status='ok', r.tls_verified=$tls, "
+                "    r.embed_status=null, r.updated_at=$now",
                 {"rid": rid, "mid": str(grid_id), "ct": ctype,
-                 "b": len(body), "now": now})
+                 "b": len(body), "tls": tls_verified, "now": now})
             healed["links_recovered"] += 1
 
     for g in course_gaps(email):
