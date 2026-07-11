@@ -292,6 +292,10 @@ async def course_page(offering_id: str, request: Request):
         return RedirectResponse("/dashboard")
     files = read_course_files(email, offering_id)   # only to detect "never synced"
     lessons = build_course_weeks(email, offering_id)
+    titles = " ".join((l.get("title") or "").lower() for l in lessons)
+    group_label = ("Course by week" if "week" in titles
+                   else "Course by lesson" if "lesson" in titles
+                   else "Course outline")
     student = {
         "email": email,
         "name": email.split("@")[0],
@@ -301,6 +305,7 @@ async def course_page(offering_id: str, request: Request):
         "course.html",
         {"request": request, "student": student, "course": course,
          "files": files, "lessons": lessons, "offering_id": offering_id,
+         "group_label": group_label,
          "institution": branding_for_institution(student["domain"])},
     )
     resp.headers["Cache-Control"] = "no-store"

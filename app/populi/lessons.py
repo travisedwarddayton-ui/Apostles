@@ -258,6 +258,92 @@ async def persist_course_lessons(context, email: str, offering_id: str,
 
 
 _WEEK_RE = re.compile(r"week\s*(\d+)", re.I)
+_NUM_RE = re.compile(r"\d+")
+
+
+def _title_nums(t: str) -> set[int]:
+    """Every unit number a title claims, range-aware: 'Weeks 1 and 2' → {1,2},
+    'Lesson 3' → {3}, 'Weeks 5-6' → {5,6}. Week/lesson/module/unit share one
+    numbering in practice (COMP I: assignment 'Week 3' ↔ lesson 'Lesson 3')."""
+    return {int(n) for n in _NUM_RE.findall(t or "") if int(n) < 200}
+
+
+async def map_assignments_to_lessons(email: str, offering_id: str) -> dict:
+    """One LLM-built map per course: assignment_id → lesson_id (or null for
+    course-wide work). Professors name things every way imaginable — Week N,
+    Lesson N, 'Weeks 1 and 2', topic-only — so the model does the matching
+    (agentic, not rules; validated across 3 differently-named courses).
+    Cached on the course node, keyed by the hash of both title lists."""
+    import json as _json
+    from app.qwen import QwenError, chat_json
+    graph = get_student_graph(email)
+    lessons = [(r[0], r[1] or "") for r in graph.query(
+        "MATCH (c:LMSCourse {lms_id:$off})-[:HAS_LESSON]->(l:LMSLesson) "
+        "RETURN l.lms_id, l.title ORDER BY l.position",
+        {"off": offering_id}).result_set]
+    asgs = [(r[0], r[1] or "") for r in graph.query(
+        "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})"
+        "-[:HAS_ASSIGNMENT]->(a:LMSAssignment) RETURN a.lms_id, a.title",
+        {"e": email, "off": offering_id}).result_set]
+    if not lessons or not asgs:
+        return {}
+    digest = hashlib.sha256(_json.dumps([lessons, asgs]).encode()).hexdigest()[:16]
+    row = graph.query(
+        "MATCH (c:LMSCourse {lms_id:$off}) RETURN c.asg_map_json, c.asg_map_hash",
+        {"off": offering_id}).result_set
+    if row and row[0][0] and row[0][1] == digest:
+        try:
+            return _json.loads(row[0][0])
+        except Exception:
+            pass
+    mapping: dict = {}
+    try:
+        out = await chat_json(
+            [{"role": "system", "content":
+                '/no_think Output ONLY {"map":{"<assignment_id>":"<lesson_id or null>"}}. '
+                "Assign each assignment to the lesson it belongs to. Match by unit "
+                "number (week/lesson/module/unit share one numbering: assignment "
+                "'Week 3' belongs to lesson 'Lesson 3'), by ranges ('Weeks 1 and 2' "
+                "covers 1 and 2), and by topic when titles share a subject. "
+                "Course-wide work (finals, projects with no unit) → null. Map EVERY "
+                "assignment id; never invent lesson ids."},
+             {"role": "user", "content":
+                "LESSONS:\n" + "\n".join(f"  {i} :: {t}" for i, t in lessons)
+                + "\n\nASSIGNMENTS:\n" + "\n".join(f"  {i} :: {t}" for i, t in asgs)}],
+            max_tokens=900, temperature=0.0)
+        raw = (out or {}).get("map") or {}
+        lesson_ids = {i for i, _ in lessons}
+        lesson_titles = dict(lessons)
+        asg_titles = dict(asgs)
+        mapping = {}
+        for a, l in raw.items():
+            if not l or str(l) not in lesson_ids:
+                continue
+            # deterministic veto: when both titles carry unit numbers and they
+            # don't intersect, the model force-mapped (e.g. 'Weeks 3 and 4' →
+            # lesson 'Weeks 1 and 2' because it was the only lesson). Drop it —
+            # course-wide is more honest than the wrong week.
+            an = _title_nums(asg_titles.get(str(a), ""))
+            ln = _title_nums(lesson_titles.get(str(l), ""))
+            if an and ln and not (an & ln):
+                continue
+            mapping[str(a)] = str(l)
+    except QwenError as e:
+        logger.warning("[populi map] model unavailable, number fallback: %s", e)
+    if not mapping:
+        # fallback: number-set intersection (range-aware)
+        lnums = [(lid, _title_nums(t)) for lid, t in lessons]
+        for aid, at in asgs:
+            an = _title_nums(at)
+            best = max(((lid, len(an & ln)) for lid, ln in lnums if an & ln),
+                       key=lambda x: x[1], default=None)
+            if best:
+                mapping[aid] = best[0]
+    graph.query(
+        "MATCH (c:LMSCourse {lms_id:$off}) "
+        "SET c.asg_map_json = $j, c.asg_map_hash = $h",
+        {"off": offering_id, "j": _json.dumps(mapping), "h": digest})
+    return mapping
 
 
 ASSIGNMENTS_INDEX_JS = r"""
@@ -393,12 +479,21 @@ def build_course_weeks(email: str, offering_id: str) -> list[dict]:
     Assignments attach to their week by the 'Week N' in their title; anything
     that can't be placed lands in a final 'Course-wide' group."""
     graph = get_student_graph(email)
+    import json as _json
     weeks = read_course_lessons(email, offering_id)
     for w in weeks:
         w["assignments"] = []
-        m = _WEEK_RE.search(w.get("title") or "")
-        w["_wk"] = int(m.group(1)) if m else None
-    by_num = {w["_wk"]: w for w in weeks if w["_wk"] is not None}
+    by_id = {w["id"]: w for w in weeks}
+    by_nums = [(w, _title_nums(w.get("title") or "")) for w in weeks]
+    mrow = graph.query(
+        "MATCH (c:LMSCourse {lms_id:$off}) RETURN c.asg_map_json",
+        {"off": offering_id}).result_set
+    asg_map = {}
+    if mrow and mrow[0][0]:
+        try:
+            asg_map = _json.loads(mrow[0][0])
+        except Exception:
+            pass
     extra = {"id": "", "title": "Course-wide", "position": 10**6, "summary": "",
              "files": [], "links": [], "assignments": [], "_wk": None}
 
@@ -411,8 +506,12 @@ def build_course_weeks(email: str, offering_id: str) -> list[dict]:
         ORDER BY coalesce(a.due_date,'9999') ASC, a.title ASC
         """, {"email": email, "off": offering_id})
     for aid, title, due, points, kind, desc in rows.result_set:
-        m = _WEEK_RE.search(title or "")
-        target = by_num.get(int(m.group(1))) if m else None
+        target = by_id.get(asg_map.get(str(aid) if aid is not None else ""))
+        if target is None:
+            an = _title_nums(title or "")
+            best = max(((w, len(an & ln)) for w, ln in by_nums if an & ln),
+                       key=lambda x: x[1], default=None)
+            target = best[0] if best else None
         (target or extra)["assignments"].append(
             {"id": aid, "title": title or "Assignment", "due": due or "",
              "points": points or "",

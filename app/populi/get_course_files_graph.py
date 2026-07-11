@@ -216,10 +216,11 @@ async def _lessons(state: FilesState, config) -> dict:
     try:
         asgs = await crawl_course_assignments(ctx["page"], base, state["offering_id"])
         n = persist_course_assignments(state["student_email"], state["offering_id"], asgs)
-        from app.populi.lessons import classify_assignments
+        from app.populi.lessons import classify_assignments, map_assignments_to_lessons
         k = await classify_assignments(state["student_email"], state["offering_id"])
-        logger.info("[populi assignments] %s: %d requirements captured, %d classified",
-                    state["offering_id"], n, k)
+        m = await map_assignments_to_lessons(state["student_email"], state["offering_id"])
+        logger.info("[populi assignments] %s: %d requirements captured, %d classified, "
+                    "%d mapped to lessons", state["offering_id"], n, k, len(m))
     except Exception as e:
         logger.warning("[populi assignments] crawl failed for %s: %s",
                        state["offering_id"], e)

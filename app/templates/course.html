@@ -107,7 +107,7 @@
       <div class="mhead">
         <div class="mtitle">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3B29FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-          Course by week {% if lessons %}<span class="n">· {{ lessons|length }}</span>{% endif %}
+          {{ group_label or 'Course outline' }} {% if lessons %}<span class="n">· {{ lessons|length }}</span>{% endif %}
         </div>
         <button class="btn btn-primary" id="sync-materials" type="button">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
