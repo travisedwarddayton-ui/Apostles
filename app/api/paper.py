@@ -154,6 +154,22 @@ def _prior_summary(paper: dict, idx: int) -> str:
     return " | ".join(bits)
 
 
+def _desc_hash(asg: dict) -> str:
+    import hashlib
+    return hashlib.sha256(((asg or {}).get("description") or "").encode()).hexdigest()[:16]
+
+
+async def _current_criteria(email: str, aid: str, asg: dict, paper: dict) -> list:
+    """Cached criteria if they were derived from the CURRENT assignment text;
+    re-derive when the prompt changed underneath them (e.g. the requirements
+    distiller cleaned a chrome-laden capture after the paper was planned)."""
+    if paper.get("criteria") and paper.get("criteria_src_hash") == _desc_hash(asg):
+        return paper["criteria"]
+    criteria = await derive_requirements(email, aid, asg)
+    store.save_criteria(email, aid, criteria, src_hash=_desc_hash(asg))
+    return criteria
+
+
 @router.post("/paper/{aid}/start")
 async def start_paper(aid: str, request: Request):
     email = _email(request)
@@ -167,8 +183,7 @@ async def start_paper(aid: str, request: Request):
     scope = (body or {}).get("scope", "all")
     paper = store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
     if not paper.get("outline"):
-        criteria = paper.get("criteria") or await derive_requirements(email, aid, asg)
-        store.save_criteria(email, aid, criteria)
+        criteria = await _current_criteria(email, aid, asg, paper)
         outline = await generate_outline(email, asg, scope, criteria)
         paper = store.save_outline(email, aid, outline, scope=scope)
         paper["criteria"] = criteria
@@ -188,8 +203,7 @@ async def regen_outline(aid: str, request: Request):
     scope = (body or {}).get("scope", "all")
     note = str((body or {}).get("note") or "").strip()
     paper = store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
-    criteria = paper.get("criteria") or await derive_requirements(email, aid, asg)
-    store.save_criteria(email, aid, criteria)
+    criteria = await _current_criteria(email, aid, asg, paper)
     outline = await generate_outline(email, asg, scope, criteria, note=note)
     paper = store.save_outline(email, aid, outline, scope=scope)
     paper["criteria"] = criteria
@@ -489,7 +503,9 @@ async def get_paper(aid: str, request: Request):
     paper = store.load_paper(email, aid)
     if not paper:
         raise HTTPException(404, "No paper started for this assignment")
-    return {"assignment": asg, "bibliography": build_bibliography(paper["segments"]), **paper}
+    stale = bool(paper.get("criteria")) and paper.get("criteria_src_hash") != _desc_hash(asg)
+    return {"assignment": asg, "criteria_stale": stale,
+            "bibliography": build_bibliography(paper["segments"]), **paper}
 
 
 _INLINE_TAG = None  # compiled lazily below

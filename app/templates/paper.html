@@ -322,7 +322,8 @@ function renderCriteria(){
   if(!cs.length){ slot.innerHTML='<div class="txt none">No requirements captured yet — the framework works from the course material.</div>'; return; }
   const inferred=cs.some(c=>c.source==='inferred');
   slot.innerHTML=cs.map((c,i)=>'<div class="crit" data-q="What is R'+(i+1)+' really asking for: '+esc(c.text)+'"><span class="rn">R'+(i+1)+'</span><span>'+esc(c.text)+'</span><span class="src '+(c.source==='inferred'?'inferred':'')+'">'+(c.source==='inferred'?'inferred':esc(c.source))+'</span></div>').join('')
-    + (inferred?'<div class="crit-note">Some criteria are <b>inferred from course material</b> — confirm with your professor.</div>':'');
+    + (inferred?'<div class="crit-note">Some criteria are <b>inferred from course material</b> — confirm with your professor.</div>':'')
+    + (PAPER.criteria_stale?'<div class="crit-note">The assignment\u2019s requirements text has changed since this plan was made — hit <b>\u21bb Replan</b> to rebuild against the current prompt (your writing is kept or parked, never lost).</div>':'');
   slot.querySelectorAll('.crit').forEach(el=>el.addEventListener('click',()=>{ $('coach-q').value=el.dataset.q; $('coach-q').focus(); }));
 }
 function servesChips(serves){

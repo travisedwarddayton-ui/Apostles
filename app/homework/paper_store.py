@@ -40,7 +40,8 @@ def load_paper(email: str, assignment_lms_id: str) -> dict | None:
         """
         MATCH (s:Student {email:$e})-[:HAS_PAPER]->(p:PaperDraft {assignment_lms_id:$aid})
         RETURN p.title, p.course_lms_id, p.outline_json, p.segments_json,
-               coalesce(p.scope,'all'), p.updated_at, p.criteria_json, p.parked_json
+               coalesce(p.scope,'all'), p.updated_at, p.criteria_json, p.parked_json,
+               p.criteria_src_hash
         """, {"e": email, "aid": assignment_lms_id}))
     if not row:
         return None
@@ -50,6 +51,7 @@ def load_paper(email: str, assignment_lms_id: str) -> dict | None:
     parked = json.loads(row[7]) if len(row) > 7 and row[7] else []
     return {"assignment_lms_id": assignment_lms_id, "title": row[0] or "",
             "criteria": criteria, "parked": parked,
+            "criteria_src_hash": row[8] if len(row) > 8 else None,
             "course_lms_id": row[1], "outline": outline, "segments": segments,
             "scope": row[4] or "all", "updated_at": row[5]}
 
@@ -94,9 +96,13 @@ def clear_parked(email: str, assignment_lms_id: str) -> None:
     _save(email, assignment_lms_id, parked_json=json.dumps([]))
 
 
-def save_criteria(email: str, assignment_lms_id: str, criteria: list) -> None:
-    """Persist the derived requirements criteria (numbered, with provenance)."""
-    _save(email, assignment_lms_id, criteria_json=json.dumps(criteria))
+def save_criteria(email: str, assignment_lms_id: str, criteria: list,
+                  src_hash: str | None = None) -> None:
+    """Persist the derived requirements criteria (numbered, with provenance)
+    plus the hash of the assignment description they were derived FROM — so a
+    changed/cleaned prompt makes the cached criteria detectably stale."""
+    _save(email, assignment_lms_id, criteria_json=json.dumps(criteria),
+          criteria_src_hash=src_hash or "")
 
 
 def save_outline(email: str, assignment_lms_id: str, outline: list, scope: str = "all") -> dict:
