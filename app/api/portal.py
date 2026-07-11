@@ -135,6 +135,13 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
     except Exception:
         pass
 
+    # tell the operator (fail-soft, never blocks the student)
+    try:
+        from app.notify import notify_login
+        background_tasks.add_task(notify_login, student_email, body.university_domain)
+    except Exception:
+        pass
+
     return {
         "success": True,
         "student_email": student_email,
@@ -211,6 +218,12 @@ async def portal_confirm(request: Request, body: PortalConfirmRequest, backgroun
 
     # MFA-mediated success path: kick off PostAuthSync for this student now
     # that the captured cookies are in :PortalSession.
+    try:
+        from app.notify import notify_login
+        background_tasks.add_task(notify_login, body.student_email,
+                                  body.university_domain, via="portal+mfa")
+    except Exception:
+        pass
     try:
         from app.sync.post_auth_graph import enqueue_post_auth_sync
         background_tasks.add_task(enqueue_post_auth_sync, body.student_email)

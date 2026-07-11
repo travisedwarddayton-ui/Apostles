@@ -329,7 +329,7 @@ async def courses_page(request: Request):
     courses = read_current_courses(email)
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
-               "school": "School of Theology"}
+               "school": "Apostles Student Accelerator"}
     resp = templates.TemplateResponse(
         "courses.html", {"request": request, "student": student, "courses": courses,
                          "institution": branding_for_institution(student["domain"])})
@@ -348,7 +348,7 @@ async def library_page(request: Request):
         return RedirectResponse("/")
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
-               "school": "School of Theology"}
+               "school": "Apostles Student Accelerator"}
     resp = templates.TemplateResponse(
         "library.html", {"request": request, "student": student,
                          "institution": branding_for_institution(student["domain"])})
@@ -366,7 +366,7 @@ async def quizlets_page(request: Request):
         return RedirectResponse("/")
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
-               "school": "School of Theology"}
+               "school": "Apostles Student Accelerator"}
     resp = templates.TemplateResponse(
         "quizlets.html", {"request": request, "student": student,
                           "institution": branding_for_institution(student["domain"])})
@@ -392,7 +392,7 @@ async def library_reader_page(source_key: str, work_slug: str, request: Request)
         return RedirectResponse("/library")
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
-               "school": "School of Theology"}
+               "school": "Apostles Student Accelerator"}
     doc = {"file_id": work_slug, "name": meta["title"], "is_pdf": False,
            "crumb": f"· {meta['father']}" + (f" · {meta['era']}" if meta.get("era") else "")}
     api_base = f"/api/library/work/{source_key}/{work_slug}"
@@ -463,7 +463,7 @@ async def assignments_page(request: Request):
     total = sum(len(g["assignments"]) for g in grouped)
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
-               "school": "School of Theology"}
+               "school": "Apostles Student Accelerator"}
     resp = templates.TemplateResponse(
         "assignments.html",
         {"request": request, "student": student, "groups": grouped, "total": total,
@@ -481,7 +481,7 @@ async def coach_page(request: Request):
         return RedirectResponse("/")
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
-               "school": "School of Theology"}
+               "school": "Apostles Student Accelerator"}
     resp = templates.TemplateResponse(
         "coach.html", {"request": request, "student": student,
                        "institution": branding_for_institution(student["domain"])})
@@ -578,7 +578,7 @@ async def paper_page(assignment_id: str, request: Request):
                   "offering_id": off, "course_code": code, "course_title": ctitle}
     student = {"email": email, "name": email.split("@")[0],
                "domain": email.split("@")[1] if "@" in email else "",
-               "school": "School of Theology"}
+               "school": "Apostles Student Accelerator"}
     resp = templates.TemplateResponse(
         "paper.html",
         {"request": request, "student": student, "assignment": assignment,
@@ -652,7 +652,7 @@ async def dashboard(request: Request):
     # The dashboard now IS the new indigo Courses design (the supplied mockup is
     # the app's primary UI). Cards are LangGraph-driven; same template as /courses.
     from app.populi.ingest import read_current_courses
-    student.setdefault("school", "School of Theology")
+    student.setdefault("school", "Apostles Student Accelerator")
     response = templates.TemplateResponse(
         "courses.html",
         {
