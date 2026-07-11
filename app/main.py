@@ -62,6 +62,17 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Dynamic branding load warning: {e}")
 
+    # FalkorDB ships a 1000ms query timeout that silently killed corpus-wide
+    # keyword scans (except-swallowed → empty grounding). GRAPH.CONFIG SET is
+    # runtime-only, so re-assert at every boot — the falkordb container must
+    # NEVER be recreated (dump lives in its overlay), so this is the safe
+    # persistence point.
+    try:
+        from app.neo4j_driver import falkor_client
+        falkor_client.connection.execute_command("GRAPH.CONFIG", "SET", "TIMEOUT", "15000")
+    except Exception as e:
+        log.warning(f"Graph timeout config warning: {e}")
+
     try:
         from app.mongo_driver import ensure_mongo_indexes
         await ensure_mongo_indexes()

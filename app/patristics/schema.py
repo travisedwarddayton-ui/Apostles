@@ -183,10 +183,14 @@ async def ingest_chunks(
 _AUTH_CATS = ["patristic", "liturgical", "scripture_adjacent"]
 
 
-def _cat_where(category: str | None) -> tuple[str, dict]:
+def _cat_where(category: str | None) -> tuple[str, str, dict]:
+    """(early_fragment, late_fragment, params). A shelf filters EARLY (its
+    small author set shrinks the whole scan); the authority filter runs LATE
+    — only on rows that already scored — because an IS-NULL/IN disjunction
+    evaluated across 637k chunks times the query out."""
     if category:
-        return "AND f.category = $fcat ", {"fcat": category}
-    return ("AND (f.category IS NULL OR f.category IN $fauth) ",
+        return "AND f.category = $fcat ", "", {"fcat": category}
+    return ("", "AND (f.category IS NULL OR f.category IN $fauth) ",
             {"fauth": _AUTH_CATS})
 
 
@@ -202,17 +206,18 @@ def keyword_search(query: str, k: int = 6, graph_name: str | None = None,
     uni, bi = _terms(query)
     if not uni:
         return []
-    _cw, _cp = _cat_where(category)
+    _early, _late, _cp = _cat_where(category)
     try:
         res = graph(graph_name).query(
             """
             MATCH (f:Father)-[:WROTE]->(w:Work)-[:HAS_CHUNK]->(k:PatristicChunk)
-            WHERE true """ + _cw + """
+            WHERE true """ + _early + """
             WITH k, f, w, toLower(k.text) AS lt
             WITH k, f, w,
                  size([t IN $uni WHERE lt CONTAINS t]) AS u,
                  size([b IN $bi  WHERE lt CONTAINS b]) AS b2
-            WITH k, f, w, u + 3*b2 AS score WHERE score > 0
+            WITH k, f, w, u + 3*b2 AS score
+            WHERE score > 0 """ + _late + """
             RETURN k.text AS text, f.name AS father, w.title AS work,
                    k.ref AS ref, score
             ORDER BY score DESC LIMIT $k
@@ -243,7 +248,7 @@ async def semantic_search(query: str, k: int = 6, graph_name: str | None = None,
     from app.populi.embed_materials import embed_texts, embedder_ready
     if not await embedder_ready():
         return keyword_search(query, k, graph_name, category=category)
-    _cw, _cp = _cat_where(category)
+    _early, _late, _cp = _cat_where(category)
     try:
         qv = (await embed_texts([query], is_query=True))[0]
         res = graph(graph_name).query(
@@ -251,7 +256,7 @@ async def semantic_search(query: str, k: int = 6, graph_name: str | None = None,
             CALL db.idx.vector.queryNodes('PatristicChunk','embedding',$fetch, vecf32($qv))
                  YIELD node, score
             MATCH (f:Father)-[:WROTE]->(w:Work)-[:HAS_CHUNK]->(node)
-            WHERE true """ + _cw + """
+            WHERE true """ + _early + _late + """
             RETURN node.text AS text, f.name AS father, w.title AS work,
                    node.ref AS ref, score
             ORDER BY score ASC LIMIT $k
