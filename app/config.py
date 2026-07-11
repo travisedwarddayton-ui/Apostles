@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     hhem_gate_enabled: bool = True
     hhem_model: str = 'vectara/hallucination_evaluation_model'
     hhem_threshold: float = 0.3
+    # above this, HHEM alone confirms faithfulness and the (expensive) LLM
+    # judge is skipped; between the two thresholds the LLM judge decides
+    hhem_fast_accept: float = 0.55
 
     # Confessional isolation gate. When ON, a student's available grounding sources
     # are capped by their INSTITUTION's confession(s); an institution with no

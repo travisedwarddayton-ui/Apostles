@@ -32,6 +32,7 @@ totality" one retrieval, not two.
 from __future__ import annotations
 
 import logging
+import re
 
 from app.neo4j_driver import falkor_client
 

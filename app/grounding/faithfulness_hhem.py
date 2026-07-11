@@ -102,13 +102,16 @@ async def score_faithfulness(context: str, answer: str) -> float | None:
     """Consistency of ``answer`` given ``context`` in [0,1], or None if the gate is
     disabled / not applicable / errored (fail-open — caller keeps the LLM verdict)."""
     if not settings.hhem_gate_enabled:
+        logger.info("[hhem] skip: gate disabled")
         return None
     context = (context or "").strip()
     answer = (answer or "").strip()
     if len(answer) < 20 or not context:        # too little to judge meaningfully
+        logger.info("[hhem] skip: too little to judge (ans=%d ctx=%d)", len(answer), len(context))
         return None
     model = await _ensure()
     if model is None:
+        logger.info("[hhem] skip: model unavailable (load_failed=%s)", _LOAD_FAILED)
         return None
     try:
         return await asyncio.to_thread(_score_windowed, model, context[:24000], answer[:4000])

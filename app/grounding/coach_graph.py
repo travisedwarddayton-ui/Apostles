@@ -357,7 +357,7 @@ async def generate(state: CoachState) -> dict:
     try:
         bundle = await qwen_chat_json(
             _messages(state, state.get("retry_extra", "")),
-            max_tokens=2000, temperature=0.3)
+            max_tokens=2000 if structured else 900, temperature=0.3)
     except QwenError as e:
         return {"answer": "", "sections": [], "synthesis": "",
                 "verdict": {"verdict": "unverified", "unsupported": [],
@@ -374,21 +374,25 @@ async def generate(state: CoachState) -> dict:
 
 
 async def judge(state: CoachState) -> dict:
-    verdict = await judge_faithfulness(state.get("answer", ""), state["context_blocks"] + "\n" + (state.get("performance") or ""))
-    # Cheap independent faithfulness gate (HHEM-2.1-open, 110M, CPU). Additive and
-    # fail-open: it can only make the gate STRICTER — flipping an LLM-passed answer
-    # to "unfaithful" when its consistency with the retrieved context is clearly low
-    # (→ existing retry/downgrade path). Never blocks on its own error/None.
+    """HHEM-first triage (110M, CPU, ~1-2s) so the expensive LLM judge (a
+    full second generation) only runs when entailment is genuinely in doubt:
+      hhem ≥ fast_accept → faithful, LLM judge SKIPPED
+      hhem <  threshold  → unfaithful, LLM judge SKIPPED (→ retry/downgrade)
+      in between / None  → the LLM judge decides (original semantics)
+    The gate can still only get stricter for LLM-passed answers."""
     from app.grounding.faithfulness_hhem import score_faithfulness
     hhem = await score_faithfulness(state["context_blocks"], state.get("answer", ""))
+    if hhem is not None and hhem >= settings.hhem_fast_accept:
+        return {"verdict": {"verdict": "faithful", "unsupported": [],
+                            "hhem": round(hhem, 4), "judge": "hhem-fast"}}
+    if hhem is not None and hhem < settings.hhem_threshold:
+        logger.info("[coach] HHEM gate: consistency %.3f < %.2f — unfaithful",
+                    hhem, settings.hhem_threshold)
+        return {"verdict": {"verdict": "unfaithful", "hhem": round(hhem, 4),
+                            "unsupported": [f"low context-consistency ({hhem:.2f})"]}}
+    verdict = await judge_faithfulness(state.get("answer", ""), state["context_blocks"] + "\n" + (state.get("performance") or ""))
     if hhem is not None:
         verdict = {**verdict, "hhem": round(hhem, 4)}
-        if hhem < settings.hhem_threshold and verdict.get("verdict") != "unfaithful":
-            logger.info("[coach] HHEM gate flip: consistency %.3f < %.2f — marking unfaithful",
-                        hhem, settings.hhem_threshold)
-            verdict = {**verdict, "verdict": "unfaithful",
-                       "unsupported": (verdict.get("unsupported") or [])
-                       + [f"low context-consistency ({hhem:.2f})"]}
     return {"verdict": verdict}
 
 
@@ -452,7 +456,9 @@ def finalize(state: CoachState) -> dict:
         "sources_used": [s["key"] for s in state.get("sources", [])],
         "grounding": "coursework+corpus" if state.get("student_context") else "corpus-only",
         "faithfulness": {"verdict": state["verdict"]["verdict"],
-                         "unsupported": state["verdict"].get("unsupported", [])},
+                         "unsupported": state["verdict"].get("unsupported", []),
+                         "hhem": state["verdict"].get("hhem"),
+                         "judge": state["verdict"].get("judge", "llm")},
     }}
 
 
