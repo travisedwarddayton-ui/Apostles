@@ -128,19 +128,27 @@
           <span class="wk-go">OPEN →</span>
         </a>
         {% else %}
-        <details class="week">
+        <details class="week" open>
           <summary>
             <span class="wk-num">✦</span>
             <span class="wk-title">{{ l.title }}</span>
             <span class="wk-meta">{% if l.assignments %}{{ l.assignments|length }} assignment{{ '' if l.assignments|length == 1 else 's' }} · {% endif %}{{ l.files|length }} file{{ '' if l.files|length == 1 else 's' }}{% if l.links %} · {{ l.links|length }} link{{ '' if l.links|length == 1 else 's' }}{% endif %}</span>
           </summary>
           {% for a in l.assignments %}
+          {% if a.kind == 'essay' %}
           <a class="file slim" href="/paper/{{ a.id }}">
             <div class="file-ic asg"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
             <div class="file-main"><div class="file-name">{{ a.title }}</div>
-              <div class="file-meta"><span>Assignment</span>{% if a.due %}<span>Due {{ a.due }}</span>{% endif %}</div></div>
+              <div class="file-meta"><span>Paper</span>{% if a.due %}<span>Due {{ a.due }}</span>{% elif a.window %}<span>{{ a.window }}</span>{% endif %}{% if a.points %}<span>{{ a.points }} pts</span>{% endif %}{% if a.weight %}<span>{{ a.weight }} of grade</span>{% endif %}</div></div>
             <span class="file-open write">WRITE →</span>
           </a>
+          {% else %}
+          <div class="file slim">
+            <div class="file-ic asg"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
+            <div class="file-main"><div class="file-name">{{ a.title }}</div>
+              <div class="file-meta"><span>{{ 'Discussion' if a.kind == 'discussion' else 'Assignment' }}</span>{% if a.due %}<span>Due {{ a.due }}</span>{% elif a.window %}<span>{{ a.window }}</span>{% endif %}{% if a.points %}<span>{{ a.points }} pts</span>{% endif %}{% if a.weight %}<span>{{ a.weight }} of grade</span>{% endif %}</div></div>
+          </div>
+          {% endif %}
           {% endfor %}
           {% for f in l.files %}
           <a class="file slim" href="/material/{{ f.id }}" target="_blank" rel="noopener">

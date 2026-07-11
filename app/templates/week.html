@@ -96,7 +96,7 @@
           <div class="file-ic asg"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
           <div class="file-main">
             <div class="file-name">{{ a.title }}</div>
-            <div class="file-meta"><span>Paper</span>{% if a.due %}<span>Due {{ a.due }}</span>{% endif %}{% if a.points %}<span>{{ a.points }} pts</span>{% endif %}</div>
+            <div class="file-meta"><span>Paper</span>{% if a.due %}<span>Due {{ a.due }}</span>{% elif a.window %}<span>{{ a.window }}</span>{% endif %}{% if a.points %}<span>{{ a.points }} pts</span>{% endif %}{% if a.weight %}<span>{{ a.weight }} of grade</span>{% endif %}</div>
           </div>
           {% if a.progress and a.progress.total and a.progress.approved == a.progress.total %}
             <span class="st done">ALL {{ a.progress.total }} SECTIONS WRITTEN</span>
@@ -119,7 +119,7 @@
             </div>
             <div class="file-main">
               <div class="file-name">{{ a.title }}</div>
-              <div class="file-meta"><span>{{ 'Discussion' if a.kind == 'discussion' else 'Assignment' }}</span>{% if a.due %}<span>Due {{ a.due }}</span>{% endif %}{% if a.points %}<span>{{ a.points }} pts</span>{% endif %}</div>
+              <div class="file-meta"><span>{{ 'Discussion' if a.kind == 'discussion' else 'Assignment' }}</span>{% if a.due %}<span>Due {{ a.due }}</span>{% elif a.window %}<span>{{ a.window }}</span>{% endif %}{% if a.points %}<span>{{ a.points }} pts</span>{% endif %}{% if a.weight %}<span>{{ a.weight }} of grade</span>{% endif %}</div>
             </div>
             <span class="st {{ 'disc' if a.kind == 'discussion' else 'todo' }}">{{ 'DISCUSSION' if a.kind == 'discussion' else 'DETAILS' }}</span>
             <span class="file-open">WHAT'S ASKED ▾</span>

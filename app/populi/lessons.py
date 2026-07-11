@@ -381,7 +381,43 @@ async def map_assignments_to_lessons(email: str, offering_id: str) -> dict:
 
 ASSIGNMENTS_INDEX_JS = r"""
 () => {
+  // The index TABLE is part of the master record: Populi states each
+  // assignment's Type / Points / Due / Availability / % of Course there.
+  // Columns are resolved BY HEADER NAME (never position) so any course's
+  // table shape works; rows outside a recognized table still fall back to
+  // bare link harvesting.
   const out = []; const seen = {};
+  for (const tb of document.querySelectorAll('table')) {
+    const rows = [...tb.querySelectorAll('tr')];
+    let idx = null;
+    for (const tr of rows) {
+      const cells = [...tr.children].filter(c => /^(TD|TH)$/.test(c.tagName));
+      // Populi duplicates some cell content in a hidden responsive node —
+      // textContent then doubles ("…11:59pmJun 12…"); halve exact doublings
+      const texts = cells.map(c => {
+        const t = (c.textContent || '').trim().replace(/\s+/g, ' ');
+        const h = t.length / 2;
+        return (t.length % 2 === 0 && t.slice(0, h) === t.slice(h)) ? t.slice(0, h) : t;
+      });
+      if (!idx) {
+        const low = texts.map(t => t.toLowerCase());
+        if (low.includes('name')) {
+          idx = {};
+          low.forEach((h, i) => { if (h) idx[h] = i; });
+        }
+        continue;
+      }
+      const a = tr.querySelector('a[href*="/assignments/"]');
+      const m = a && (a.getAttribute('href') || '').match(/\/assignments\/(\d+)\/show/);
+      if (!m || seen[m[1]]) continue;
+      const get = k => idx[k] !== undefined ? (texts[idx[k]] || '') : '';
+      seen[m[1]] = 1;
+      out.push({ id: m[1], title: (a.textContent || '').trim(),
+                 type: get('type'), points: get('points'), due: get('due'),
+                 window: get('availability'), weight: get('% of course'),
+                 group: get('group') });
+    }
+  }
   document.querySelectorAll('a[href*="/assignments/"]').forEach(a => {
     const m = (a.getAttribute('href') || '').match(/\/assignments\/(\d+)\/show/);
     const t = (a.textContent || '').trim();
@@ -419,7 +455,10 @@ async def crawl_course_assignments(page, base: str, offering_id: str) -> list[di
         # the container leads with the assignment title — drop that line
         if text.startswith(a["title"]):
             text = text[len(a["title"]):].strip()
-        out.append({"id": aid, "title": a["title"], "requirements": text})
+        out.append({"id": aid, "title": a["title"], "requirements": text,
+                    "type": a.get("type") or "", "points": a.get("points") or "",
+                    "due": a.get("due") or "", "window": a.get("window") or "",
+                    "weight": a.get("weight") or ""})
     return out
 
 
@@ -443,10 +482,17 @@ def persist_course_assignments(email: str, offering_id: str, assignments: list[d
             MERGE (c)-[:HAS_ASSIGNMENT]->(x:LMSAssignment {lms_id:$aid})
             SET x.title = coalesce(x.title, $title), x.student_email = $email,
                 x.description = $req, x.requirements_source = 'populi-assignments-index',
+                x.populi_type = CASE WHEN $ptype <> '' THEN $ptype ELSE x.populi_type END,
+                x.points = CASE WHEN $points <> '' THEN $points ELSE x.points END,
+                x.due_window = CASE WHEN $window <> '' THEN $window ELSE x.due_window END,
+                x.weight_pct = CASE WHEN $weight <> '' THEN $weight ELSE x.weight_pct END,
                 x.updated_at = $now
             """,
             {"email": email, "off": offering_id, "aid": a["id"],
-             "title": a["title"], "req": a["requirements"], "now": now})
+             "title": a["title"], "req": a["requirements"],
+             "ptype": a.get("type") or "", "points": a.get("points") or "",
+             "window": a.get("window") or "", "weight": a.get("weight") or "",
+             "now": now})
         n += 1
     return n
 
@@ -477,27 +523,33 @@ async def classify_assignments(email: str, offering_id: str) -> int:
         MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})
               -[:HAS_ASSIGNMENT]->(a:LMSAssignment)
         RETURN a.lms_id, a.title, coalesce(a.description,''),
-               a.deliverable_kind, a.kind_hash
+               a.deliverable_kind, a.kind_hash, coalesce(a.populi_type,'')
         """, {"e": email, "off": offering_id}).result_set
     n = 0
-    for aid, title, desc, kind, khash in rows:
-        digest = hashlib.sha256(f"{title}|{desc}".encode()).hexdigest()[:16]
+    for aid, title, desc, kind, khash, ptype in rows:
+        digest = hashlib.sha256(f"{title}|{desc}|{ptype}".encode()).hexdigest()[:16]
         if kind and khash == digest:
             continue
-        decided = ""
+        # the index's own Type column is the master record — never ask the
+        # model something Populi states outright. Ambiguous types (Grade-only,
+        # Other…) still go to the model with the requirements text.
+        _pt = ptype.strip().lower()
+        decided = ("essay" if _pt in ("essay", "paper") else
+                   "discussion" if _pt == "discussion" else "")
         try:
-            out = await chat_json(
-                [{"role": "system", "content":
-                    '/no_think Output ONLY {"kind":"essay|discussion|other"}. '
-                    "Classify what this assignment asks the student to PRODUCE: "
-                    "essay = a written paper/essay/report the student authors; "
-                    "discussion = participation in a class discussion/forum; "
-                    "other = anything else (exam, quiz, presentation, reading)."},
-                 {"role": "user", "content": f"Title: {title}\nRequirements: {desc[:1200]}"}],
-                max_tokens=24, temperature=0.0)
-            v = str((out or {}).get("kind") or "").strip().lower()
-            if v in ("essay", "discussion", "other"):
-                decided = v
+            if not decided:
+                out = await chat_json(
+                    [{"role": "system", "content":
+                        '/no_think Output ONLY {"kind":"essay|discussion|other"}. '
+                        "Classify what this assignment asks the student to PRODUCE: "
+                        "essay = a written paper/essay/report the student authors; "
+                        "discussion = participation in a class discussion/forum; "
+                        "other = anything else (exam, quiz, presentation, reading)."},
+                     {"role": "user", "content": f"Title: {title}\nRequirements: {desc[:1200]}"}],
+                    max_tokens=24, temperature=0.0)
+                v = str((out or {}).get("kind") or "").strip().lower()
+                if v in ("essay", "discussion", "other"):
+                    decided = v
         except QwenError:
             pass
         if not decided:
@@ -539,10 +591,11 @@ def build_course_weeks(email: str, offering_id: str) -> list[dict]:
         MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(c:LMSCourse {lms_id:$off})
               -[:HAS_ASSIGNMENT]->(a:LMSAssignment)
         RETURN a.lms_id, a.title, a.due_date, coalesce(a.points,''),
-               coalesce(a.deliverable_kind,''), coalesce(a.description,'')
+               coalesce(a.deliverable_kind,''), coalesce(a.description,''),
+               coalesce(a.due_window,''), coalesce(a.weight_pct,'')
         ORDER BY coalesce(a.due_date,'9999') ASC, a.title ASC
         """, {"email": email, "off": offering_id})
-    for aid, title, due, points, kind, desc in rows.result_set:
+    for aid, title, due, points, kind, desc, window, weight in rows.result_set:
         target = by_id.get(asg_map.get(str(aid) if aid is not None else ""))
         if target is None:
             an = _title_nums(title or "")
@@ -551,7 +604,7 @@ def build_course_weeks(email: str, offering_id: str) -> list[dict]:
             target = best[0] if best else None
         (target or extra)["assignments"].append(
             {"id": aid, "title": title or "Assignment", "due": due or "",
-             "points": points or "",
+             "points": points or "", "window": window or "", "weight": weight or "",
              "kind": kind or _kind_fallback(title or "", desc or ""),
              "requirements": desc or ""})
 
