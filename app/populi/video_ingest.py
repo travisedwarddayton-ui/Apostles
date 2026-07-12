@@ -59,6 +59,18 @@ async def ingest_student_videos(email: str, offering_id: str | None = None,
             r = await _ingest_one(graph, email, rid, vid, name or url,
                                   lesson_id, course_id)
             out[r] += 1
+            if r == "ingested":
+                # Warm the key-points cache at ingest so the first viewer
+                # never waits on generation; the lazy path in
+                # generate_insights stays the fallback if the LLM is down.
+                try:
+                    from app.populi.doc_chat_graph import generate_insights
+                    pts = await generate_insights(email, rid)
+                    if pts:
+                        out["insights_warmed"] = out.get("insights_warmed", 0) + 1
+                except Exception as e:
+                    logger.warning("[video ingest] insights warm failed for %s: %s",
+                                   rid, e)
         except Exception as e:
             logger.warning("[video ingest] %s (%s) failed: %s", rid, vid, e)
             graph.query("MATCH (r:LMSResource {lms_id: $rid}) "

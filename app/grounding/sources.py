@@ -207,6 +207,39 @@ def keys_for_confessions(confessions: list[str] | None,
     return [s.key for s in all_sources() if s.key in entitled]
 
 
+_GRAPH_PROBE_TTL = 60.0
+_graph_probe_cache: dict[str, tuple[float, bool]] = {}
+
+
+def source_is_ready(s: Source) -> bool:
+    """A corpus source is ready only if its backing graph actually exists in
+    FalkorDB right now — the registry flag alone went stale the moment
+    patristic_data was offloaded from RAM (2026-07-13). Fail-closed: probe
+    errors count as absent, so a source can never ground an answer against a
+    graph that isn't there. Probes are TTL-cached; restoring a corpus shows up
+    within a minute with no restart."""
+    if not s.ready:
+        return False
+    if s.graph_name is None:
+        return True
+    import time
+    hit = _graph_probe_cache.get(s.graph_name)
+    if hit and time.monotonic() - hit[0] < _GRAPH_PROBE_TTL:
+        return hit[1]
+    try:
+        from app.neo4j_driver import falkor_client
+        # Content probe, not key EXISTS: the boot-time index ensure recreates
+        # an offloaded corpus as an empty shell, which must still read as
+        # not-ready. count(n) is matrix-derived (sub-ms at any graph size).
+        res = falkor_client.select_graph(s.graph_name).query(
+            "MATCH (n) RETURN count(n)")
+        exists = bool(res.result_set and res.result_set[0][0])
+    except Exception:
+        exists = False
+    _graph_probe_cache[s.graph_name] = (time.monotonic(), exists)
+    return exists
+
+
 def resolve_active(
     available: list[str] | None,
     enabled: list[str] | None,
@@ -236,7 +269,8 @@ def resolve_active(
         if _REGISTRY[k].locked:
             chosen.add(k)
 
-    return [_REGISTRY[k] for k in avail if k in chosen and _REGISTRY[k].ready]
+    return [_REGISTRY[k] for k in avail
+            if k in chosen and source_is_ready(_REGISTRY[k])]
 
 
 def config_view(
@@ -259,7 +293,7 @@ def config_view(
             "tradition": s.tradition,
             "checked": k in active,
             "locked": s.locked,
-            "ready": s.ready,
+            "ready": source_is_ready(s),
             "role": s.role,
             "category": s.category,
         })

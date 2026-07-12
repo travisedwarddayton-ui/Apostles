@@ -53,8 +53,6 @@ services:
     # cannot be passed through it — hence the huge-threshold form.
     environment:
       REDIS_ARGS: --save 86400 1000000000
-  # Decommissioned 2026-07-13: never started by `compose up` (inactive profile).
-  openclaw:
-    profiles: ["decommissioned"]
-  chromium:
-    profiles: ["decommissioned"]
+  # Browser-sync stack re-enabled 2026-07-13 (Travis: scale to a 25-student
+  # college batch — Populi onboarding/course sync needs the CDP browser).
+  # Previously profiled out under the Apostles-only decree.
