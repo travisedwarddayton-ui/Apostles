@@ -53,6 +53,8 @@ pypdf==5.1.0
 python-docx==1.1.2
 mammoth==1.8.0
 beautifulsoup4==4.12.3
+# Main-content isolation for external reading links (app/populi/readable.py)
+trafilatura==2.1.0
 
 # SSE streaming (for future chat streaming)
 sse-starlette==2.1.0

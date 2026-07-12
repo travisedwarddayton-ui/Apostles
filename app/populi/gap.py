@@ -30,6 +30,7 @@ from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 
 from app.mongo_driver import get_db
 from app.neo4j_driver import get_student_graph
+from app.populi.readable import extract_readable, is_video_url
 
 logger = logging.getLogger(__name__)
 
@@ -130,15 +131,6 @@ def course_gaps(email: str) -> list[dict]:
     return out
 
 
-def _html_to_text(body: bytes) -> str:
-    from bs4 import BeautifulSoup
-    soup = BeautifulSoup(body, "html.parser")
-    for tag in soup(["script", "style", "nav", "header", "footer"]):
-        tag.decompose()
-    return re.sub(r"\n{3,}", "\n\n",
-                  re.sub(r"[ \t]+", " ", soup.get_text("\n"))).strip()
-
-
 async def heal_gaps(email: str) -> dict:
     """Close every gap that doesn't need a Populi browser session:
     - re-fetch failed/unfetched external links over plain HTTP,
@@ -157,6 +149,7 @@ async def heal_gaps(email: str) -> dict:
         "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse)"
         "-[:HAS_RESOURCE]->(r:LMSResource {kind:'Link'}) "
         "WHERE r.mongo_id IS NULL AND r.url STARTS WITH 'http' "
+        "AND coalesce(r.fetch_status,'') <> 'video' "
         "RETURN r.lms_id, r.name, r.url, c.lms_id", {"e": email}).result_set
     async with httpx.AsyncClient(headers=_FETCH_HEADERS, timeout=25.0,
                                  follow_redirects=True) as client:
@@ -191,7 +184,7 @@ async def heal_gaps(email: str) -> dict:
                 healed["links_still_failed"] += 1
                 continue
             if "html" in ctype:
-                body = _html_to_text(body).encode()
+                body = extract_readable(body, url).encode()
                 ctype = "text/plain"
             grid_id = await bucket.upload_from_stream(
                 f"{name}.txt" if ctype == "text/plain" else (name or url), body,
@@ -215,3 +208,82 @@ async def heal_gaps(email: str) -> dict:
             if await map_assignments_to_lessons(email, g["offering_id"]):
                 healed["maps_refreshed"] += 1
     return healed
+
+
+async def reheal_link_readability(email: str) -> dict:
+    """Repair sweep for link readings captured before the readability
+    extractor: every stored copy was a whole-page text dump, so the source
+    site's nav rendered as if it were the reading. Re-fetch each one through
+    ``extract_readable`` and repoint the resource at the clean copy; video
+    links (player chrome, no reading) drop their junk text and chunks and
+    become plain link-outs. Old GridFS blobs stay in place — pointers move,
+    nothing already stored is deleted. Re-embedding happens on the next embed
+    pass (embed_status is nulled), keeping the fail-closed embed window rule."""
+    import httpx
+    graph = get_student_graph(email)
+    bucket = AsyncIOMotorGridFSBucket(get_db(), bucket_name="populi_materials")
+    now = datetime.now(timezone.utc).isoformat()
+    out = {"cleaned": 0, "videos_unlinked": 0, "fetch_failed": 0}
+    rows = graph.query(
+        "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(c:LMSCourse)"
+        "-[:HAS_RESOURCE]->(r:LMSResource {kind:'Link'}) "
+        "WHERE r.mongo_id IS NOT NULL AND r.content_type = 'text/plain' "
+        "  AND r.url STARTS WITH 'http' "
+        "RETURN r.lms_id, r.name, r.url, c.lms_id, r.lesson_id",
+        {"e": email}).result_set
+    async with httpx.AsyncClient(headers=_FETCH_HEADERS, timeout=25.0,
+                                 follow_redirects=True) as client:
+        for rid, name, url, cid, lid in rows:
+            if is_video_url(url):
+                graph.query(
+                    "MATCH (r:LMSResource {lms_id:$rid})-[:HAS_CHUNK]->(ch:LMSChunk) "
+                    "DETACH DELETE ch", {"rid": rid})
+                graph.query(
+                    "MATCH (r:LMSResource {lms_id:$rid}) "
+                    "SET r.mongo_id = null, r.fetch_status = 'video', "
+                    "    r.embed_status = null, r.chunk_count = 0, "
+                    "    r.updated_at = $now", {"rid": rid, "now": now})
+                out["videos_unlinked"] += 1
+                continue
+            tls_verified = True
+            try:
+                resp = await client.get(url)
+                body = resp.content
+                ok = (resp.status_code == 200 and body
+                      and len(body) <= MAX_LINK_BYTES)
+            except Exception as e:
+                ok = False
+                if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                    try:
+                        async with httpx.AsyncClient(
+                                headers=_FETCH_HEADERS, timeout=25.0,
+                                follow_redirects=True, verify=False) as c2:
+                            resp = await c2.get(url)
+                        body = resp.content
+                        ok = (resp.status_code == 200 and body
+                              and len(body) <= MAX_LINK_BYTES)
+                        tls_verified = False
+                    except Exception as e2:
+                        logger.info("[populi reheal] retry failed %s: %s", url, e2)
+                else:
+                    logger.info("[populi reheal] fetch failed %s: %s", url, e)
+            text = extract_readable(body, url) if ok else ""
+            if len(text) < 200:
+                # old copy stays — noisy beats missing
+                out["fetch_failed"] += 1
+                continue
+            grid_id = await bucket.upload_from_stream(
+                f"{name}.txt", text.encode(),
+                metadata={"student_email": email, "offering_id": cid,
+                          "lesson_id": lid, "content_type": "text/plain",
+                          "url": url, "source": "populi-link-heal"})
+            graph.query(
+                "MATCH (r:LMSResource {lms_id:$rid}) "
+                "SET r.mongo_id = $mid, r.bytes = $b, r.fetch_status = 'ok', "
+                "    r.tls_verified = $tls, r.embed_status = null, "
+                "    r.updated_at = $now",
+                {"rid": rid, "mid": str(grid_id), "b": len(text.encode()),
+                 "tls": tls_verified, "now": now})
+            out["cleaned"] += 1
+            logger.info("[populi reheal] cleaned %s (%d chars)", name, len(text))
+    return out

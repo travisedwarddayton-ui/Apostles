@@ -34,6 +34,7 @@ from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 
 from app.mongo_driver import get_db
 from app.neo4j_driver import get_student_graph
+from app.populi.readable import extract_readable, is_video_url
 
 logger = logging.getLogger(__name__)
 
@@ -97,12 +98,9 @@ async def _stable_eval(page, js: str, *, settle_ms: int = 700,
 
 
 def _html_to_text(body: bytes) -> str:
-    from bs4 import BeautifulSoup
-    soup = BeautifulSoup(body, "html.parser")
-    for tag in soup(["script", "style", "nav", "header", "footer"]):
-        tag.decompose()
-    text = soup.get_text("\n")
-    return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", text)).strip()
+    # Populi's own content iframes: bare prose, no chrome — full sweep is right
+    from app.populi.readable import full_page_text
+    return full_page_text(body)
 
 
 async def crawl_course_lessons(page, base: str, offering_id: str) -> list[dict]:
@@ -259,6 +257,12 @@ async def persist_course_lessons(context, email: str, offering_id: str,
                               {"rid": rid}).result_set
             if row and row[0][0]:
                 continue                                   # already fetched
+            if is_video_url(url):
+                # video pages are player chrome, not a reading — leave the
+                # resource as a link-out instead of storing junk text
+                graph.query("MATCH (r:LMSResource {lms_id: $rid}) "
+                            "SET r.fetch_status = 'video'", {"rid": rid})
+                continue
             try:
                 resp = await context.request.get(url, timeout=FETCH_TIMEOUT_MS)
                 body = await resp.body()
@@ -272,7 +276,7 @@ async def persist_course_lessons(context, email: str, offering_id: str,
                             "SET r.fetch_status = 'failed'", {"rid": rid})
                 continue
             if "html" in ctype:
-                body = _html_to_text(body).encode()
+                body = extract_readable(body, url).encode()
                 ctype = "text/plain"
             grid_id = await bucket.upload_from_stream(
                 f"{link['label']}.txt" if ctype == "text/plain" else link["label"], body,
