@@ -35,6 +35,15 @@ services:
       - "3110:3100"
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    depends_on:
+    # openclaw/chromium removed from deps: both are decommissioned on this box
+    # (Travis 2026-07-13 — Apostles-only decree; portal/Populi browser flows off).
+    depends_on: !override
+      falkordb:
+        condition: service_healthy
       mongodb:
         condition: service_started
+  # Decommissioned 2026-07-13: never started by `compose up` (inactive profile).
+  openclaw:
+    profiles: ["decommissioned"]
+  chromium:
+    profiles: ["decommissioned"]
