@@ -338,10 +338,19 @@ function renderVideo(wrap, d){
   }
   if (VID.timer) clearInterval(VID.timer);
   VID.timer = setInterval(_syncBullets, 1000);
+  _paintBullets();   // insights may already have arrived before the box existed
 }
 function onInsightsLoaded(points){
+  // Cached insights return in ~50ms and can BEAT renderVideo building the
+  // bullets box — buffer them and repaint from renderVideo when the box
+  // exists (spinner-forever race, caught live 2026-07-13).
+  VID.raw = points || [];
+  _paintBullets();
+}
+function _paintBullets(){
+  if (VID.raw === undefined) return;
   var box=document.getElementById('vbullets'); if(!box) return;
-  VID.points = (points||[]).filter(function(p){return p && typeof p.t==='number';});
+  VID.points = (VID.raw||[]).filter(function(p){return p && typeof p.t==='number';});
   box.innerHTML = '<div class="vh">Key points — tap to jump</div>' + (VID.points.length
     ? VID.points.map(function(p,i){ return '<button class="vpoint" data-i="'+i+'">'
         + '<span class="vt">'+_fmt(p.t)+'</span><span>'+esc(p.label||p.question)+'</span></button>'; }).join('')
