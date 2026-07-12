@@ -306,6 +306,10 @@
               background:#EFEDFF;border-radius:6px;padding:2px 7px;margin-top:1px}
   .vpoint.on{border-color:#3B29FF;background:#F4F2FF;box-shadow:0 1px 4px rgba(59,41,255,.12)}
   .vnote{margin:8px 16px;padding:10px 12px;border:1px dashed #D9D9D9;border-radius:10px;color:#777;font-size:12.5px}
+  .vmap{flex:0 0 auto;padding:2px 12px 16px}
+  .vmap .vh{font-size:10px;letter-spacing:.9px;text-transform:uppercase;color:#9A9A9A;font-weight:700;margin:4px 4px 6px}
+  .vmap-scroll{overflow-x:auto;border:1px solid #E7E7E7;border-radius:10px;background:#FAFAFA;padding:8px}
+  .vmap-scroll img{display:block;max-width:none}
 </style>
 <script>
 // ── video reading renderer (YouTube IFrame API; bullets sync to playback) ──
@@ -318,6 +322,8 @@ function renderVideo(wrap, d){
     + (d.transcript_available
         ? '<div class="vbullets" id="vbullets"><div class="vh">Key points — tap to jump'
           + ' <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div></div>'
+          + '<div class="vmap" id="vmap" style="display:none"><div class="vh">Concept map</div>'
+          + '<div class="vmap-scroll"></div></div>'
         : '<div class="vnote">No transcript is available for this video, so key points and'
           + ' document chat are off. The video itself plays fine.</div>');
   w.querySelector('.vtitle').textContent = d.name || '';
@@ -339,6 +345,20 @@ function renderVideo(wrap, d){
   if (VID.timer) clearInterval(VID.timer);
   VID.timer = setInterval(_syncBullets, 1000);
   _paintBullets();   // insights may already have arrived before the box existed
+  if (d.transcript_available) _loadMindmap();
+}
+function _loadMindmap(){
+  var wrap=document.getElementById('vmap'); if(!wrap) return;
+  var mobile = window.matchMedia && matchMedia('(max-width: 700px)').matches;
+  fetch(API_BASE+'/mindmap'+(mobile?'?mobile=1':''),{credentials:'same-origin'})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(!d || !d.ok || !d.data_uri) return;   // fail open — no map, no noise
+      var img=document.createElement('img');
+      img.src=d.data_uri; img.alt='Concept map of this video';
+      wrap.querySelector('.vmap-scroll').appendChild(img);
+      wrap.style.display='block';
+    }).catch(function(){});
 }
 function onInsightsLoaded(points){
   // Cached insights return in ~50ms and can BEAT renderVideo building the

@@ -433,6 +433,16 @@ async def populi_file_insights(file_id: str, request: Request):
     return {"insights": await generate_insights(email, file_id)}
 
 
+@router.get("/populi/file/{file_id}/mindmap")
+async def populi_file_mindmap(file_id: str, request: Request):
+    """Concept mind map of a video's WHOLE transcript (SVG data URI).
+    Warmed at ingest; lazy fallback here. mobile=1 → portrait variant."""
+    email = _student_email(request)
+    from app.populi.video_mindmap import video_mindmap
+    mobile = request.query_params.get("mobile") == "1"
+    return await video_mindmap(email, file_id, mobile=mobile)
+
+
 @router.post("/populi/file/{file_id}/translate")
 async def populi_file_translate(file_id: str, request: Request):
     """Bilingual reader support. {probe: text} → {lang, needed};

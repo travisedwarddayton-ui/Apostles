@@ -74,6 +74,14 @@ async def ingest_student_videos(email: str, offering_id: str | None = None,
                 except Exception as e:
                     logger.warning("[video ingest] insights warm failed for %s: %s",
                                    rid, e)
+                try:
+                    from app.populi.video_mindmap import video_mindmap
+                    mm = await video_mindmap(email, rid)
+                    if mm.get("ok"):
+                        out["mindmaps_warmed"] = out.get("mindmaps_warmed", 0) + 1
+                except Exception as e:
+                    logger.warning("[video ingest] mindmap warm failed for %s: %s",
+                                   rid, e)
         except Exception as e:
             logger.warning("[video ingest] %s (%s) failed: %s", rid, vid, e)
             graph.query("MATCH (r:LMSResource {lms_id: $rid}) "
