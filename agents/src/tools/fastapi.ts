@@ -39,7 +39,7 @@ Use X-Student-Email header for data isolation.`,
         method,
         headers: {
           'Content-Type': 'application/json',
-          'X-Student-Email': student_email,
+          'X-Student-Email': student_email, 'X-Internal-Token': process.env.INTERNAL_API_TOKEN || '',
         },
         body: body ? JSON.stringify(body) : undefined,
       })

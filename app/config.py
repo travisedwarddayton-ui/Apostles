@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     # See docs/engineering/confessional_isolation_architecture.md.
     confession_gate_enabled: bool = True
 
+    # Shared secret for service-to-service calls (agents → web). A request may
+    # impersonate a student via X-Student-Email ONLY when it also presents this
+    # value in X-Internal-Token. Empty (unset) disables the header path
+    # entirely — fail-closed.
+    internal_api_token: str = ""
+
     class Config:
         env_file = ".env"
 

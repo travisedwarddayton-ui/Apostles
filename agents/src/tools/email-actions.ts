@@ -147,7 +147,7 @@ export const emailSearchTool = defineTool({
     try {
       const resp = await fetch(`${config.fastapiUrl}/api/emails/search`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Student-Email': student_email },
+        headers: { 'Content-Type': 'application/json', 'X-Student-Email': student_email, 'X-Internal-Token': process.env.INTERNAL_API_TOKEN || '' },
         body: JSON.stringify({ query, limit }),
       })
       if (!resp.ok) return { data: `Email search failed (${resp.status}): ${await resp.text()}`, isError: true }

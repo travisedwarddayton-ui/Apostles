@@ -27,10 +27,7 @@ JINA_EMBED_MODEL = os.environ.get("JINA_EMBED_MODEL", "jina-code-v2")
 
 
 def _student_email(request: Request) -> str:
-    return (
-        request.headers.get("X-Student-Email")
-        or get_session_email(request)
-    )
+    return get_session_email(request)
 
 
 @router.get("/lms/info")

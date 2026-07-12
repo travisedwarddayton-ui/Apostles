@@ -114,11 +114,10 @@ async def brightspace_crawl(request: Request):
 
 
 def _require_student(request: Request) -> str:
-    # Browser → session cookie. Tooling (worker, curl) → X-Student-Email header.
-    email = request.session.get("student_email") or request.headers.get("X-Student-Email")
-    if not email:
-        raise HTTPException(401, "Not authenticated")
-    return email
+    # Browser → session cookie. Tooling → X-Student-Email + X-Internal-Token
+    # (single choke point in auth_utils; a bare header no longer authenticates).
+    from app.auth_utils import get_session_email
+    return get_session_email(request)
 
 
 @router.get("/brightspace/courses")

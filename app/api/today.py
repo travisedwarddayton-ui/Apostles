@@ -34,8 +34,7 @@ router = APIRouter()
 
 
 def _student_email(request: Request) -> str:
-    email = (request.headers.get("X-Student-Email")
-             or get_session_email(request))
+    email = get_session_email(request)
     if not email:
         raise HTTPException(401, "Not authenticated")
     return email

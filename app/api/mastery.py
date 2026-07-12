@@ -31,7 +31,7 @@ router = APIRouter()
 
 
 def _email(request: Request) -> str:
-    return request.headers.get("X-Student-Email") or get_session_email(request)
+    return get_session_email(request)
 
 
 @router.get("/mastery")

@@ -155,7 +155,7 @@ from fastapi import Request as _Request
 
 def _student_email_from_request(request: _Request) -> str | None:
     from app.auth_utils import get_session_email
-    return (request.headers.get("X-Student-Email") or get_session_email(request))
+    return get_session_email(request)
 
 
 @router.get("/charts/context/course/{lms_id}")

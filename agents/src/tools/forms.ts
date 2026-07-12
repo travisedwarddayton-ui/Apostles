@@ -31,7 +31,7 @@ If fields are missing, ask the student to provide them — they'll be saved to t
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Student-Email': student_email,
+          'X-Student-Email': student_email, 'X-Internal-Token': process.env.INTERNAL_API_TOKEN || '',
         },
         body: JSON.stringify({ fields }),
       })
@@ -108,7 +108,7 @@ Only set fields you have explicit information for. Don't guess.`,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Student-Email': student_email,
+          'X-Student-Email': student_email, 'X-Internal-Token': process.env.INTERNAL_API_TOKEN || '',
         },
         body: JSON.stringify(cleanFields),
       })

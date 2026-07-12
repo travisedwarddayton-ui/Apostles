@@ -21,6 +21,8 @@ services:
       DIO_EMBED_MODEL: voyage-3-large
       DIO_EMBED_DIM: '2048'
       DIO_RERANK_MODEL: rerank-2.5
+      # X-Student-Email impersonation gate (agents → web); unset = header path off
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
   worker:
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -35,6 +37,8 @@ services:
       - "3110:3100"
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    environment:
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
     # openclaw/chromium removed from deps: both are decommissioned on this box
     # (Travis 2026-07-13 — Apostles-only decree; portal/Populi browser flows off).
     depends_on: !override

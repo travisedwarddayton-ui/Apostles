@@ -33,10 +33,7 @@ TRANSFORMATIVE = [
 
 
 def _student_email(request: Request) -> str:
-    return (
-        request.headers.get("X-Student-Email")
-        or get_session_email(request)
-    )
+    return get_session_email(request)
 
 
 @router.get("/portfolio/transformative")

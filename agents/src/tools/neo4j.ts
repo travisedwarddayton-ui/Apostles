@@ -122,7 +122,7 @@ Example: "emails about financial aid" returns emails discussing scholarships, tu
     try {
       const url = `${config.fastapiUrl}/graph/search?q=${encodeURIComponent(query)}&limit=${limit}`
       const resp = await fetch(url, {
-        headers: { 'X-Student-Email': student_email },
+        headers: { 'X-Student-Email': student_email, 'X-Internal-Token': process.env.INTERNAL_API_TOKEN || '' },
       })
       if (!resp.ok) {
         return { data: `FastAPI search error: ${resp.status}`, isError: true }
@@ -190,7 +190,7 @@ Example: "emails about financial aid" returns emails discussing scholarships, tu
     try {
       const url = `${config.fastapiUrl}/graph/search?q=${encodeURIComponent(query)}&limit=${limit}`
       const resp = await fetch(url, {
-        headers: { 'X-Student-Email': student_email },
+        headers: { 'X-Student-Email': student_email, 'X-Internal-Token': process.env.INTERNAL_API_TOKEN || '' },
       })
       if (!resp.ok) {
         return { data: `FastAPI search error: ${resp.status}`, isError: true }
