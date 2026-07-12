@@ -188,7 +188,23 @@ async def render_document(email: str, file_id: str, reader: bool = False) -> dic
       {mode:'text', text, name}         → plain text / fallback
     or None if the material isn't found.
     reader=True additionally reflows text-bearing PDFs into {mode:'html'}
-    for the mobile reader; scanned/image-only PDFs still return {mode:'pdf'}."""
+    for the mobile reader; scanned/image-only PDFs still return {mode:'pdf'}.
+    YouTube readings return {mode:'video', video_id, segments, ...} — our own
+    player chrome with transcript-synced bullets, never a link-out."""
+    vrow = get_student_graph(email).query(
+        """
+        MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)
+              -[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid})
+        RETURN r.video_id, r.name, r.transcript_status
+        """, {"email": email, "fid": file_id}).result_set
+    if vrow and vrow[0][0]:
+        video_id, vname, tstatus = vrow[0]
+        from app.populi.video_ingest import load_segments
+        segs = await load_segments(email, file_id) if tstatus == "ok" else None
+        return {"mode": "video", "video_id": video_id, "name": vname,
+                "transcript_available": bool(segs),
+                "segments": (segs or {}).get("segments") or []}
+
     got = await open_material(email, file_id)
     if not got:
         return None

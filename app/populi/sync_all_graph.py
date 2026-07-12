@@ -129,6 +129,13 @@ async def _crawl_materials(state: SyncAllState, config) -> dict:
                 logger.warning("[populi sync-all] lessons for %s failed: %s", off, le)
                 lsummary = {"error": str(le)[:120]}
             try:
+                # YouTube readings → transcript + segments (idempotent; the
+                # crawl leaves them as link-outs, this upgrades them).
+                from app.populi.video_ingest import ingest_student_videos
+                lsummary["videos"] = await ingest_student_videos(email, off)
+            except Exception as ve:
+                logger.warning("[populi sync-all] video ingest for %s failed: %s", off, ve)
+            try:
                 asgs = await crawl_course_assignments(page, base, off)
                 lsummary["assignment_reqs"] = persist_course_assignments(email, off, asgs)
                 from app.populi.lessons import (classify_assignments, distill_requirements,

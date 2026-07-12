@@ -291,6 +291,74 @@
     </section>
   </div>
 
+<style>
+  /* ── video reading: our player chrome + transcript-synced key points ── */
+  .videowrap{display:flex;flex-direction:column;height:100%;background:#fff}
+  .vplayer{flex:0 0 auto;background:#000}
+  .vplayer .vph{position:relative;width:100%;aspect-ratio:16/9;max-height:58vh}
+  .vplayer iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+  .vtitle{flex:0 0 auto;padding:10px 16px 4px;font-weight:700;font-size:14.5px;color:#222}
+  .vbullets{flex:1 1 auto;overflow-y:auto;padding:6px 12px 16px;display:flex;flex-direction:column;gap:6px}
+  .vbullets .vh{font-size:10px;letter-spacing:.9px;text-transform:uppercase;color:#9A9A9A;font-weight:700;margin:4px 4px 2px}
+  .vpoint{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1px solid #E7E7E7;
+          background:#FAFAFA;border-radius:10px;padding:9px 12px;cursor:pointer;font-family:inherit;font-size:13px;color:#333}
+  .vpoint .vt{flex:0 0 auto;font-variant-numeric:tabular-nums;font-weight:700;font-size:11.5px;color:#3B29FF;
+              background:#EFEDFF;border-radius:6px;padding:2px 7px;margin-top:1px}
+  .vpoint.on{border-color:#3B29FF;background:#F4F2FF;box-shadow:0 1px 4px rgba(59,41,255,.12)}
+  .vnote{margin:8px 16px;padding:10px 12px;border:1px dashed #D9D9D9;border-radius:10px;color:#777;font-size:12.5px}
+</style>
+<script>
+// ── video reading renderer (YouTube IFrame API; bullets sync to playback) ──
+var VID = {player:null, points:[], timer:null};
+function _fmt(t){ t=Math.max(0,t|0); return String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0'); }
+function renderVideo(wrap, d){
+  var w = document.createElement('div'); w.className='videowrap';
+  w.innerHTML = '<div class="vplayer"><div class="vph"><div id="ytph"></div></div></div>'
+    + '<div class="vtitle"></div>'
+    + (d.transcript_available
+        ? '<div class="vbullets" id="vbullets"><div class="vh">Key points — tap to jump'
+          + ' <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div></div>'
+        : '<div class="vnote">No transcript is available for this video, so key points and'
+          + ' document chat are off. The video itself plays fine.</div>');
+  w.querySelector('.vtitle').textContent = d.name || '';
+  wrap.innerHTML=''; wrap.appendChild(w);
+  if(!d.transcript_available){
+    var q=document.getElementById('q'), s=document.getElementById('send');
+    if(q){ q.disabled=true; q.placeholder='No transcript — chat is unavailable for this video.'; }
+    if(s){ s.disabled=true; }
+  }
+  var boot=function(){ VID.player = new YT.Player('ytph', {videoId: d.video_id,
+      playerVars:{rel:0, modestbranding:1, playsinline:1}}); };
+  if (window.YT && YT.Player){ boot(); }
+  else {
+    var prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = function(){ if(prev) prev(); boot(); };
+    var tag=document.createElement('script'); tag.src='https://www.youtube.com/iframe_api';
+    document.head.appendChild(tag);
+  }
+  if (VID.timer) clearInterval(VID.timer);
+  VID.timer = setInterval(_syncBullets, 1000);
+}
+function onInsightsLoaded(points){
+  var box=document.getElementById('vbullets'); if(!box) return;
+  VID.points = (points||[]).filter(function(p){return p && typeof p.t==='number';});
+  box.innerHTML = '<div class="vh">Key points — tap to jump</div>' + (VID.points.length
+    ? VID.points.map(function(p,i){ return '<button class="vpoint" data-i="'+i+'">'
+        + '<span class="vt">'+_fmt(p.t)+'</span><span>'+esc(p.label||p.question)+'</span></button>'; }).join('')
+    : '<div class="vnote">Key points are still being prepared — ask in the chat meanwhile.</div>');
+  box.querySelectorAll('.vpoint').forEach(function(b){ b.addEventListener('click',function(){
+    var p=VID.points[+b.dataset.i];
+    if(VID.player && VID.player.seekTo){ VID.player.seekTo(p.t,true); if(VID.player.playVideo) VID.player.playVideo(); }
+  });});
+}
+function _syncBullets(){
+  if(!VID.player || !VID.player.getCurrentTime || !VID.points.length) return;
+  var ct; try{ ct = VID.player.getCurrentTime(); }catch(e){ return; }
+  var act=-1;
+  VID.points.forEach(function(p,i){ if(p.t<=ct) act=i; });
+  document.querySelectorAll('.vpoint').forEach(function(b,i){ b.classList.toggle('on', i===act); });
+}
+</script>
 <script>
 const FID = {{ doc.file_id | tojson }};
 // API base for view/insights/chat. Coursework → /api/populi/file/<id> (default,
@@ -473,6 +541,7 @@ async function renderPdf(wrap){
   fetch(API_BASE+'/view', {credentials:'same-origin'})
     .then(r=>r.json())
     .then(d=>{
+      if (d.mode==='video'){ renderVideo(wrap, d); return; }
       if (d.mode==='pdf'){ renderPdf(wrap); return; }
       const scroll=document.createElement('div'); scroll.className='docscroll';
       const sheet=document.createElement('div'); sheet.className='docsheet';
@@ -513,6 +582,7 @@ function showFollowUps(){
   insBox.innerHTML='<div class="ih">Key points <span class="dot">●</span><span class="dot">●</span><span class="dot">●</span></div>';
   fetch(API_BASE+'/insights',{credentials:'same-origin'})
     .then(r=>r.json()).then(d=>{
+      if (window.onInsightsLoaded) onInsightsLoaded(d.insights||[]);   // video bullets (own copy)
       INSIGHTS=(d.insights||[]).filter(x=>x&&x.question);
       INSIGHTS.forEach((it,i)=>{ it.n=i+1; });
       insBox.classList.remove('loading-ins');

@@ -215,6 +215,81 @@ async def _generate(state: DocChatState, config) -> dict:
     return {"answer": (answer or "").strip(), "grounding": state.get("grounding")}
 
 
+async def _video_insights(graph, student_email: str, file_id: str,
+                          name: str | None, video_id: str) -> list[dict]:
+    """Key points for a YouTube reading, each anchored to a REAL timestamp
+    (``t`` seconds) copied from the transcript markers — the reader's bullets
+    highlight in sync with playback and seek on tap. Cached v3 on the node.
+    No transcript → [] (the reader says so; nothing is invented)."""
+    import json as _json
+    from app.populi.video_ingest import load_segments
+    segs_doc = await load_segments(student_email, file_id)
+    segments = (segs_doc or {}).get("segments") or []
+    if not segments:
+        return []
+    duration = segs_doc.get("duration") or (
+        segments[-1]["start"] + segments[-1].get("dur", 0))
+    # ~12 windows sampled across the whole video, each excerpt time-stamped so
+    # the model can only cite moments that exist.
+    n = max(1, len(segments) // 12)
+    text = ""
+    for i in range(0, len(segments), n):
+        window = segments[i:i + n]
+        start = window[0]["start"]
+        stamp = f"[{int(start // 60):02d}:{int(start % 60):02d} = t {int(start)}]"
+        body = " ".join(s["text"] for s in window)[:900]
+        if len(text) >= 8000:
+            break
+        text += f"\n\n{stamp} {body}"
+    from app.patristics.context import patristic_overlay
+    pat_block, _ = await patristic_overlay(text[:1000], k=3)
+    from app.qwen import chat_json, QwenError
+    sys = ('/no_think Output ONLY {"points":[{"label":"...","question":"...","t":<int>}]}. '
+           "Extract the 5 KEY POINTS of THIS video lecture, in the order it makes them. "
+           "label: the point as one short assertive sentence (6-12 words) in the "
+           'speaker\'s own terms — a claim or fact, never a topic ("X causes Y", not '
+           '"About X"). question: what a student who taps that point wants opened up — '
+           "answerable from the transcript alone. t: the second the video makes this "
+           "point — COPY the t value from the nearest [mm:ss = t N] marker; never "
+           "invent a number. If a point genuinely echoes the Fathers in the shared "
+           "context, fold that echo into its question. No generic points.")
+    user = (f'VIDEO: {name or video_id}\n\n'
+            f'TRANSCRIPT (sampled across the whole video, with time markers):{text}\n\n'
+            f'SHARED PATRISTICS CONTEXT:\n{pat_block or "(none available)"}\n\n'
+            f'Produce the points JSON.')
+    try:
+        out = await chat_json([{"role": "system", "content": sys},
+                               {"role": "user", "content": user}],
+                              max_tokens=800, temperature=0.3)
+    except QwenError as e:
+        logger.warning("[video key points] model unavailable: %s", e)
+        return []
+    marker_ts = {int(s["start"]) for s in segments}
+    pts = []
+    for x in (out.get("points") or []):
+        q = (x.get("question") or "").strip()
+        if not q:
+            continue
+        try:
+            t = max(0, min(int(x.get("t") or 0), int(duration)))
+        except (TypeError, ValueError):
+            t = 0
+        # Snap to the nearest real segment start — grounded seeks only.
+        t = min(marker_ts, key=lambda m: abs(m - t)) if marker_ts else 0
+        pts.append({"label": (x.get("label") or "").strip(), "question": q, "t": t})
+    pts = pts[:5]
+    if pts:
+        try:
+            graph.query(
+                "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(:LMSCourse)"
+                "-[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid}) SET r.insights_json=$j",
+                {"e": student_email, "fid": file_id,
+                 "j": _json.dumps({"v": 3, "points": pts})})
+        except Exception:
+            pass
+    return pts
+
+
 async def generate_insights(student_email: str, file_id: str, refresh: bool = False) -> list[dict]:
     """The document's KEY POINTS as clickable drill-ins. Each label states a real
     claim the paper makes (in the paper's own terms, in the paper's order); its
@@ -227,17 +302,21 @@ async def generate_insights(student_email: str, file_id: str, refresh: bool = Fa
     meta = graph.query(
         "MATCH (s:Student {email:$e})-[:ENROLLED_IN]->(:LMSCourse)"
         "-[:HAS_RESOURCE]->(r:LMSResource {lms_id:$fid}) "
-        "RETURN r.name, r.insights_json", {"e": student_email, "fid": file_id})
+        "RETURN r.name, r.insights_json, r.video_id",
+        {"e": student_email, "fid": file_id})
     if not meta.result_set:
         return []
-    name, cached = meta.result_set[0]
+    name, cached, video_id = meta.result_set[0]
+    want_v = 3 if video_id else 2  # video points carry a timestamp
     if cached and not refresh:
         try:
             obj = _json.loads(cached)
-            if isinstance(obj, dict) and obj.get("v") == 2 and obj.get("points"):
+            if isinstance(obj, dict) and obj.get("v") == want_v and obj.get("points"):
                 return obj["points"]
         except Exception:
             pass
+    if video_id:
+        return await _video_insights(graph, student_email, file_id, name, video_id)
     rows = graph.query(
         _anchor(student_email) + "(k:LMSChunk) RETURN k.text AS t ORDER BY k.idx ASC",
         {"email": student_email, "fid": file_id})
