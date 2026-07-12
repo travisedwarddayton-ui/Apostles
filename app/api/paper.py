@@ -429,22 +429,64 @@ async def ask_coach(aid: str, request: Request):
 
     from app.qwen import QwenError, chat
     from app.patristics.context import patristic_overlay
-    pat_block, _p = await patristic_overlay(f"{q} {(asg or {}).get('title','')}"[:1200], k=3)
-    passages = retrieve_grounding(email, q, scope="all",
+
+    # Follow-ups arrive as fragments ("but does that imply...?") whose subject
+    # lives in the prior turns. Retrieval is lexical while the chat model owns
+    # the GPU, so the query must carry the subject explicitly or retrieval
+    # fetches generic chunks and the grounded answer drifts to whatever THEY
+    # support (question-substitution). Rewrite against history; fail open to
+    # the raw message.
+    search_q = q
+    history = [h for h in (body.get("history") or [])[-6:]
+               if h.get("role") in ("user", "assistant") and h.get("content")]
+    if history:
+        try:
+            from app.qwen import chat_json as _cj
+            convo = "\n".join(f"{h['role']}: {str(h['content'])[:600]}"
+                              for h in history)
+            r = await _cj([
+                {"role": "system", "content":
+                 "/no_think Rewrite the student's latest message as ONE standalone "
+                 "search query: resolve pronouns and references from the "
+                 "conversation, keep every named entity and distinctive term, add "
+                 "nothing new. Return ONLY JSON: {\"query\": \"...\"}."},
+                {"role": "user", "content": f"CONVERSATION:\n{convo}\n\n"
+                                            f"LATEST MESSAGE:\n{q}"}],
+                max_tokens=120, temperature=0.0)
+            if isinstance(r, dict) and str(r.get("query") or "").strip():
+                search_q = str(r["query"]).strip()[:500]
+        except Exception:
+            pass
+
+    pat_block, _p = await patristic_overlay(f"{search_q} {(asg or {}).get('title','')}"[:1200], k=3)
+    passages = retrieve_grounding(email, search_q, scope="all",
                                   course_lms_id=(asg or {}).get("course_lms_id"), k=5)
     course_ctx = context_block(passages)
 
-    sys = ("/no_think You are a Socratic writing coach beside a student who is writing "
-           "their own paper. Help them UNDERSTAND: what a requirement is really asking, "
-           "what a section question is driving at, where the sources speak to their "
-           "point. Quote requirements/questions/sources by their labels. You NEVER "
+    # The paper's STRUCTURE already tracks the requirements (the outline is
+    # molded from R1..Rn) — chat is the student's space to EXPLORE ideas
+    # (Travis 2026-07-13). The rubric appears here as background only, and the
+    # coach must never re-map an exploratory question back onto a requirement.
+    sys = ("/no_think You are a Socratic thinking companion beside a student who is "
+           "writing their own paper. Their question is the agenda — answer THE "
+           "QUESTION THEY ASKED, including its premise, even when it wanders beyond "
+           "the assignment; never steer them back to a requirement unless they ask "
+           "what is expected or graded (then cite it parenthetically like (R2) — "
+           "never narrate what a requirement 'asks you to do'). "
+           "HONESTY FIRST: if the provided sources do not actually speak to the "
+           "question's subject, SAY SO in your first sentence — then think it "
+           "through with them anyway: name the distinction at stake, offer the "
+           "strongest consideration on each side, and end with one sharp question "
+           "or one thing worth looking up. Only cite a source when it genuinely "
+           "bears on THIS question. You NEVER "
            "write, draft, rephrase, or dictate any sentence of their paper — if asked "
            "to, decline in one line and turn it back into a question they can answer. "
            "Be concrete and brief (under 180 words). Never invent a source."
-           " FORMAT: use **bold** only for the few words that carry the point; refer to requirements as R1, R2...; short - bullet lists where a list helps. No double-bracket tags, no headings, no tables, no other markdown.")
+           " FORMAT: use **bold** only for the few words that carry the point; short - bullet lists where a list helps. No double-bracket tags, no headings, no tables, no other markdown.")
     user = [f"ASSIGNMENT: {(asg or {}).get('title','')}"]
     if crit_txt:
-        user.append(f"REQUIREMENTS (the paper is graded on these):\n{crit_txt}")
+        user.append("BACKGROUND — grading requirements (mention only if the student "
+                    f"asks what's expected):\n{crit_txt}")
     if sec_txt:
         user.append(sec_txt)
     ctx = "\n\n".join(b for b in (course_ctx, pat_block) if b)

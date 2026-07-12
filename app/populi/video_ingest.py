@@ -37,7 +37,10 @@ async def ingest_student_videos(email: str, offering_id: str | None = None,
     them. Returns counts: {candidates, ingested, no_transcript, failed}."""
     graph = get_student_graph(email)
     where = "WHERE (r.url CONTAINS 'youtu')"
-    where += ("" if retry else
+    # retry re-attempts failures and transcript-less videos; it must never
+    # re-fetch an 'ok' transcript (the nightly window would re-download every
+    # video every night — caught live on the first smoke run, 2026-07-13)
+    where += (" AND coalesce(r.transcript_status,'') <> 'ok'" if retry else
               " AND r.transcript_status IS NULL")
     off = " {lms_id: $off}" if offering_id else ""
     rows = graph.query(
