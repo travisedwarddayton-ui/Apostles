@@ -309,7 +309,9 @@
   .vmap{flex:0 0 auto;padding:2px 12px 16px}
   .vmap .vh{font-size:10px;letter-spacing:.9px;text-transform:uppercase;color:#9A9A9A;font-weight:700;margin:4px 4px 6px}
   .vmap-scroll{overflow-x:auto;border:1px solid #E7E7E7;border-radius:10px;background:#FAFAFA;padding:8px}
-  .vmap-scroll img{display:block;max-width:none}
+  /* fit the parent by default; tap toggles natural size with sideways scroll */
+  .vmap-scroll img{display:block;max-width:100%;height:auto;margin:0 auto;cursor:zoom-in}
+  .vmap.zoomed .vmap-scroll img{max-width:none;cursor:zoom-out}
 </style>
 <script>
 // ── video reading renderer (YouTube IFrame API; bullets sync to playback) ──
@@ -356,6 +358,7 @@ function _loadMindmap(){
       if(!d || !d.ok || !d.data_uri) return;   // fail open — no map, no noise
       var img=document.createElement('img');
       img.src=d.data_uri; img.alt='Concept map of this video';
+      img.addEventListener('click',function(){ wrap.classList.toggle('zoomed'); });
       wrap.querySelector('.vmap-scroll').appendChild(img);
       wrap.style.display='block';
     }).catch(function(){});
