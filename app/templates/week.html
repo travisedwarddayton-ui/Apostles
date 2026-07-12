@@ -150,13 +150,13 @@
         </a>
         {% endfor %}
         {% for k in week.links %}
-        {% if k.ingested %}
+        {% if k.ingested or k.video %}
         <a class="file" href="/material/{{ k.id }}" target="_blank" rel="noopener">
           <div class="file-ic link"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
           <div class="file-main"><div class="file-name">{{ k.name }}</div>
-            <div class="file-meta"><span>Reading session</span></div></div>
+            <div class="file-meta"><span>{% if k.video %}Video session · key points & chat{% else %}Reading session{% endif %}</span></div></div>
           <span class="st done">IN YOUR LIBRARY</span>
-          <span class="file-open">READ →</span>
+          <span class="file-open">{% if k.video %}WATCH →{% else %}READ →{% endif %}</span>
         </a>
         {% else %}
         <a class="file" href="{{ k.url }}" target="_blank" rel="noopener">

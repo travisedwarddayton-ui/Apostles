@@ -731,14 +731,14 @@ def build_course_weeks(email: str, offering_id: str) -> list[dict]:
         """
         MATCH (c:LMSCourse {lms_id:$off})-[:HAS_RESOURCE]->(r:LMSResource)
         WHERE r.lesson_id IS NULL AND coalesce(r.kind,'') <> 'Lesson Summary'
-        RETURN r.lms_id, r.name, r.kind, r.url, r.mongo_id
+        RETURN r.lms_id, r.name, r.kind, r.url, r.mongo_id, r.video_id
         """, {"off": offering_id})
-    for rid, name, kind, url, mongo_id in res.result_set:
+    for rid, name, kind, url, mongo_id, video_id in res.result_set:
         if rid in placed:
             continue
         item = {"id": rid, "name": name or "", "kind": kind or "", "url": url or "",
-                "ingested": bool(mongo_id), "fetch_status": ""}
-        (extra["links"] if kind == "Link" else extra["files"]).append(item)
+                "ingested": bool(mongo_id), "video": bool(video_id), "fetch_status": ""}
+        (extra["links"] if kind in ("Link", "Video") else extra["files"]).append(item)
 
     if extra["assignments"] or extra["files"] or extra["links"]:
         weeks.append(extra)
@@ -839,16 +839,16 @@ def read_course_lessons(email: str, offering_id: str) -> list[dict]:
         MATCH (c:LMSCourse {lms_id:$off})-[:HAS_RESOURCE]->(r:LMSResource)
         WHERE r.lesson_id IS NOT NULL
         RETURN r.lms_id, r.name, r.kind, r.url, r.lesson_id, r.mongo_id,
-               coalesce(r.fetch_status,'')
+               coalesce(r.fetch_status,''), r.video_id
         """, {"off": offering_id})
-    for rid, name, kind, url, lid, mongo_id, fstat in res.result_set:
+    for rid, name, kind, url, lid, mongo_id, fstat, video_id in res.result_set:
         l = by_id.get(lid)
         if not l:
             continue
         item = {"id": rid, "name": name or "", "kind": kind or "",
                 "url": url or "", "ingested": bool(mongo_id),
-                "fetch_status": fstat}
-        if kind == "Link":
+                "video": bool(video_id), "fetch_status": fstat}
+        if kind in ("Link", "Video"):
             l["links"].append(item)
         elif kind != "Lesson Summary":
             l["files"].append(item)
