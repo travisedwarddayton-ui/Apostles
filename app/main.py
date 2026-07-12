@@ -58,6 +58,12 @@ async def lifespan(app: FastAPI):
         log.warning(f"Migration warning: {e}")
 
     try:
+        from app.patristics.schema import ensure_corpus_indexes
+        ensure_corpus_indexes()
+    except Exception as e:
+        log.warning(f"Corpus index ensure warning: {e}")
+
+    try:
         from app.branding_config import load_dynamic_branding
         await load_dynamic_branding()
     except Exception as e:

@@ -27,11 +27,15 @@ async def run_migrations():
         initialize_student_graph(email)
         for f in migration_files:
             logger.info(f"Running migration {f.name} for student {email}")
-            statements = [s.strip() for s in f.read_text().split(";") if s.strip() and not s.strip().startswith("//")]
+            # Drop comment LINES before splitting on ';' — splitting first glues
+            # the leading comment block to the first statement, which then never
+            # runs (this silently ate the Student.email index for two days).
+            sql = "\n".join(line for line in f.read_text().splitlines()
+                            if not line.strip().startswith("//"))
+            statements = [s.strip() for s in sql.split(";") if s.strip()]
             for stmt in statements:
-                if stmt and not stmt.startswith("//"):
-                    try:
-                        graph.query(stmt)
-                    except Exception as e:
-                        logger.warning(f"Migration statement skipped ({f.name}): {e}")
+                try:
+                    graph.query(stmt)
+                except Exception as e:
+                    logger.warning(f"Migration statement skipped ({f.name}): {e}")
     logger.info(f"Migrations complete: {len(migration_files)} files")

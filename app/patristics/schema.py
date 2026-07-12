@@ -48,6 +48,29 @@ def graph(graph_name: str | None = None):
     return falkor_client.select_graph(graph_name or GRAPH_NAME)
 
 
+CORPUS_GRAPHS = (GRAPH_NAME, "western_data")
+
+
+def ensure_corpus_indexes() -> None:
+    """Idempotently (re)assert the corpus graphs' derived indexes: full-text on
+    PatristicChunk.text and Father.category. FalkorDB indexes live only in graph
+    memory + the last RDB save, so a crash that reloads an older dump silently
+    drops them (2026-07-11: an OOM rollback ate the FT index and every probe
+    degraded to an 8s label scan for two days). Called at boot; a missing FT
+    index kicks off an async background build and returns immediately."""
+    for gname in CORPUS_GRAPHS:
+        g = graph(gname)
+        for q in ("CALL db.idx.fulltext.createNodeIndex('PatristicChunk', 'text')",
+                  "CREATE INDEX FOR (f:Father) ON (f.category)"):
+            try:
+                g.query(q)
+                logger.info("[patristic] index ensured on %s: %s", gname, q)
+            except Exception as e:
+                msg = str(e).lower()
+                if "already" not in msg:  # duplicate-create is the healthy case
+                    logger.warning("[patristic] index ensure failed on %s: %s", gname, e)
+
+
 def _embed_dim() -> int:
     # Single source of truth: match the student-chunk embedder so cross-corpus
     # cosine is comparable. Follows the co-residence migration automatically.
@@ -225,7 +248,9 @@ def _fulltext_search(query: str, k: int, graph_name: str | None,
             mat = f"{fa}, {wk}" if wk else fa
         out.append({"text": t or "", "material": mat, "course": "Patristics",
                     "ref": rf or "", "score": sc, "father": fa or "", "work": wk or ""})
-    return out or None
+    # [] is a legitimate answer (index live, no matches) — returning None here
+    # would send every zero-hit query into the 637k-chunk scan fallback.
+    return out
 
 
 def keyword_search(query: str, k: int = 6, graph_name: str | None = None,
