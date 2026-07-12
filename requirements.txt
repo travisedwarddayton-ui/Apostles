@@ -70,3 +70,7 @@ langgraph-checkpoint-mongodb==0.1.0
 reportlab==4.2.5
 betacode==1.0
 pygtrie==2.5.0
+
+# YouTube reading-material transcripts (app/populi/video_transcript.py)
+yt-dlp==2026.6.9
+faster-whisper==1.2.1
