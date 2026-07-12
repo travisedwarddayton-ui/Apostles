@@ -42,6 +42,17 @@ services:
         condition: service_healthy
       mongodb:
         condition: service_started
+  falkordb:
+    # Redis auto-BGSAVE of the ~27 GB patristic graph forked mid-day and the
+    # copy-on-write spike OOMed the box (2026-07-12 23:02 — earlyoom killed the
+    # GNOME session). Auto-save is effectively disabled here (threshold no real
+    # workload reaches); the falkordb-snapshot.timer systemd unit on the host
+    # does a guarded BGSAVE at 05:00 instead and rotates copies into
+    # /mnt/projects/backups/falkordb/.
+    # NOTE: run.sh word-splits ${REDIS_ARGS} unquoted, so an empty '--save ""'
+    # cannot be passed through it — hence the huge-threshold form.
+    environment:
+      REDIS_ARGS: --save 86400 1000000000
   # Decommissioned 2026-07-13: never started by `compose up` (inactive profile).
   openclaw:
     profiles: ["decommissioned"]

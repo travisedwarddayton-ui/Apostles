@@ -175,7 +175,10 @@ services:
   falkordb:
     image: falkordb/falkordb:latest
     volumes:
-    - falkordb-data:/data
+    # FalkorDB's redis writes to FALKORDB_DATA_PATH (/var/lib/falkordb/data),
+    # NOT /data — mounting at /data left dump.rdb in the container's writable
+    # layer, so recreating the container destroyed the graph (2026-07-12 OOM).
+    - falkordb-data:/var/lib/falkordb/data
     healthcheck:
       test:
       - CMD
