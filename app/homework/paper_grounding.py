@@ -57,6 +57,7 @@ def retrieve_grounding(email: str, query: str, *, scope: str = "all",
             f"""
             MATCH (s:Student {{email:$e}})-[:ENROLLED_IN]->(c:LMSCourse {course_filter})
                   -[:HAS_RESOURCE]->(r:LMSResource)-[:HAS_CHUNK]->(k:LMSChunk)
+            WHERE coalesce(k.quality,'') <> 'unreadable'
             WITH k, r, c, toLower(k.text) AS lt
             WITH k, r, c,
                  size([t IN $uni WHERE lt CONTAINS t]) AS u,

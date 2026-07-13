@@ -110,7 +110,8 @@ async def _retrieve(state: DocChatState, config) -> dict:
 
     # All chunks for this doc (ordered) — one Student-anchored read.
     allc = graph.query(
-        _anchor(email) + "(k:LMSChunk) RETURN k.idx AS idx, k.text AS text ORDER BY k.idx ASC",
+        _anchor(email) + "(k:LMSChunk) WHERE coalesce(k.quality,'') <> 'unreadable' "
+        "RETURN k.idx AS idx, k.text AS text ORDER BY k.idx ASC",
         {"email": email, "fid": fid})
     chunks = [{"idx": i, "text": t or "", "score": None} for i, t in allc.result_set]
     if not chunks:
@@ -140,6 +141,7 @@ async def _retrieve(state: DocChatState, config) -> dict:
                      YIELD node, score
                 MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)
                       -[:HAS_RESOURCE]->(:LMSResource {lms_id:$fid})-[:HAS_CHUNK]->(node)
+                WHERE coalesce(node.quality,'') <> 'unreadable'
                 RETURN node.idx AS idx, node.text AS text, score
                 ORDER BY score ASC LIMIT $k
                 """,
@@ -155,6 +157,7 @@ async def _retrieve(state: DocChatState, config) -> dict:
     if uni:
         res = graph.query(
             _anchor(email) + """(k:LMSChunk)
+            WHERE coalesce(k.quality,'') <> 'unreadable'
             WITH k, toLower(k.text) AS lt
             WITH k, size([t IN $uni WHERE lt CONTAINS t]) AS u,
                     size([b IN $bi  WHERE lt CONTAINS b]) AS b2

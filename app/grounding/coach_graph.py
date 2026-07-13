@@ -161,7 +161,8 @@ async def retrieve(state: CoachState) -> dict:
             chunks = rows_to_dicts(graph.query(
                 """
                 MATCH (m)-[:HAS_CHUNK]->(c:LMSChunk {student_email: $email})
-                WHERE m:LMSResource OR m:LMSAssignment
+                WHERE (m:LMSResource OR m:LMSAssignment)
+                  AND coalesce(c.quality,'') <> 'unreadable' 
                 RETURN c.id AS id, c.text AS text,
                        coalesce(m.title, m.name) AS material_title, labels(m)[0] AS source
                 LIMIT 5000
