@@ -286,20 +286,30 @@ def _page_body_and_footnotes(page, prev_had_fns: bool) -> tuple[list[str], list[
         return cs[len(cs) // 2] if cs else body_size
 
     half = (page.height or 0) * 0.5
-    i = len(lines)
+    # a page number can sit BELOW the footnotes at ANY size (seen live:
+    # body-size folios under 9pt notes) — skip that furniture first so it
+    # can't mask the footnote block from the bottom-up walk
+    j = len(lines)
+    while j > 0 and re.fullmatch(r"\d{1,4}", (lines[j - 1].get("text") or "").strip()) \
+            and (lines[j - 1].get("top") or 0) >= half:
+        j -= 1
+    i = j
     while i > 0 and _line_size(lines[i - 1]) <= body_size - 0.9 \
             and (lines[i - 1].get("top") or 0) >= half:
         i -= 1
     body = [l["text"] for l in lines[:i]]
-    fns = [l["text"] for l in lines[i:]]
-    # a lone small trailing line of digits is a page number, not a footnote
-    while fns and re.fullmatch(r"\d{1,4}", fns[-1].strip()):
-        fns.pop()
-    # the block must LOOK like footnotes: numbered first line, or an unnumbered
-    # continuation of footnotes that started on the previous page
-    if fns and not (_NOTE_NUM.match(fns[0].strip()) or prev_had_fns):
+    fns = [l["text"] for l in lines[i:j]]
+    trailing = [l["text"] for l in lines[j:]]   # the skipped page-number lines
+    # the block must LOOK like footnotes: numbered or symbol-marked first
+    # line, or an unnumbered continuation of footnotes that started on the
+    # previous page
+    first = fns[0].strip() if fns else ""
+    if fns and not (_NOTE_NUM.match(first) or first[:1] in "*†‡" or prev_had_fns):
         body, fns = body + fns, []
-    return body, fns
+    if fns:
+        return body, fns          # confident lift → the folio lines are page
+                                  # numbers; drop them like in-block ones
+    return body + trailing, []    # nothing lifted → leave the page untouched
 
 
 def extract_pdf_footnote_aware(data: bytes) -> str | None:
@@ -343,7 +353,7 @@ def _split_notes(lines: list[str]) -> list[str]:
         ln = ln.strip()
         if not ln or re.fullmatch(r"\d{1,4}", ln):
             continue
-        if _NOTE_NUM.match(ln) or not notes:
+        if _NOTE_NUM.match(ln) or ln[:1] in "*†‡" or not notes:
             notes.append(ln)
         else:
             notes[-1] += " " + ln
