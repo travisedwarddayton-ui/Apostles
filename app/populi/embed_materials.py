@@ -312,15 +312,24 @@ def _page_body_and_footnotes(page, prev_had_fns: bool) -> tuple[list[str], list[
     return body + trailing, []    # nothing lifted → leave the page untouched
 
 
+def _head_key(t: str) -> str:
+    """Normalize a candidate running-head line: page numbers vary per page,
+    the rest of the head repeats verbatim."""
+    t = re.sub(r"\d+", "", t or "").strip().lower()
+    return re.sub(r"\s+", " ", t)
+
+
 def extract_pdf_footnote_aware(data: bytes) -> str | None:
     """Sentinel-wrapped extraction: body lines flow page-to-page; each page's
-    footnote block sits between _FN_START/_FN_END lines. Returns None when the
-    layout is unusable or the document has no detectable footnotes (callers
-    fall back to plain extraction — behaviour then identical to before)."""
+    footnote block sits between _FN_START/_FN_END lines, and running heads
+    (journal/chapter titles + folios repeating at the top of pages) are
+    stripped — they are page furniture, and inline they splice into prose or
+    masquerade as section headings. Returns None when the layout is unusable
+    or there is nothing to fix (callers fall back to plain extraction —
+    behaviour then identical to before)."""
     try:
         import pdfplumber
-        out: list[str] = []
-        any_fns = False
+        pages: list[tuple[list[str], list[str]]] = []
         with pdfplumber.open(BytesIO(data)) as pdf:
             prev_had = False
             for pg in pdf.pages:
@@ -329,11 +338,39 @@ def extract_pdf_footnote_aware(data: bytes) -> str | None:
                     return None
                 body, fns = res
                 prev_had = bool(fns)
-                any_fns = any_fns or prev_had
-                out.extend(body)
-                if fns:
-                    out.extend([_FN_START, *fns, _FN_END])
-        if not any_fns:
+                pages.append((body, fns))
+        # running heads repeat across pages (alternating verso/recto heads
+        # each repeat on half the pages); one-off top lines are real content
+        from collections import Counter
+        keys: Counter = Counter()
+        digit_first = 0
+        for body, _ in pages:
+            for t in body[:2]:
+                k = _head_key(t)
+                if len(k) >= 4:
+                    keys[k] += 1
+            if any(re.fullmatch(r"\d{1,4}", (t or "").strip()) for t in body[:2]):
+                digit_first += 1
+        min_rep = max(4, len(pages) // 3)
+        heads = {k for k, c in keys.items() if c >= min_rep}
+        strip_digits = digit_first >= min_rep
+        out: list[str] = []
+        any_fns = False
+        stripped_heads = False
+        for body, fns in pages:
+            i = 0
+            while i < min(2, len(body)):
+                t = body[i].strip()
+                if (strip_digits and re.fullmatch(r"\d{1,4}", t)) or _head_key(t) in heads:
+                    i += 1
+                    stripped_heads = True
+                    continue
+                break
+            out.extend(body[i:])
+            if fns:
+                any_fns = True
+                out.extend([_FN_START, *fns, _FN_END])
+        if not any_fns and not stripped_heads:
             return None
         text = "\n".join(out)
         if not text.strip() or _text_garbage(text):

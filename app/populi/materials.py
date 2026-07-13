@@ -113,10 +113,14 @@ def _looks_heading(line: str) -> bool:
     False negatives just stay paragraphs; false positives fragment prose —
     so every branch here errs toward 'not a heading'."""
     s = line.strip()
-    if not (3 <= len(s) <= 70) or s[-1] in ".!?,;”\"'":
+    if not (3 <= len(s) <= 70) or s[-1] in ".!?,;”\"')]":
         return False
+    if _re.fullmatch(r"\d{1,4}", s):
+        return False   # a bare folio/page number is never a heading
     if _HEADING_NUM.match(s):
-        return True
+        # numbered headings are short titles; a long numbered line is a
+        # list item or a wrapped citation, not a section break
+        return len(s.split()) <= 9
     letters = [c for c in s if c.isalpha()]
     return len(letters) >= 4 and all(c.isupper() for c in letters)
 
