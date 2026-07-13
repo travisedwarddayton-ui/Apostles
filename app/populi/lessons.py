@@ -803,6 +803,25 @@ def read_week(email: str, offering_id: str, lesson_id: str) -> dict | None:
     week = next((w for w in weeks if w.get("id") == lesson_id), None)
     if not week:
         return None
+    # professor attached nothing to this week → surface EVERY course reading
+    # (tagged with its home week) so the student never has to hunt for it
+    if not (week.get("files") or week.get("links")):
+        seen: set = set()
+        all_files: list[dict] = []
+        all_links: list[dict] = []
+        for w in weeks:
+            for f in w.get("files") or []:
+                if f["id"] in seen:
+                    continue
+                seen.add(f["id"])
+                all_files.append({**f, "src": w.get("title") or ""})
+            for k in w.get("links") or []:
+                if k["id"] in seen:
+                    continue
+                seen.add(k["id"])
+                all_links.append({**k, "src": w.get("title") or ""})
+        week["all_files"] = all_files
+        week["all_links"] = all_links
     # paper progress per assignment: the student's Socratic build state
     import json as _json
     for a in week.get("assignments") or []:
