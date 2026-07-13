@@ -39,6 +39,41 @@ def _domain_of(email: str) -> str:
     return (email or "").rsplit("@", 1)[-1].lower().strip()
 
 
+async def canonicalize_institution_id(institution_id: str) -> str:
+    """Follow ``canonical_id`` alias pointers to the canonical tenant.
+
+    Schools often have BOTH a portal host (``x.populiweb.com``) and a college
+    domain (``x.edu``) institution doc; the alias doc points at the canonical
+    (portal-host) tenant so both resolve to ONE corpus graph and one
+    entitlement space. Fail-closed: bounded hops, cycle guard, and a
+    dangling pointer keeps the id we already validated."""
+    cur = institution_id
+    seen = {cur}
+    for _ in range(3):
+        try:
+            doc = await _institutions_coll().find_one(
+                {"_id": cur}, {"canonical_id": 1})
+        except Exception as e:
+            logger.warning("[institution] canonicalize lookup failed (%s): %s",
+                           cur, e)
+            return cur
+        nxt = (doc or {}).get("canonical_id")
+        if not nxt or nxt == cur:
+            return cur
+        target = await _institutions_coll().find_one({"_id": nxt}, {"_id": 1})
+        if not target:                       # dangling pointer — fail-closed
+            logger.warning("[institution] canonical_id %s → %s dangles; keeping %s",
+                           cur, nxt, cur)
+            return cur
+        if nxt in seen:                      # cycle — fail-closed
+            logger.warning("[institution] canonical_id cycle at %s; keeping %s",
+                           nxt, institution_id)
+            return institution_id
+        seen.add(nxt)
+        cur = nxt
+    return cur
+
+
 async def resolve_institution_id(email: str) -> str:
     """Return the tenant key for a student. Fail-closed to the email (private)."""
     if not email:
@@ -53,7 +88,7 @@ async def resolve_institution_id(email: str) -> str:
         return email
 
     if doc and doc.get("institution_id"):
-        return str(doc["institution_id"])
+        return await canonicalize_institution_id(str(doc["institution_id"]))
 
     # (2) Populi tenant — wired in P1 once the authoritative field is confirmed.
 
@@ -63,7 +98,7 @@ async def resolve_institution_id(email: str) -> str:
             inst = await _institutions_coll().find_one(
                 {"_id": f"domain:{domain}"}, {"_id": 1})
             if inst:
-                return f"domain:{domain}"
+                return await canonicalize_institution_id(f"domain:{domain}")
         except Exception as e:
             logger.warning("[institution] institutions lookup failed (%s): %s", domain, e)
 
