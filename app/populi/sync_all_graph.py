@@ -8,7 +8,8 @@ course a student clicked, so courses never opened stayed empty. Here a single
 login fans out over every current course.
 
 Graph:  login ──(mfa/failed)──▶ END
-                └─ok─▶ discover_courses ─▶ crawl_materials ─▶ embed ─▶ END
+                └─ok─▶ discover_courses ─▶ capture_images ─▶ crawl_materials
+                       ─▶ embed ─▶ extract_concepts ─▶ assignment_concepts ─▶ END
 
   discover_courses  reads Current Courses (same DOM-validated XPath as
                     ``get_current_courses_graph``) and MERGEs :LMSCourse.
@@ -179,6 +180,51 @@ async def _extract_concepts(state: SyncAllState, config) -> dict:
     return {"concepts": res}
 
 
+async def _assignment_concepts(state: SyncAllState, config) -> dict:
+    """Link assignments into the concept layer (:LMSAssignment-[:MENTIONS]->
+    :LMSConcept-[:CANONICALIZES_AS]->:Concept) so the Coach's weak-spot and
+    per-concept assignment views have a relation to read. Content-hash
+    idempotent — safe on every sync. Non-fatal."""
+    from app.populi.assignment_concepts import extract_assignment_concepts
+    try:
+        res = await extract_assignment_concepts(state["student_email"])
+    except Exception as e:
+        logger.warning("[populi sync-all] assignment-concept step failed: %s", e)
+        res = {"status": "error", "detail": str(e)[:200]}
+    concepts = dict(state.get("concepts") or {})
+    concepts["assignments"] = res
+    return {"concepts": concepts}
+
+
+async def _chunk_quality(state: SyncAllState, config) -> dict:
+    """Readability sweep: stamp quality='unreadable' on OCR-soup/garbled
+    chunks so retrieval never grounds in them. Idempotent (only unchecked
+    chunks are scored). Non-fatal."""
+    from app.populi.chunk_quality import sweep_chunk_quality
+    try:
+        res = await sweep_chunk_quality(state["student_email"])
+    except Exception as e:
+        logger.warning("[populi sync-all] chunk-quality step failed: %s", e)
+        res = {"status": "error", "detail": str(e)[:200]}
+    concepts = dict(state.get("concepts") or {})
+    concepts["chunk_quality"] = res
+    return {"concepts": concepts}
+
+
+async def _belt(state: SyncAllState, config) -> dict:
+    """Belt invariant: census → heal → provenance-log any node that landed
+    without student_email this sync. Idempotent, non-fatal."""
+    from app.schema.belt_enforcement import enforce_belt
+    try:
+        res = await enforce_belt(state["student_email"])
+    except Exception as e:
+        logger.warning("[populi sync-all] belt step failed: %s", e)
+        res = {"status": "error", "detail": str(e)[:200]}
+    concepts = dict(state.get("concepts") or {})
+    concepts["belt"] = res
+    return {"concepts": concepts}
+
+
 def _route_after_login(state: SyncAllState) -> str:
     if state.get("mfa_required") or state.get("status") == "login_failed":
         return "stop"
@@ -193,13 +239,19 @@ def build_graph():
     g.add_node("crawl_materials", _crawl_materials)
     g.add_node("embed_step", _embed)
     g.add_node("extract_concepts", _extract_concepts)
+    g.add_node("assignment_concepts", _assignment_concepts)
+    g.add_node("chunk_quality", _chunk_quality)
+    g.add_node("belt", _belt)
     g.set_entry_point("login")
     g.add_conditional_edges("login", _route_after_login, {"stop": END, "go": "discover_courses"})
     g.add_edge("discover_courses", "capture_images")
     g.add_edge("capture_images", "crawl_materials")
     g.add_edge("crawl_materials", "embed_step")
     g.add_edge("embed_step", "extract_concepts")
-    g.add_edge("extract_concepts", END)
+    g.add_edge("extract_concepts", "assignment_concepts")
+    g.add_edge("assignment_concepts", "chunk_quality")
+    g.add_edge("chunk_quality", "belt")
+    g.add_edge("belt", END)
     return g.compile()
 
 
