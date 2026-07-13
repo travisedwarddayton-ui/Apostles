@@ -51,6 +51,10 @@ htmlcov/
 *secrets*
 *.pem
 
+# pdf.js viewer runtime — caught by the generic build/ rule above, but the
+# reader's PDF viewer is dead without it on a fresh clone
+!app/templates/static/pdfjs-viewer/build/
+
 # Agents build artifacts
 agents/*.tgz
 # ...except this one — it's a required file: dependency that must be vendored
