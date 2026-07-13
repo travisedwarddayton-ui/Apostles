@@ -296,13 +296,18 @@
   </div>
 
 <style>
-  /* ── video reading: our player chrome + transcript-synced key points ── */
-  .videowrap{display:flex;flex-direction:column;height:100%;background:#fff}
-  .vplayer{flex:0 0 auto;background:#000}
+  /* ── video reading: our player chrome + transcript-synced key points ──
+     The column under the player scrolls as ONE unit at EVERY width — the
+     concept map sits below the key points, and a fixed-height flex layout
+     clips it with no way to reach it (hit on mobile first, then the same
+     bug on desktop). The player stays pinned while scrolling. */
+  .videowrap{display:flex;flex-direction:column;height:100%;background:#fff;
+             overflow-y:auto;-webkit-overflow-scrolling:touch}
+  .vplayer{flex:0 0 auto;background:#000;position:sticky;top:0;z-index:3}
   .vplayer .vph{position:relative;width:100%;aspect-ratio:16/9;max-height:58vh}
   .vplayer iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
   .vtitle{flex:0 0 auto;padding:10px 16px 4px;font-weight:700;font-size:14.5px;color:#222}
-  .vbullets{flex:1 1 auto;overflow-y:auto;padding:6px 12px 16px;display:flex;flex-direction:column;gap:6px}
+  .vbullets{flex:0 0 auto;overflow-y:visible;padding:6px 12px 16px;display:flex;flex-direction:column;gap:6px}
   .vbullets .vh{font-size:10px;letter-spacing:.9px;text-transform:uppercase;color:#9A9A9A;font-weight:700;margin:4px 4px 2px}
   .vpoint{display:flex;gap:10px;align-items:flex-start;text-align:left;border:1px solid #E7E7E7;
           background:#FAFAFA;border-radius:10px;padding:9px 12px;cursor:pointer;font-family:inherit;font-size:13px;color:#333}
@@ -313,16 +318,8 @@
   .vmap{flex:0 0 auto;padding:2px 12px 16px}
   .vmap .vh{font-size:10px;letter-spacing:.9px;text-transform:uppercase;color:#9A9A9A;font-weight:700;margin:4px 4px 6px}
   .vmap-scroll{overflow-x:auto;border:1px solid #E7E7E7;border-radius:10px;background:#FAFAFA;padding:8px}
-  /* fit the parent by default; tap toggles natural size with sideways scroll */
+  /* fit the parent by default; tap opens the fullscreen lightbox */
   .vmap-scroll img{display:block;max-width:100%;height:auto;margin:0 auto;cursor:zoom-in}
-  /* mobile: the column under the player scrolls as ONE unit — a tall portrait
-     concept map otherwise overflows the fixed-height flex column and gets
-     clipped with no way to reach it. The player stays pinned while scrolling. */
-  @media(max-width:820px){
-    .videowrap{overflow-y:auto;-webkit-overflow-scrolling:touch}
-    .vplayer{position:sticky;top:0;z-index:3}
-    .vbullets{flex:0 0 auto;overflow-y:visible}
-  }
 </style>
 <script>
 // ── video reading renderer (YouTube IFrame API; bullets sync to playback) ──
