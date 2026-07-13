@@ -41,38 +41,81 @@ def _terms(text: str) -> tuple[list[str], list[str]]:
 
 def retrieve_grounding(email: str, query: str, *, scope: str = "all",
                        course_lms_id: str | None = None, k: int = 8) -> list[dict]:
-    """Keyword retrieval over the student's Populi chunks, Student-anchored.
+    """Keyword retrieval over the student's Populi chunks (list-only API —
+    see ``retrieve_with_coverage`` for the ranked passages PLUS the coverage
+    report)."""
+    passages, _cov = retrieve_with_coverage(email, query, scope=scope,
+                                            course_lms_id=course_lms_id, k=k)
+    return passages
 
-    ``scope='all'`` spans every enrolled course (the default — totality of the
-    student's material); ``scope='course'`` restricts to ``course_lms_id``.
-    Returns ``[{idx, text, material, course, score}]`` ranked best-first.
+
+def retrieve_with_coverage(email: str, query: str, *, scope: str = "all",
+                           course_lms_id: str | None = None,
+                           k: int = 8) -> tuple[list[dict], dict]:
+    """TF-IDF keyword retrieval, Student-anchored, plus a COVERAGE report so
+    callers can show how much of the evidence base was actually searched
+    (no silent caps).
+
+    The old scorer counted raw term hits, so generic terms ("church",
+    "orthodox") saturated it: every broadly-on-topic chunk tied at the same
+    score and the RARE terms that actually locate the evidence
+    ("eschatology") counted no more than the common ones — measured live, a
+    corpus with 35 eschatology chunks returned none of them. IDF weighting
+    makes rare terms dominate; same lesson the Coach's performance snapshot
+    already learned.
+
+    ``scope='all'`` spans every enrolled course (the default — totality of
+    the student's material); ``scope='course'`` restricts to
+    ``course_lms_id``. Returns ``([{text, material, course, score}...],
+    {chunks_searched, passages_returned, materials})`` ranked best-first.
     """
+    import math
     uni, bi = _terms(query)
+    empty_cov = {"chunks_searched": 0, "passages_returned": 0, "materials": []}
     if not uni:
-        return []
+        return [], empty_cov
     graph = get_student_graph(email)
     course_filter = "" if scope == "all" or not course_lms_id else "{lms_id:$cid}"
+    base = (f"MATCH (s:Student {{email:$e}})-[:ENROLLED_IN]->(c:LMSCourse {course_filter})"
+            "-[:HAS_RESOURCE]->(r:LMSResource)-[:HAS_CHUNK]->(k:LMSChunk) "
+            "WHERE coalesce(k.quality,'') <> 'unreadable' ")
+    params = {"e": email, "cid": course_lms_id}
     try:
+        total = int(graph.query(base + "RETURN count(k)", params).result_set[0][0])
+        if not total:
+            return [], empty_cov
+        # document frequency per term (one round trip) -> IDF weights
+        terms = uni + bi
+        dfr = graph.query(
+            "UNWIND $terms AS t " + base +
+            "AND toLower(k.text) CONTAINS t RETURN t, count(k)",
+            {**params, "terms": terms}).result_set
+        df = {t: int(n) for t, n in dfr}
+        tw = [{"t": t, "w": math.log((total + 1) / (df.get(t, 0) + 1)) + 1.0}
+              for t in uni if df.get(t, 0) > 0]
+        bw = [{"t": t, "w": 2.0 * (math.log((total + 1) / (df.get(t, 0) + 1)) + 1.0)}
+              for t in bi if df.get(t, 0) > 0]
+        if not tw and not bw:
+            return [], {**empty_cov, "chunks_searched": total}
         res = graph.query(
-            f"""
-            MATCH (s:Student {{email:$e}})-[:ENROLLED_IN]->(c:LMSCourse {course_filter})
-                  -[:HAS_RESOURCE]->(r:LMSResource)-[:HAS_CHUNK]->(k:LMSChunk)
-            WHERE coalesce(k.quality,'') <> 'unreadable'
+            base +
+            """
             WITH k, r, c, toLower(k.text) AS lt
             WITH k, r, c,
-                 size([t IN $uni WHERE lt CONTAINS t]) AS u,
-                 size([b IN $bi  WHERE lt CONTAINS b]) AS b2
-            WITH k, r, c, u + 3*b2 AS score WHERE score > 0
+                 reduce(s = 0.0, x IN $tw | s + CASE WHEN lt CONTAINS x.t THEN x.w ELSE 0.0 END)
+               + reduce(s = 0.0, x IN $bw | s + CASE WHEN lt CONTAINS x.t THEN x.w ELSE 0.0 END)
+                 AS score
+            WHERE score > 0
             RETURN k.text AS text, r.name AS material, c.code AS course, score
             ORDER BY score DESC LIMIT $k
             """,
-            {"e": email, "cid": course_lms_id, "uni": uni, "bi": bi, "k": k},
+            {**params, "tw": tw, "bw": bw, "k": k},
         )
     except Exception as e:
         logger.warning("[paper grounding] retrieval failed: %s", e)
-        return []
+        return [], empty_cov
     student = [{"text": t or "", "material": m or "course material",
-                "course": c or "", "score": s, "kind": "course",
+                "course": c or "", "score": round(float(s), 2), "kind": "course",
                 "father": "", "work": "", "ref": ""}
                for t, m, c, s in res.result_set]
     # Blend in the shared Patristics corpus — "totality of information we have".
@@ -86,7 +129,12 @@ def retrieve_grounding(email: str, query: str, *, scope: str = "all",
         patristic = []
     merged = student + patristic
     merged.sort(key=lambda p: p.get("score", 0), reverse=True)
-    return merged[:k]
+    out = merged[:k]
+    coverage = {"chunks_searched": total,
+                "passages_returned": len(out),
+                "materials": sorted({p.get("material") or p.get("work") or ""
+                                     for p in out if p})}
+    return out, coverage
 
 
 def cite_label(p: dict) -> str:

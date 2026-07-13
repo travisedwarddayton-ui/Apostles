@@ -165,7 +165,7 @@ async def retrieve(state: CoachState) -> dict:
                   AND coalesce(c.quality,'') <> 'unreadable' 
                 RETURN c.id AS id, c.text AS text,
                        coalesce(m.title, m.name) AS material_title, labels(m)[0] AS source
-                LIMIT 5000
+                LIMIT 20000
                 """, {"email": email}))
             if not chunks:
                 continue

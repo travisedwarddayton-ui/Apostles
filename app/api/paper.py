@@ -458,9 +458,11 @@ async def ask_coach(aid: str, request: Request):
         except Exception:
             pass
 
-    pat_block, _p = await patristic_overlay(f"{search_q} {(asg or {}).get('title','')}"[:1200], k=3)
-    passages = retrieve_grounding(email, search_q, scope="all",
-                                  course_lms_id=(asg or {}).get("course_lms_id"), k=5)
+    pat_block, _p = await patristic_overlay(f"{search_q} {(asg or {}).get('title','')}"[:1200], k=4)
+    from app.homework.paper_grounding import retrieve_with_coverage
+    passages, coverage = retrieve_with_coverage(
+        email, search_q, scope="all",
+        course_lms_id=(asg or {}).get("course_lms_id"), k=14)
     course_ctx = context_block(passages)
 
     # The paper's STRUCTURE already tracks the requirements (the outline is
@@ -473,16 +475,29 @@ async def ask_coach(aid: str, request: Request):
            "the assignment; never steer them back to a requirement unless they ask "
            "what is expected or graded (then cite it parenthetically like (R2) — "
            "never narrate what a requirement 'asks you to do'). "
+           "COMPLETENESS AND PRECISION — answer with scholastic discipline, in the "
+           "manner of a Summa article: (1) DEFINE the terms the question turns on, "
+           "distinguishing senses when a word is used in more than one way; "
+           "(2) state the strongest form of EACH side or reading, not a caricature; "
+           "(3) give your response, drawing the distinctions that resolve the "
+           "tension; (4) answer the considerations you raised. Long answers are "
+           "welcome when the question warrants them — completeness is required, "
+           "padding is not: every sentence must do work. "
+           "EVIDENCE DISCIPLINE — every factual claim is either (a) tied to a "
+           "provided source label that GENUINELY supports it, cited with the exact "
+           "label, or (b) explicitly marked '(general knowledge — verify)'. NEVER "
+           "attach a source label to a claim the excerpt does not support: a wrong "
+           "citation is worse than none. Quote only text that appears verbatim in "
+           "the excerpts. "
            "HONESTY FIRST: if the provided sources do not actually speak to the "
            "question's subject, SAY SO in your first sentence — then think it "
-           "through with them anyway: name the distinction at stake, offer the "
-           "strongest consideration on each side, and end with one sharp question "
-           "or one thing worth looking up. Only cite a source when it genuinely "
-           "bears on THIS question. You NEVER "
+           "through with them anyway under rule (b), and end with one sharp "
+           "question or one thing worth looking up. You NEVER "
            "write, draft, rephrase, or dictate any sentence of their paper — if asked "
            "to, decline in one line and turn it back into a question they can answer. "
-           "Be concrete and brief (under 180 words). Never invent a source."
-           " FORMAT: use **bold** only for the few words that carry the point; short - bullet lists where a list helps. No double-bracket tags, no headings, no tables, no other markdown.")
+           "FORMAT: use **bold** for the few words that carry each step's point; "
+           "short - bullet lists where a list helps. No double-bracket tags, no "
+           "headings, no tables, no other markdown.")
     user = [f"ASSIGNMENT: {(asg or {}).get('title','')}"]
     if crit_txt:
         user.append("BACKGROUND — grading requirements (mention only if the student "
@@ -491,7 +506,7 @@ async def ask_coach(aid: str, request: Request):
         user.append(sec_txt)
     ctx = "\n\n".join(b for b in (course_ctx, pat_block) if b)
     if ctx:
-        user.append(f"SOURCES you may point to (exact labels only):\n{ctx[:2800]}")
+        user.append(f"SOURCES you may point to (exact labels only):\n{ctx[:9000]}")
     user.append(f"STUDENT'S QUESTION:\n{q}")
 
     sys += (' Return ONLY JSON: {"answer": "<your coaching, with the FORMAT above>", '
@@ -505,7 +520,7 @@ async def ask_coach(aid: str, request: Request):
     from app.qwen import chat_json
     answer, concepts = "", []
     try:
-        out = await chat_json(msgs, max_tokens=700, temperature=0.4)
+        out = await chat_json(msgs, max_tokens=1800, temperature=0.4)
         if isinstance(out, dict):
             answer = str(out.get("answer") or "").strip()
             concepts = [str(c).strip() for c in (out.get("concepts") or [])
@@ -514,10 +529,20 @@ async def ask_coach(aid: str, request: Request):
         pass
     if not answer:
         try:
-            answer = (await chat(msgs, max_tokens=600, temperature=0.4) or "").strip()
+            answer = (await chat(msgs, max_tokens=1600, temperature=0.4) or "").strip()
         except QwenError as e:
             raise HTTPException(503, f"coach model unavailable: {e}")
-    return {"answer": answer, "concepts": concepts}
+
+    # Per-citation support gate: a claim may only carry a source label its
+    # retrieved excerpts support; fabricated attributions are stripped and
+    # honestly re-labeled. (The true-content/fake-citation class that
+    # whole-answer faithfulness scoring cannot see.)
+    from app.grounding.citation_gate import apply_citation_gate
+    answer, cite_report = apply_citation_gate(answer, passages)
+    concepts = [c for c in concepts if c in answer]
+
+    return {"answer": answer, "concepts": concepts,
+            "grounding": {**coverage, "citations": cite_report}}
 
 
 @router.put("/paper/{aid}/segment/{idx}/blocks")

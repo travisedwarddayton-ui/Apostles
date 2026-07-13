@@ -554,6 +554,16 @@ async function coachAsk(){
     if(!r.ok){ coachSay('ai','The coach is unavailable right now ('+r.status+'). Try again in a moment.'); return; }
     const d=await r.json(); const a=(d.answer||'').trim();
     coachSay('ai',a,d.concepts||[]); CHAT.push({role:'assistant',content:a});
+    if(d.grounding && d.grounding.chunks_searched){
+      const g=d.grounding, c=g.citations||{};
+      let line='Searched '+g.chunks_searched.toLocaleString()+' passages · grounded in '
+              +(g.materials||[]).length+' source'+((g.materials||[]).length===1?'':'s');
+      if(c.checked) line+=' · '+c.supported+'/'+c.checked+' citations verified';
+      if((c.stripped||[]).length) line+=' · '+c.stripped.length+' unverifiable citation'+(c.stripped.length===1?'':'s')+' removed';
+      const gv=document.createElement('div');
+      gv.style.cssText='font-size:10.5px;color:#9A9A9A;margin:-4px 4px 10px;line-height:1.5';
+      gv.textContent=line; log.appendChild(gv); log.scrollTop=log.scrollHeight;
+    }
   }catch(e){ w.remove(); coachSay('ai','The coach hit an error. Please try again.'); }
 }
 
