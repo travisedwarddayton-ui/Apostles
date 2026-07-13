@@ -151,33 +151,66 @@ def _sanitize_html(html: str) -> str:
     return html
 
 
+# footnote-aware PDF machinery is shared with ingestion — one implementation
+# (app/populi/embed_materials.py) feeds both the reader and the chunk store
+from app.populi.embed_materials import (  # noqa: E402
+    _FN_END, _FN_START, _split_notes, extract_pdf_footnote_aware)
+
+
 def _pdf_text_to_html(text: str) -> str:
     """Reflow raw PDF text into readable paragraphs for the mobile reader:
     hard-wrapped lines are merged; blank lines and short sentence-final lines
     end a paragraph. A heading-looking line at a paragraph boundary becomes an
     <h3> — without this, section titles collapse into the body text and the
-    document reads as one undifferentiated wall. Escaped — safe to inject."""
+    document reads as one undifferentiated wall. Sentinel-wrapped footnote
+    blocks (from extract_pdf_footnote_aware) are held until the paragraph they
+    interrupted completes, then emitted as <aside> notes after it.
+    Escaped — safe to inject."""
     text = (text or "").replace("\r\n", "\n")
-    parts, cur = [], []
+    parts, cur, pending = [], [], []
+
+    def _drain():
+        parts.extend(("fn", n) for n in pending)
+        pending.clear()
 
     def _flush():
         if cur:
             parts.append(("p", " ".join(cur)))
             cur.clear()
+        _drain()
 
+    in_fn, fn_lines = False, []
     for raw in text.split("\n"):
         line = raw.strip()
+        if line == _FN_START:
+            in_fn, fn_lines = True, []
+            continue
+        if line == _FN_END:
+            in_fn = False
+            pending.extend(_split_notes(fn_lines))
+            if not cur:      # no paragraph mid-flight — notes go right here
+                _drain()
+            continue
+        if in_fn:
+            fn_lines.append(line)
+            continue
         if not line:
             _flush()
             continue
         if not cur and _looks_heading(line):
+            _drain()
             parts.append(("h3", line))
             continue
         cur.append(line)
         if len(line) < 60 and line[-1:] in ".!?:”\"'":
             _flush()
     _flush()
-    return "\n".join(f"<{tag}>{_esc(t)}</{tag}>" for tag, t in parts if t.strip())
+    def _wrap(tag: str, t: str) -> str:
+        if tag == "fn":
+            return '<aside class="fn">' + _esc(t) + "</aside>"
+        return f"<{tag}>{_esc(t)}</{tag}>"
+
+    return "\n".join(_wrap(tag, t) for tag, t in parts if t.strip())
 
 
 async def render_document(email: str, file_id: str, reader: bool = False) -> dict | None:
@@ -219,7 +252,7 @@ async def render_document(email: str, file_id: str, reader: bool = False) -> dic
                 # No OCR here — this is a request path. Unmappable-font PDFs
                 # return "" and we reflow from the stored chunks instead
                 # (ingestion OCRs those), else fall back to the pdf.js viewer.
-                txt = _extract_pdf(data)
+                txt = extract_pdf_footnote_aware(data) or _extract_pdf(data)
                 if len((txt or "").strip()) < 200:
                     rows = get_student_graph(email).query(
                         """

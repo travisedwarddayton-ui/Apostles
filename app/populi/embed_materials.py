@@ -213,6 +213,14 @@ def _extract_pdf(data: bytes, *, ocr: bool = False) -> str:
         return len(t.strip()) < max(200, 25 * n_pages)
 
     if not _text_garbage(text) and not _too_thin(text):
+        # readable text layer → try the footnote-aware upgrade so page-bottom
+        # citations never splice mid-sentence into chunks; falls back to the
+        # plain text untouched when layout is unreadable or footnote-free
+        fn_text = extract_pdf_footnote_aware(data)
+        if fn_text:
+            resolved = resolve_footnotes_plain(fn_text)
+            if resolved and not _too_thin(resolved):
+                return resolved
         return text
     try:
         import fitz  # PyMuPDF
@@ -235,6 +243,156 @@ def _extract_pdf(data: bytes, *, ocr: bool = False) -> str:
     # which renders the glyphs correctly regardless.
     logger.warning("[populi embed] pdf text is unmappable glyph soup; returning no text (ocr=%s)", ocr)
     return ""
+
+
+# ── footnote-aware PDF extraction ───────────────────────────────────────────
+# Linear extraction splices a page's footnotes into whatever sentence continues
+# onto the next page. These helpers lift each page's trailing small-font
+# footnote block out of the body flow; the sentinel-wrapped form lets a
+# consumer re-place the notes after the paragraph they interrupted (the reader
+# renders them as <aside>; ingestion re-joins them as standalone paragraphs).
+_FN_START = "\x02FN\x02"
+_FN_END = "\x03FN\x03"
+_NOTE_NUM = re.compile(r"^\d{1,3}[\s.)]")
+
+
+def _page_body_and_footnotes(page, prev_had_fns: bool) -> tuple[list[str], list[str]] | None:
+    """Split one pdfplumber page into (body_lines, footnote_lines).
+
+    Footnotes are the trailing block of clearly-smaller-font lines in the
+    bottom half of the page. Conservative: when unsure, everything stays
+    body. None = can't read the page's layout at all (caller falls back to
+    plain extraction)."""
+    from collections import Counter
+
+    try:
+        lines = page.extract_text_lines(strip=True, return_chars=True)
+    except Exception:
+        return None
+    lines = sorted(lines or [], key=lambda l: l.get("top") or 0)
+    if not lines:
+        return [], []
+    sizes: Counter = Counter()
+    for ln in lines:
+        for ch in ln.get("chars") or []:
+            if ch.get("size"):
+                sizes[round(ch["size"] * 2) / 2] += 1
+    if not sizes:
+        return [l["text"] for l in lines], []
+    body_size = max(sizes.items(), key=lambda kv: kv[1])[0]
+
+    def _line_size(ln) -> float:
+        cs = sorted(c.get("size") or 0 for c in (ln.get("chars") or []))
+        return cs[len(cs) // 2] if cs else body_size
+
+    half = (page.height or 0) * 0.5
+    i = len(lines)
+    while i > 0 and _line_size(lines[i - 1]) <= body_size - 0.9 \
+            and (lines[i - 1].get("top") or 0) >= half:
+        i -= 1
+    body = [l["text"] for l in lines[:i]]
+    fns = [l["text"] for l in lines[i:]]
+    # a lone small trailing line of digits is a page number, not a footnote
+    while fns and re.fullmatch(r"\d{1,4}", fns[-1].strip()):
+        fns.pop()
+    # the block must LOOK like footnotes: numbered first line, or an unnumbered
+    # continuation of footnotes that started on the previous page
+    if fns and not (_NOTE_NUM.match(fns[0].strip()) or prev_had_fns):
+        body, fns = body + fns, []
+    return body, fns
+
+
+def extract_pdf_footnote_aware(data: bytes) -> str | None:
+    """Sentinel-wrapped extraction: body lines flow page-to-page; each page's
+    footnote block sits between _FN_START/_FN_END lines. Returns None when the
+    layout is unusable or the document has no detectable footnotes (callers
+    fall back to plain extraction — behaviour then identical to before)."""
+    try:
+        import pdfplumber
+        out: list[str] = []
+        any_fns = False
+        with pdfplumber.open(BytesIO(data)) as pdf:
+            prev_had = False
+            for pg in pdf.pages:
+                res = _page_body_and_footnotes(pg, prev_had)
+                if res is None:
+                    return None
+                body, fns = res
+                prev_had = bool(fns)
+                any_fns = any_fns or prev_had
+                out.extend(body)
+                if fns:
+                    out.extend([_FN_START, *fns, _FN_END])
+        if not any_fns:
+            return None
+        text = "\n".join(out)
+        if not text.strip() or _text_garbage(text):
+            return None
+        return text
+    except Exception as e:
+        logger.debug("[populi embed] footnote-aware pdf extract failed: %s", e)
+        return None
+
+
+def _split_notes(lines: list[str]) -> list[str]:
+    """Merge a footnote block's hard-wrapped lines into one string per note
+    (a new note starts at a leading note number); stray page-number lines
+    are dropped."""
+    notes: list[str] = []
+    for ln in lines:
+        ln = ln.strip()
+        if not ln or re.fullmatch(r"\d{1,4}", ln):
+            continue
+        if _NOTE_NUM.match(ln) or not notes:
+            notes.append(ln)
+        else:
+            notes[-1] += " " + ln
+    return notes
+
+
+def resolve_footnotes_plain(text: str) -> str:
+    """Turn sentinel-wrapped text into plain chunkable text: hard-wrapped body
+    lines merge into paragraphs that flow across page boundaries; each
+    footnote becomes its own blank-line-separated paragraph placed after the
+    paragraph it interrupted — so no chunk ever contains a sentence spliced
+    mid-thought by a citation."""
+    parts: list[str] = []
+    cur: list[str] = []
+    pending: list[str] = []
+
+    def _drain():
+        parts.extend(pending)
+        pending.clear()
+
+    def _flush():
+        if cur:
+            parts.append(" ".join(cur))
+            cur.clear()
+        _drain()
+
+    in_fn, fn_lines = False, []
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if line == _FN_START:
+            in_fn, fn_lines = True, []
+            continue
+        if line == _FN_END:
+            in_fn = False
+            pending.extend(_split_notes(fn_lines))
+            if not cur:
+                _drain()
+            continue
+        if in_fn:
+            fn_lines.append(line)
+            continue
+        if not line:
+            _flush()
+            continue
+        cur.append(line)
+        if len(line) < 60 and line[-1:] in ".!?:”\"'":
+            _flush()
+    _flush()
+    return "\n\n".join(p for p in parts if p.strip())
 
 
 def _extract_docx(data: bytes) -> str:

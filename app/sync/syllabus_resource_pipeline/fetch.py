@@ -75,6 +75,16 @@ async def fetch_url_content(url: str) -> dict:
 
 
 def _extract_pdf_text(content: bytes) -> str:
+    try:
+        # footnote-aware first: keeps page-bottom citations from splicing
+        # mid-sentence into the text (shared with the Populi embed pipeline)
+        from app.populi.embed_materials import (extract_pdf_footnote_aware,
+                                                resolve_footnotes_plain)
+        fn_text = extract_pdf_footnote_aware(content)
+        if fn_text:
+            return resolve_footnotes_plain(fn_text)
+    except Exception:
+        pass
     from pypdf import PdfReader
     try:
         reader = PdfReader(BytesIO(content))

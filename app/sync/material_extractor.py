@@ -280,6 +280,16 @@ def _parse_pdf(body: bytes) -> str:
     # body) at a .pdf URL.  pypdf raises PdfStreamError on those, which used
     # to crash the whole per-resource pipeline.  Bail to "" so the caller's
     # auth-wall / no-content heuristic classifies it (retriably) instead.
+    try:
+        # footnote-aware first: keeps page-bottom citations from splicing
+        # mid-sentence into the text (shared with the Populi embed pipeline)
+        from app.populi.embed_materials import (extract_pdf_footnote_aware,
+                                                resolve_footnotes_plain)
+        fn_text = extract_pdf_footnote_aware(body)
+        if fn_text:
+            return resolve_footnotes_plain(fn_text)
+    except Exception as e:
+        logger.debug("footnote-aware pdf extract unavailable: %s", e)
     from pypdf import PdfReader
     from pypdf.errors import PdfError
     try:
