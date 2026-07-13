@@ -157,6 +157,50 @@ from app.populi.embed_materials import (  # noqa: E402
     _FN_END, _FN_START, _split_notes, extract_pdf_footnote_aware)
 
 
+_SENT_SPLIT = _re.compile(r"(?<=[.!?…])[”\"')\]]*\s+(?=[“\"'(\[]?[A-Z0-9])")
+
+
+def _looks_readable(t: str) -> bool:
+    """True when text reads as prose rather than OCR letter-soup (a rotated
+    or mangled scan recognizes as vowelless junk with heavy symbols). Gates
+    the reader's reflow-from-chunks fallback: soup → show the real scanned
+    pages in the pdf.js viewer instead."""
+    words = _re.findall(r"[A-Za-z'’\-]+", t or "")
+    if not words:
+        return False
+    ok = sum(1 for w in words if len(w) >= 2 and _re.search(r"[aeiouAEIOU]", w))
+    junk = len(_re.findall(r"[{}\[\]|\\^~@#$%_=<>]", t))
+    return (ok / len(words) - 10 * junk / max(len(t), 1)) >= 0.75
+
+
+def _split_long(t: str, target: int = 1200, hard: int = 1800) -> list[str]:
+    """Break a wall-of-text paragraph at sentence boundaries into ~target-char
+    pieces (continuous prose otherwise renders as unreadable multi-page
+    blocks). Pieces that still exceed `hard` (no sentence ends at all) are
+    word-split as a last resort. Short paragraphs pass through untouched."""
+    if len(t) <= hard:
+        return [t]
+    pieces, cur = [], ""
+    for s in _SENT_SPLIT.split(t):
+        if cur and len(cur) + len(s) + 1 > target:
+            pieces.append(cur)
+            cur = s
+        else:
+            cur = f"{cur} {s}" if cur else s
+    if cur:
+        pieces.append(cur)
+    out = []
+    for p in pieces:
+        while len(p) > hard:
+            cut = p.rfind(" ", target // 2, hard)
+            if cut < 0:
+                cut = hard
+            out.append(p[:cut])
+            p = p[cut:].lstrip()
+        out.append(p)
+    return out
+
+
 def _pdf_text_to_html(text: str) -> str:
     """Reflow raw PDF text into readable paragraphs for the mobile reader:
     hard-wrapped lines are merged; blank lines and short sentence-final lines
@@ -167,6 +211,12 @@ def _pdf_text_to_html(text: str) -> str:
     interrupted completes, then emitted as <aside> notes after it.
     Escaped — safe to inject."""
     text = (text or "").replace("\r\n", "\n")
+    # gutenberg-style sources blank-separate EVERY hard-wrapped line — those
+    # blanks are line breaks, not paragraph breaks; collapse them so the
+    # normal merge rules can rebuild real paragraphs
+    all_lines = text.split("\n")
+    if len(all_lines) > 20 and sum(1 for l in all_lines if not l.strip()) >= 0.35 * len(all_lines):
+        text = _re.sub(r"\n\s*\n", "\n", text)
     parts, cur, pending = [], [], []
 
     def _drain():
@@ -175,7 +225,7 @@ def _pdf_text_to_html(text: str) -> str:
 
     def _flush():
         if cur:
-            parts.append(("p", " ".join(cur)))
+            parts.extend(("p", piece) for piece in _split_long(" ".join(cur)))
             cur.clear()
         _drain()
 
@@ -197,8 +247,12 @@ def _pdf_text_to_html(text: str) -> str:
         if not line:
             _flush()
             continue
-        if not cur and _looks_heading(line):
-            _drain()
+        # numbered/Chapter-style headings end the open paragraph even
+        # mid-flow (sources separate them with dashes, not blank lines);
+        # bare ALL-CAPS lines still need a paragraph boundary — mid-flow
+        # they are usually just an emphasized wrapped fragment
+        if _looks_heading(line) and (not cur or _HEADING_NUM.match(line)):
+            _flush()
             parts.append(("h3", line))
             continue
         cur.append(line)
@@ -262,6 +316,8 @@ async def render_document(email: str, file_id: str, reader: bool = False) -> dic
                         RETURN c.text ORDER BY c.idx
                         """, {"email": email, "fid": file_id})
                     txt = "\n".join(t for (t,) in rows.result_set if t)
+                    if not _looks_readable(txt):
+                        txt = ""   # OCR soup — the scanned pages read better
                 if len((txt or "").strip()) >= 200:
                     html = _pdf_text_to_html(txt)
                     if html:
@@ -281,19 +337,27 @@ async def render_document(email: str, file_id: str, reader: bool = False) -> dic
         except Exception as e:
             logger.warning("[materials] mammoth render failed for %s: %s", name, e)
 
-    # old-binary .doc → antiword text → paragraphs
+    # old-binary .doc → antiword text → same reflow as PDFs (merged paragraphs,
+    # headings, wall-of-text splitting) so every reading shares one texture
     if low.endswith(".doc") or ctype == "application/msword":
         try:
             from app.populi.embed_materials import _extract_doc
             txt = _extract_doc(data)
-            html = _doc_to_html_paragraphs(txt)
+            html = _pdf_text_to_html(txt) or _doc_to_html_paragraphs(txt)
             if html:
                 return {"mode": "html", "html": html, "name": name}
         except Exception as e:
             logger.warning("[materials] .doc render failed for %s: %s", name, e)
 
-    # text-ish
-    if low.endswith((".txt", ".md", ".csv")) or ctype.startswith("text/"):
+    # text-ish (captured web readings land here as text/plain) → formatted
+    # sheet, not raw text; .csv stays raw (tabular, reflow would mangle it)
+    if low.endswith((".txt", ".md")) or (ctype.startswith("text/") and not low.endswith(".csv")):
+        raw = data.decode("utf-8", "ignore")
+        html = _pdf_text_to_html(raw)
+        if html:
+            return {"mode": "html", "html": html, "name": name}
+        return {"mode": "text", "text": raw, "name": name}
+    if low.endswith(".csv"):
         return {"mode": "text", "text": data.decode("utf-8", "ignore"), "name": name}
 
     # last resort: reconstruct from chunks (whatever we could extract)
@@ -304,4 +368,7 @@ async def render_document(email: str, file_id: str, reader: bool = False) -> dic
                                  -[:HAS_RESOURCE]->(:LMSResource {lms_id:$fid})-[:HAS_CHUNK]->(k:LMSChunk)
                            RETURN k.text ORDER BY k.idx ASC
                            """, {"email": email, "fid": file_id}).result_set) if t)
+    html = _pdf_text_to_html(text)
+    if html:
+        return {"mode": "html", "html": html, "name": name}
     return {"mode": "text", "text": text, "name": name}
