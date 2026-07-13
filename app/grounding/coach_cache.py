@@ -58,9 +58,11 @@ async def put(key: str, email: str, question: str,
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     try:
+        from app.schema.tenant_keys import tenant_stamp
         await _db()[_CACHE].update_one(
             {"_id": key},
-            {"$set": {"email": email, "question": question,
+            {"$set": {"email": email, **(await tenant_stamp(email)),
+                      "question": question,
                       "sources": sorted(source_keys), "payload": payload,
                       "faithfulness": payload.get("faithfulness"),
                       "updated_at": now, "rating": None},
@@ -90,7 +92,9 @@ async def record_feedback(qa_id: str, rating: str, email: str) -> None:
         if qa_id:
             await _db()[_CACHE].update_one(
                 {"_id": qa_id}, {"$set": {"rating": rating, "rating_at": now}})
+        from app.schema.tenant_keys import tenant_stamp
         await _db()[_FEEDBACK].insert_one(
-            {"qa_id": qa_id, "email": email, "rating": rating, "at": now})
+            {"qa_id": qa_id, "email": email, **(await tenant_stamp(email)),
+             "rating": rating, "at": now})
     except Exception as e:
         logger.warning("[coach cache] record_feedback failed: %s", e)

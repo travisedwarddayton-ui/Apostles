@@ -118,6 +118,14 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
     request.session["student_email"] = student_email
     request.session["university_domain"] = body.university_domain
 
+    # Tenancy is decided by WHERE they logged in, never by parsing the
+    # (often synthesized) student identifier. Mandatory composite key.
+    try:
+        from app.schema.tenant_keys import stamp_student_tenant
+        await stamp_student_tenant(student_email, body.university_domain)
+    except Exception as e:
+        logger.warning(f"[portal_login] tenant stamp failed: {e}")
+
     # Spawn the agentic data-fetch graph in the background.
     # Each leaf invokes an agent (email/calendar/brightspace) which uses
     # session_load + browser_set_cookies + OpenClaw to scrape the portal.
@@ -197,6 +205,12 @@ async def portal_confirm(request: Request, body: PortalConfirmRequest, backgroun
     # Set session
     request.session["student_email"] = body.student_email
     request.session["university_domain"] = body.university_domain
+
+    try:
+        from app.schema.tenant_keys import stamp_student_tenant
+        await stamp_student_tenant(body.student_email, body.university_domain)
+    except Exception as e:
+        logger.warning(f"[portal_login/mfa] tenant stamp failed: {e}")
 
     # Upsert student
     now = datetime.now(timezone.utc).isoformat()

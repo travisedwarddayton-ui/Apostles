@@ -116,8 +116,9 @@ async def record_attempt(body: Attempt, request: Request):
     if graded is None:
         raise HTTPException(status_code=404, detail="Unknown card — the deck may have been refreshed; reload it.")
     coll = await _attempts()
+    from app.schema.tenant_keys import tenant_stamp
     await coll.insert_one({
-        "student_email": email, "offering_id": body.offering_id,
+        **(await tenant_stamp(email)), "offering_id": body.offering_id,
         "qid": body.qid, "lesson_id": body.lesson_id or None,
         "question": graded["question"],
         "choice": body.choice, "chosen_text": graded["chosen_text"],

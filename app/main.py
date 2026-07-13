@@ -87,6 +87,17 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Mongo index ensure warning: {e}")
 
+    # Tenant composite key (institution_id, student_email) — mandatory on
+    # all student-state collections: ensure compound indexes and heal any
+    # docs that landed without the key (census → heal → provenance).
+    try:
+        from app.schema.tenant_keys import enforce_tenant_keys
+        res = await enforce_tenant_keys()
+        if res.get("healed") or res.get("missing_before"):
+            log.warning(f"Tenant-key enforcement: {res}")
+    except Exception as e:
+        log.warning(f"Tenant-key enforcement warning: {e}")
+
     # Pre-warm the embedder + reranker so the first user chat doesn't
     # eat the 10-30 s model-load tax. Both are sentence-transformers /
     # transformers models that lazy-load via @lru_cache on first call —

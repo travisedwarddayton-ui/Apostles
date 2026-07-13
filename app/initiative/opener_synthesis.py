@@ -91,10 +91,11 @@ async def _load_cached(student_email: str, h: str) -> dict | None:
 
 
 async def _save_cached(student_email: str, h: str, out: dict) -> None:
+    from app.schema.tenant_keys import tenant_stamp
     try:
         await _coll().update_one(
             {"_id": f"{student_email}:{h}"},
-            {"$set": {"student_email": student_email, "content_hash": h,
+            {"$set": {**(await tenant_stamp(student_email)), "content_hash": h,
                       "message": out.get("message", ""),
                       "quick_replies": out.get("quick_replies") or [],
                       "created_at": datetime.now(timezone.utc)}},

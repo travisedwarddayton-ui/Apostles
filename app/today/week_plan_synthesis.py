@@ -116,11 +116,12 @@ async def _load_cached(student_email: str, week_hash: str) -> dict | None:
 
 async def _save_cached(student_email: str, week_hash: str,
                        plan: dict) -> None:
+    from app.schema.tenant_keys import tenant_stamp
     try:
         from app.mongo_driver import get_db
         await get_db()[_COLLECTION].update_one(
             {"_id": f"{student_email}:{week_hash}"},
-            {"$set": {"student_email": student_email,
+            {"$set": {**(await tenant_stamp(student_email)),
                       "week_hash": week_hash, "plan": plan,
                       "created_at": datetime.now(timezone.utc)}},
             upsert=True,

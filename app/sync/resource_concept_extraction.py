@@ -90,10 +90,11 @@ async def _tombstone_get(student_email: str, resource_id: str) -> dict | None:
 
 async def _tombstone_set(student_email: str, resource_id: str,
                          chunks_hash_value: str, concepts_n: int) -> None:
+    from app.schema.tenant_keys import tenant_stamp
     await _coll().update_one(
         {"_id": f"{student_email}:{resource_id}"},
         {"$set": {
-            "student_email": student_email,
+            **(await tenant_stamp(student_email)),
             "resource_id": resource_id,
             "chunks_hash": chunks_hash_value,
             "concepts_extracted": concepts_n,

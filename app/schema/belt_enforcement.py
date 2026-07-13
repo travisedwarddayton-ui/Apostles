@@ -82,8 +82,10 @@ async def _provenance(state: BeltState) -> dict:
         return {}
     try:
         from app.mongo_driver import get_db
+        from app.schema.tenant_keys import tenant_stamp
         await get_db()["belt_violations"].insert_one({
             "email": state["student_email"],
+            **(await tenant_stamp(state["student_email"])),
             "at": datetime.now(timezone.utc).isoformat(),
             "labels": state["before"],
             "healed": state["healed"],
