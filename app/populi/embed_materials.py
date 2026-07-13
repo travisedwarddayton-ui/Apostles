@@ -516,21 +516,14 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
     ``embed_status='pending'`` and the summary says ``embedder_down`` — no
     fabricated vectors, nothing lost (re-runnable once the model is swapped in).
     """
+    from app.grounding.corpus_dedup import (
+        corpus_material_chunks, entitle, publish_material)
+    from app.grounding.institution import resolve_institution_id
+    from app.sync.resource_concept_extraction import _chunks_hash
+
     graph = get_student_graph(email)
-    if not await embedder_ready():
-        # mark everything downloaded-but-unembedded as pending, honestly.
-        # Anchored at the Student root (belt) inside the per-student graph.
-        graph.query(
-            """
-            MATCH (s:Student {email:$email})-[:ENROLLED_IN]->(:LMSCourse)
-                  -[:HAS_RESOURCE]->(r:LMSResource)
-            WHERE r.mongo_id IS NOT NULL
-              AND coalesce(r.embed_status,'') <> 'done'
-            SET r.embed_status = 'pending'
-            """, {"email": email})
-        return {"status": "embedder_down", "embedded": 0,
-                "detail": f"local embedder not resident ({EMBED_MODELS_URL}); "
-                          "run `model.sh embed` then re-run."}
+    inst = await resolve_institution_id(email)
+    ready = await embedder_ready()
 
     ensure_chunk_index(email)
     where_off = "AND c.lms_id = $off" if offering_id else ""
@@ -543,13 +536,13 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
               -[:HAS_RESOURCE]->(r:LMSResource)
         WHERE r.mongo_id IS NOT NULL {where_off} {done_filter}
         RETURN r.lms_id AS fid, r.mongo_id AS mid, r.name AS name,
-               r.content_type AS ctype
+               r.content_type AS ctype, c.lms_id AS course_id
         """,
         {"email": email, "off": offering_id} if offering_id else {"email": email},
     )
     now = datetime.now(timezone.utc).isoformat()
-    embedded = skipped = failed = 0
-    for fid, mid, name, ctype in rows.result_set:
+    embedded = copied = skipped = failed = 0
+    for fid, mid, name, ctype, course_id in rows.result_set:
         data = await _download_bytes(mid)
         if not data:
             failed += 1
@@ -564,13 +557,29 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
                 {"email": email, "fid": fid, "why": "no extractable text", "now": now})
             skipped += 1
             continue
-        try:
-            vecs = await embed_texts(chunks, is_query=False)
-        except EmbedderDown as e:
-            logger.warning("[populi embed] %s", e)
-            graph.query(anchor + "SET r.embed_status='pending'", {"email": email, "fid": fid})
+        # Institution-corpus bleed-stop: identical content already embedded
+        # anywhere in this institution → COPY the cached vectors. Zero GPU,
+        # works even while the embedder is swapped out.
+        content_hash = _chunks_hash(chunks)
+        cached = corpus_material_chunks(inst, content_hash)
+        if cached and [c["text"] for c in cached] == chunks:
+            vecs = [c["vec"] for c in cached]
+            embed_source = "corpus_copy"
+        elif not ready:
+            # fail-closed, honestly pending — re-runnable after a GPU swap.
+            graph.query(anchor + "SET r.embed_status='pending'",
+                        {"email": email, "fid": fid})
             failed += 1
             continue
+        else:
+            try:
+                vecs = await embed_texts(chunks, is_query=False)
+                embed_source = "embedder"
+            except EmbedderDown as e:
+                logger.warning("[populi embed] %s", e)
+                graph.query(anchor + "SET r.embed_status='pending'", {"email": email, "fid": fid})
+                failed += 1
+                continue
         # replace any prior chunks for this resource, then write fresh.
         graph.query(
             anchor + "MATCH (r)-[:HAS_CHUNK]->(ch:LMSChunk) DETACH DELETE ch",
@@ -591,10 +600,35 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
         graph.query(
             anchor +
             "SET r.embed_status='done', r.chunk_count=$n, r.embed_dim=$dim, "
-            "r.embed_model=$model, r.embedded_at=$now, r.embed_reason=null",
+            "r.embed_model=$model, r.embedded_at=$now, r.embed_reason=null, "
+            "r.embed_source=$src, r.content_hash=$hash",
             {"email": email, "fid": fid, "n": len(chunks), "dim": EMBED_DIM,
-             "model": EMBED_MODEL, "now": now},
+             "model": EMBED_MODEL, "now": now, "src": embed_source,
+             "hash": content_hash},
         )
-        embedded += 1
-        logger.info("[populi embed] %s → %d chunks @ %dd", name, len(chunks), EMBED_DIM)
-    return {"status": "ok", "embedded": embedded, "skipped": skipped, "failed": failed}
+        # Populate the shared corpus + this student's allow-list so the NEXT
+        # student with the same content copies instead of re-embedding.
+        try:
+            if embed_source == "embedder":
+                publish_material(
+                    inst, content_hash, title=name or "", kind=ctype or "file",
+                    chunks=[{"idx": i, "text": chunks[i], "vec": vecs[i]}
+                            for i in range(len(chunks))],
+                    dim=EMBED_DIM, model=EMBED_MODEL)
+            entitle(email, content_hash, course_lms_id=str(course_id or ""),
+                    resource_id=str(fid))
+        except Exception as e:   # dedup is an optimisation — never fail embed
+            logger.warning("[populi embed] corpus publish/entitle failed: %s", e)
+        if embed_source == "corpus_copy":
+            copied += 1
+        else:
+            embedded += 1
+        logger.info("[populi embed] %s → %d chunks @ %dd (%s)",
+                    name, len(chunks), EMBED_DIM, embed_source)
+    if not ready and (embedded + copied + skipped) == 0 and failed > 0:
+        return {"status": "embedder_down", "embedded": 0, "copied": 0,
+                "detail": f"local embedder not resident ({EMBED_MODELS_URL}) "
+                          "and no corpus copies available; run `model.sh embed` "
+                          "then re-run."}
+    return {"status": "ok", "embedded": embedded, "copied": copied,
+            "skipped": skipped, "failed": failed}

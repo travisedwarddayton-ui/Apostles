@@ -77,7 +77,10 @@ async def extract_populi_concepts(student_email: str) -> dict:
         "MATCH (c:LMSCourse {student_email: $email})"
         "  -[:HAS_MODULE|HAS_ITEM|HAS_RESOURCE*1..4]->"
         "  (r:LMSResource)-[:HAS_CHUNK]->(ch:LMSChunk) "
-        "WITH c, r, ch ORDER BY ch.id "
+        # Canonical chunk order for the content hash: ch.idx. (Was ch.id — a
+        # property that doesn't exist → undefined order → unstable hashes and
+        # guaranteed misses against the institution replay cache.)
+        "WITH c, r, ch ORDER BY ch.idx "
         "RETURN coalesce(r.lms_id, r.resource_id, r.id) AS rid, "
         "       c.lms_id AS cid, "
         "       coalesce(r.name, r.title, '') AS title, "
@@ -85,8 +88,16 @@ async def extract_populi_concepts(student_email: str) -> dict:
         {"email": student_email},
     ).result_set
 
+    # Institution replay cache: extraction runs ONCE per (institution,
+    # content_hash) — a second student with identical content replays the
+    # cached concepts through the same writer, zero LLM calls (§4e).
+    from app.grounding.corpus_dedup import concept_cache_get, concept_cache_set
+    from app.grounding.institution import resolve_institution_id
+    inst = await resolve_institution_id(student_email)
+
     processed = 0
     skipped = 0
+    replayed = 0
     failed = 0
     total_concepts = 0
 
@@ -103,6 +114,25 @@ async def extract_populi_concepts(student_email: str) -> dict:
         if tomb and tomb.get("chunks_hash") == ch_hash:
             skipped += 1
             continue
+
+        cached = await concept_cache_get(inst, ch_hash)
+        if cached is not None:
+            try:
+                if cached:
+                    _write_concepts(
+                        course_lms_id=cid, material_id=rid,
+                        student_email=student_email, summary=title,
+                        concepts=cached, prerequisites=[],
+                        learning_objectives=[], material_kind="resource",
+                    )
+                await _tombstone_set(student_email, rid, ch_hash, len(cached))
+                replayed += 1
+                total_concepts += len(cached)
+                continue
+            except Exception as e:
+                logger.warning("[populi-concepts:%s] cache replay failed for %s: %s"
+                               " — falling through to extraction",
+                               student_email, rid, e)
 
         try:
             data = await chat_json(
@@ -136,6 +166,7 @@ async def extract_populi_concepts(student_email: str) -> dict:
                 continue
 
         await _tombstone_set(student_email, rid, ch_hash, len(concepts))
+        await concept_cache_set(inst, ch_hash, concepts)
         processed += 1
         total_concepts += len(concepts)
 
@@ -143,6 +174,7 @@ async def extract_populi_concepts(student_email: str) -> dict:
         "belt_healed": healed,
         "processed": processed,
         "skipped_unchanged": skipped,
+        "replayed_from_cache": replayed,
         "failed": failed,
         "concepts_written": total_concepts,
     }
