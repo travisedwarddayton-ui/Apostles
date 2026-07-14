@@ -6,7 +6,7 @@ speculative, nothing invented:
 
   * quiz attempts per week   (Mongo ``quizlet_attempts`` — lesson_id scoped)
   * the questions missed     (the concrete weak-spot evidence)
-  * paper progress           (PaperDraft sections approved / total)
+  * paper progress           (Mongo paper store — sections approved / total)
   * grades where Populi has them (:LMSGrade)
 
 Status per week is an ORDERING heuristic (documented, honest thresholds —
@@ -17,7 +17,6 @@ own window onto them.
 """
 from __future__ import annotations
 
-import json
 import logging
 
 from fastapi import APIRouter, Request
@@ -61,17 +60,9 @@ async def mastery(request: Request):
         if len(misses[key]) < 3 and (row.get("question") or "").strip():
             misses[key].append(row["question"].strip()[:160])
 
-    # paper progress per assignment
-    papers: dict = {}
-    for aid, segs in g.query(
-            "MATCH (s:Student {email:$e})-[:HAS_PAPER]->(p:PaperDraft) "
-            "RETURN p.assignment_lms_id, p.segments_json", {"e": email}).result_set:
-        try:
-            seg = json.loads(segs) if segs else []
-            papers[str(aid)] = {"approved": sum(1 for x in seg if x.get("status") == "approved"),
-                                "total": len(seg)}
-        except Exception:
-            pass
+    # paper progress per assignment (papers live in Mongo, append-only versioned)
+    from app.homework.paper_store import papers_progress
+    papers = await papers_progress(email)
 
     # grades per course (graded work only)
     grades: dict = {}

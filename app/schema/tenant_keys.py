@@ -51,6 +51,8 @@ REGISTRY: dict[str, str] = {
     "coach_feedback": "email",
     "belt_violations": "email",
     "quizlet_attempts": "student_email",
+    "papers": "student_email",
+    "paper_versions": "student_email",
     "resource_concept_runs": "student_email",
     "initiative_opener_cache": "student_email",
     "today_brief_cache": "student_email",

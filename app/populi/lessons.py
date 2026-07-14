@@ -823,23 +823,13 @@ def read_week(email: str, offering_id: str, lesson_id: str) -> dict | None:
         week["all_files"] = all_files
         week["all_links"] = all_links
     # paper progress per assignment: the student's Socratic build state
-    import json as _json
+    # (papers live in Mongo now — append-only versioned store)
+    from app.homework.paper_store import paper_progress_sync
     for a in week.get("assignments") or []:
-        a["progress"] = None
-        row = graph.query(
-            """
-            MATCH (s:Student {email:$e})-[:HAS_PAPER]->(p:PaperDraft {assignment_lms_id:$aid})
-            RETURN p.segments_json
-            """, {"e": email, "aid": a["id"]}).result_set
-        if row and row[0][0]:
-            try:
-                segs = _json.loads(row[0][0])
-                done = sum(1 for x in segs if x.get("status") == "approved")
-                started = sum(1 for x in segs if x.get("blocks") or x.get("status") != "pending")
-                a["progress"] = {"total": len(segs), "approved": done,
-                                 "started": bool(started)}
-            except Exception:
-                pass
+        try:
+            a["progress"] = paper_progress_sync(email, a["id"])
+        except Exception:
+            a["progress"] = None
     return week
 
 

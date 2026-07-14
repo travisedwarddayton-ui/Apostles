@@ -87,6 +87,12 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Mongo index ensure warning: {e}")
 
+    try:
+        from app.homework.paper_store import ensure_paper_indexes
+        await ensure_paper_indexes()
+    except Exception as e:
+        log.warning(f"Paper store index ensure warning: {e}")
+
     # Tenant composite key (institution_id, student_email) — mandatory on
     # all student-state collections: ensure compound indexes and heal any
     # docs that landed without the key (census → heal → provenance).

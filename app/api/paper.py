@@ -5,7 +5,7 @@ questions grounded in the course material, and points at the readings — a
 writing tutor colleges can inspect end-to-end without finding a paper mill.
 
 Flow (the student authors each section against its brief):
-  POST /paper/{aid}/start                → ensure a PaperDraft + generate the framework
+  POST /paper/{aid}/start                → ensure a paper draft + generate the framework
   POST /paper/{aid}/outline              → (re)generate the framework
   POST /paper/{aid}/segment/{idx}        → build the section's Socratic BRIEF
                                            (purpose + questions + readings);
@@ -166,7 +166,7 @@ async def _current_criteria(email: str, aid: str, asg: dict, paper: dict) -> lis
     if paper.get("criteria") and paper.get("criteria_src_hash") == _desc_hash(asg):
         return paper["criteria"]
     criteria = await derive_requirements(email, aid, asg)
-    store.save_criteria(email, aid, criteria, src_hash=_desc_hash(asg))
+    await store.save_criteria(email, aid, criteria, src_hash=_desc_hash(asg))
     return criteria
 
 
@@ -181,11 +181,11 @@ async def start_paper(aid: str, request: Request):
     except Exception:
         body = {}
     scope = (body or {}).get("scope", "all")
-    paper = store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
+    paper = await store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
     if not paper.get("outline"):
         criteria = await _current_criteria(email, aid, asg, paper)
         outline = await generate_outline(email, asg, scope, criteria)
-        paper = store.save_outline(email, aid, outline, scope=scope)
+        paper = await store.save_outline(email, aid, outline, scope=scope)
         paper["criteria"] = criteria
     return {"assignment": asg, **paper}
 
@@ -202,10 +202,10 @@ async def regen_outline(aid: str, request: Request):
         body = {}
     scope = (body or {}).get("scope", "all")
     note = str((body or {}).get("note") or "").strip()
-    paper = store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
+    paper = await store.get_or_create_paper(email, aid, asg["course_lms_id"], asg["title"])
     criteria = await _current_criteria(email, aid, asg, paper)
     outline = await generate_outline(email, asg, scope, criteria, note=note)
-    paper = store.save_outline(email, aid, outline, scope=scope)
+    paper = await store.save_outline(email, aid, outline, scope=scope)
     paper["criteria"] = criteria
     return {"assignment": asg, **paper}
 
@@ -214,7 +214,7 @@ async def regen_outline(aid: str, request: Request):
 async def clear_parked(aid: str, request: Request):
     """Dismiss the parked writing panel (writing rescued from a replan)."""
     email = _email(request)
-    store.clear_parked(email, aid)
+    await store.clear_parked(email, aid)
     return {"ok": True}
 
 
@@ -224,7 +224,7 @@ async def write_segment(aid: str, idx: int, request: Request):
     asg = _assignment(email, aid)
     if not asg:
         raise HTTPException(404, "Assignment not found")
-    paper = store.load_paper(email, aid)
+    paper = await store.load_paper(email, aid)
     if not paper or idx < 0 or idx >= len(paper["outline"]):
         raise HTTPException(400, "Bad section index")
     try:
@@ -240,7 +240,7 @@ async def write_segment(aid: str, idx: int, request: Request):
         email=email, asg=asg, section=section,
         prior_summary=_prior_summary(paper, idx),
         scope=paper.get("scope", "all"), feedback=feedback, served=served)
-    paper = store.save_segment_brief(email, aid, idx, brief, status="draft")
+    paper = await store.save_segment_brief(email, aid, idx, brief, status="draft")
     return {"index": idx, "segment": paper["segments"][idx]}
 
 
@@ -248,7 +248,7 @@ async def write_segment(aid: str, idx: int, request: Request):
 async def approve_segment(aid: str, idx: int, request: Request):
     email = _email(request)
     try:
-        paper = store.set_segment_status(email, aid, idx, "approved")
+        paper = await store.set_segment_status(email, aid, idx, "approved")
     except ValueError:
         raise HTTPException(400, "Bad section index")
     return {"index": idx, "segments": paper["segments"]}
@@ -409,7 +409,7 @@ async def ask_coach(aid: str, request: Request):
     if not q:
         raise HTTPException(400, "message required")
     idx = body.get("section")
-    paper = store.load_paper(email, aid) or {}
+    paper = await store.load_paper(email, aid) or {}
 
     crits = paper.get("criteria") or []
     crit_txt = "\n".join(f"R{i+1}: {str(c.get('text') or '').strip()}"
@@ -557,7 +557,7 @@ async def save_segment_blocks(aid: str, idx: int, request: Request):
     if not isinstance(blocks, list):
         raise HTTPException(400, "blocks (list) required")
     try:
-        paper = store.save_segment_blocks(email, aid, idx, blocks)
+        paper = await store.save_segment_blocks(email, aid, idx, blocks)
     except ValueError:
         raise HTTPException(400, "bad section index")
     return {"index": idx, "segment": paper["segments"][idx]}
@@ -567,12 +567,44 @@ async def save_segment_blocks(aid: str, idx: int, request: Request):
 async def get_paper(aid: str, request: Request):
     email = _email(request)
     asg = _assignment(email, aid)
-    paper = store.load_paper(email, aid)
+    paper = await store.load_paper(email, aid)
     if not paper:
         raise HTTPException(404, "No paper started for this assignment")
     stale = bool(paper.get("criteria")) and paper.get("criteria_src_hash") != _desc_hash(asg)
     return {"assignment": asg, "criteria_stale": stale,
             "bibliography": build_bibliography(paper["segments"]), **paper}
+
+
+@router.get("/paper/{aid}/history")
+async def paper_history(aid: str, request: Request):
+    """The append-only version trail (newest first) — every committed write,
+    nothing ever rewritten. Pair with /history/{v} to inspect a snapshot."""
+    email = _email(request)
+    if not await store.load_paper(email, aid):
+        raise HTTPException(404, "No paper started for this assignment")
+    return {"assignment_lms_id": aid,
+            "versions": await store.list_versions(email, aid)}
+
+
+@router.get("/paper/{aid}/history/{version}")
+async def paper_version(aid: str, version: int, request: Request):
+    email = _email(request)
+    snap = await store.get_version(email, aid, version)
+    if not snap:
+        raise HTTPException(404, "No such version")
+    return snap
+
+
+@router.post("/paper/{aid}/history/{version}/restore")
+async def restore_version(aid: str, version: int, request: Request):
+    """Non-destructive restore: appends a new version copying the old snapshot.
+    The trail keeps everything, including the state being replaced."""
+    email = _email(request)
+    try:
+        paper = await store.revert_to_version(email, aid, version)
+    except ValueError:
+        raise HTTPException(404, "No such version")
+    return paper
 
 
 _INLINE_TAG = None  # compiled lazily below
@@ -633,7 +665,7 @@ def _exportable_segments(paper: dict):
 async def export_paper(aid: str, request: Request):
     email = _email(request)
     asg = _assignment(email, aid)
-    paper = store.load_paper(email, aid)
+    paper = await store.load_paper(email, aid)
     if not paper:
         raise HTTPException(404, "No paper to export")
     from docx import Document
@@ -675,7 +707,7 @@ async def export_paper(aid: str, request: Request):
 async def export_paper_pdf(aid: str, request: Request):
     email = _email(request)
     asg = _assignment(email, aid)
-    paper = store.load_paper(email, aid)
+    paper = await store.load_paper(email, aid)
     if not paper:
         raise HTTPException(404, "No paper to export")
     from reportlab.lib.pagesizes import letter
