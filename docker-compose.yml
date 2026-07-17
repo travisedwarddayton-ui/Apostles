@@ -32,6 +32,9 @@ services:
       FALKOR_PORT: '6379'
       FALKOR_PASSWORD: ''
       FALKOR_DB_PREFIX: student_
+      # Redis service (portal-login rate limiter). The default localhost points
+      # at the container itself — must target the compose service name.
+      REDIS_URL: redis://redis:6379/0
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB: dio
       MONGO_STUDENTS_COLLECTION: students
@@ -172,6 +175,7 @@ services:
     image: redis:7-alpine
     ports:
     - 6379:6379
+    restart: unless-stopped
   falkordb:
     image: falkordb/falkordb:latest
     volumes:
