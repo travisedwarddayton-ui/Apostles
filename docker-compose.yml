@@ -15,6 +15,17 @@ services:
     ports:
     - 8080:8000  # host:container — vllm holds 8000 on this box
     env_file: .env
+    # HHEM faithfulness gate runs on the GPU (torch is GPU-only on this box —
+    # without CUDA the loader disables the gate, fail-open). NOTE: a host
+    # `systemctl daemon-reload` revokes this grant from the running container;
+    # `docker restart` the web service afterwards.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     depends_on:
       redis:
         condition: service_started
@@ -26,6 +37,9 @@ services:
         condition: service_started
     restart: unless-stopped
     environment:
+      # HHEM shares slim leftover VRAM with vllm-chat; expandable segments
+      # avoid fragmentation OOM on its ~220MB bf16 footprint.
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
       # Self-hosted diagram renderer (C4-PlantUML → SVG); CPU-only, no GPU.
       KROKI_URL: http://kroki:8000
       FALKOR_HOST: falkordb
