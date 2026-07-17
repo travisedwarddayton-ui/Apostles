@@ -62,6 +62,16 @@ class Settings(BaseSettings):
     # See docs/engineering/confessional_isolation_architecture.md.
     confession_gate_enabled: bool = True
 
+    # Portal-login brute-force / probe protection. A student signs in a handful
+    # of times; a burst from one IP is an attack. We count attempts per client IP
+    # in a rolling window and, once the limit trips, block that IP for a cooldown.
+    # Redis-backed and fail-OPEN (a login limiter must never become a login
+    # outage). block_seconds is an AUTO-EXPIRING block, deliberately not permanent
+    # — campus NAT can put many students behind one WAN IP.
+    portal_login_max_attempts: int = 5
+    portal_login_window_seconds: int = 900     # 15-min rolling attempt window
+    portal_login_block_seconds: int = 3600     # 1-hour block once the limit trips
+
     # Shared secret for service-to-service calls (agents → web). A request may
     # impersonate a student via X-Student-Email ONLY when it also presents this
     # value in X-Internal-Token. Empty (unset) disables the header path

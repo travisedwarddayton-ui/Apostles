@@ -12,6 +12,7 @@ from app.neo4j_driver import get_student_graph
 from app.auth.detect import detect_provider
 from app.store import detect_provider_for_domain
 from app.falkordb_helpers import rows_to_dicts, first_dict, node_props
+from app.rate_limit import enforce_portal_login_limit, clear_portal_login_limit
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -63,6 +64,9 @@ class PortalSmsCodeRequest(BaseModel):
 @router.post("/portal/login")
 async def portal_login(request: Request, body: PortalLoginRequest, background_tasks: BackgroundTasks):
     """Log into a university portal via headless browser, capture cookies."""
+    # Brute-force / probe guard: block an IP that exceeds the attempt limit.
+    # Counts this attempt; cleared below once credentials are accepted.
+    _rl_ip = await enforce_portal_login_limit(request)
     # Resolve the school code → full portal host server-side, then work off the
     # resolved values (all downstream references read body.*).
     body.university_domain, body.portal_url = _resolve_portal(body)
@@ -107,8 +111,9 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
 
     login_result = resp.json()
 
-    # MFA required — pass the pending state through to the frontend
+    # MFA required — credentials were accepted, so this IP is not abusing login.
     if login_result.get("mfa_pending"):
+        await clear_portal_login_limit(_rl_ip)
         return {
             "success": False,
             "mfa_pending": True,
@@ -122,6 +127,9 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
         if login_result.get("error"):
             logger.warning("[portal_login] failure: %s", login_result["error"])
         raise HTTPException(401, "Could not sign in. Check your credentials and try again.")
+
+    # Successful credential check — reset this IP's attempt counter.
+    await clear_portal_login_limit(_rl_ip)
 
     # Upsert student profile in Neo4j
     student_email = login_result.get("student_email", f"{body.username}@{body.university_domain}")
