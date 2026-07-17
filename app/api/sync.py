@@ -243,7 +243,7 @@ async def current_courses(request: Request):
     return {"courses": courses, "count": len(courses)}
 
 
-@router.get("/populi/course/{offering_id}/files")
+@router.get("/lms/course/{offering_id}/files")
 async def populi_course_files(offering_id: str, request: Request):
     """Materials already downloaded for a course (from Falkor :LMSResource)."""
     email = _student_email(request)
@@ -252,7 +252,7 @@ async def populi_course_files(offering_id: str, request: Request):
     return {"offering_id": offering_id, "files": files, "count": len(files)}
 
 
-@router.get("/populi/gaps")
+@router.get("/lms/gaps")
 async def populi_gaps(request: Request):
     """Apostles ⇄ Populi reconciliation report, per course (graph-side audit)."""
     email = _student_email(request)
@@ -261,7 +261,7 @@ async def populi_gaps(request: Request):
     return {"courses": gaps, "total_gaps": sum(g["gap_count"] for g in gaps)}
 
 
-@router.post("/populi/gaps/heal")
+@router.post("/lms/gaps/heal")
 async def populi_gaps_heal(request: Request, background_tasks: BackgroundTasks):
     """Close every gap that needs no Populi session (link refetch, cached
     classification/mapping). Populi-side drift heals on the next sync."""
@@ -271,7 +271,7 @@ async def populi_gaps_heal(request: Request, background_tasks: BackgroundTasks):
     return {"ok": True, "queued": True}
 
 
-@router.get("/populi/course/{offering_id}/week/{lesson_id}/keypoints")
+@router.get("/lms/course/{offering_id}/week/{lesson_id}/keypoints")
 async def week_keypoints(offering_id: str, lesson_id: str, request: Request):
     """AI bullet summary of the professor's weekly prose (cached by hash)."""
     email = _student_email(request)
@@ -279,7 +279,7 @@ async def week_keypoints(offering_id: str, lesson_id: str, request: Request):
     return {"points": await lesson_key_points(email, offering_id, lesson_id)}
 
 
-@router.post("/populi/course/{offering_id}/materials")
+@router.post("/lms/course/{offering_id}/materials")
 async def populi_sync_materials(offering_id: str, request: Request, background_tasks: BackgroundTasks):
     """Fire-and-forget: download this course's Files into GridFS + Falkor."""
     email = _student_email(request)
@@ -288,7 +288,7 @@ async def populi_sync_materials(offering_id: str, request: Request, background_t
     return {"ok": True, "queued": True, "offering_id": offering_id}
 
 
-@router.get("/populi/file/{file_id}")
+@router.get("/lms/file/{file_id}")
 async def populi_serve_file(file_id: str, request: Request):
     """Serve a stored material in-app (never link out to Populi)."""
     from fastapi import Response
@@ -304,7 +304,7 @@ async def populi_serve_file(file_id: str, request: Request):
                     headers={"Content-Disposition": f'{disp}; filename="{safe}"'})
 
 
-@router.get("/populi/course/{offering_id}/image")
+@router.get("/lms/course/{offering_id}/image")
 async def populi_course_image(offering_id: str, request: Request):
     """Serve a course's Populi cover art from GridFS (in-app, never linked out).
     404 when the course has no art — the UI then renders a themed fallback."""
@@ -319,7 +319,7 @@ async def populi_course_image(offering_id: str, request: Request):
                     headers={"Cache-Control": "public, max-age=86400"})
 
 
-@router.get("/populi/coverage")
+@router.get("/lms/coverage")
 async def populi_coverage(request: Request):
     """The taxonomy coverage report — what of the declared course shape we
     hold, with evidence. Pure read (no crawling, no healing)."""
@@ -330,7 +330,7 @@ async def populi_coverage(request: Request):
             "unsatisfied_total": sum(len(c["unsatisfied"]) for c in report)}
 
 
-@router.post("/populi/coverage/poll")
+@router.post("/lms/coverage/poll")
 async def populi_coverage_poll(request: Request):
     """Ad-hoc poll (Travis: initial sync + on-demand): climb the browserless
     rungs of the evolution ladder for anything unsatisfied — heal (link
@@ -349,7 +349,7 @@ async def populi_coverage_poll(request: Request):
             "courses": after}
 
 
-@router.get("/populi/course/{offering_id}/assignments")
+@router.get("/lms/course/{offering_id}/assignments")
 async def populi_course_assignments(offering_id: str, request: Request):
     """List a course's assignments (Student-anchored). Each is clickable in the
     course-detail UI → the paper generator (/paper/{assignment_lms_id})."""
@@ -372,7 +372,7 @@ async def populi_course_assignments(offering_id: str, request: Request):
     return {"offering_id": offering_id, "assignments": items, "count": len(items)}
 
 
-@router.get("/populi/file/{file_id}/meta")
+@router.get("/lms/file/{file_id}/meta")
 async def populi_file_meta(file_id: str, request: Request):
     """Metadata for the document viewer's right pane (Student-anchored)."""
     email = _student_email(request)
@@ -394,7 +394,7 @@ async def populi_file_meta(file_id: str, request: Request):
             "chunk_count": chunks, "embed_status": estatus, "embed_dim": edim}
 
 
-@router.get("/populi/file/{file_id}/view")
+@router.get("/lms/file/{file_id}/view")
 async def populi_file_view(file_id: str, request: Request, reader: bool = False):
     """Readable render of a non-PDF document for the viewer's right pane.
     Rebuilt from the ORIGINAL bytes (docx → semantic HTML via mammoth,
@@ -409,7 +409,7 @@ async def populi_file_view(file_id: str, request: Request, reader: bool = False)
     return {"file_id": file_id, **doc}
 
 
-@router.post("/populi/file/{file_id}/chat")
+@router.post("/lms/file/{file_id}/chat")
 async def populi_file_chat(file_id: str, request: Request):
     """Chat grounded strictly on ONE document (its :LMSChunk set only)."""
     email = _student_email(request)
@@ -425,7 +425,7 @@ async def populi_file_chat(file_id: str, request: Request):
     return await run_doc_chat(email, file_id, question, deep=deep, history=history[-8:])
 
 
-@router.get("/populi/file/{file_id}/insights")
+@router.get("/lms/file/{file_id}/insights")
 async def populi_file_insights(file_id: str, request: Request):
     """The document's key points as clickable drill-ins (patristic-aware)."""
     email = _student_email(request)
@@ -433,7 +433,7 @@ async def populi_file_insights(file_id: str, request: Request):
     return {"insights": await generate_insights(email, file_id)}
 
 
-@router.get("/populi/file/{file_id}/mindmap")
+@router.get("/lms/file/{file_id}/mindmap")
 async def populi_file_mindmap(file_id: str, request: Request):
     """Concept mind map of a video's WHOLE transcript (SVG data URI).
     Warmed at ingest; lazy fallback here. mobile=1 → portrait variant."""
@@ -443,7 +443,7 @@ async def populi_file_mindmap(file_id: str, request: Request):
     return await video_mindmap(email, file_id, mobile=mobile)
 
 
-@router.post("/populi/file/{file_id}/translate")
+@router.post("/lms/file/{file_id}/translate")
 async def populi_file_translate(file_id: str, request: Request):
     """Bilingual reader support. {probe: text} → {lang, needed};
     {blocks: [...], lang} → {en: [...]} aligned by index (null = retry later).

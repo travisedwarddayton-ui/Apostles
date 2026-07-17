@@ -87,7 +87,7 @@
 
     <section class="hero">
       <div class="hero-art" id="hero-art">
-        <img src="/api/populi/course/{{ offering_id }}/image" alt="{{ course.title }}"
+        <img src="/api/lms/course/{{ offering_id }}/image" alt="{{ course.title }}"
              onerror="var p=this.parentElement;p.classList.add('fallback');p.style.background='linear-gradient(135deg,#1E1B4B,#3B29FF)';var s=document.createElement('span');s.className='mono';s.textContent=p.dataset.mono||'';this.replaceWith(s);"
              data-noop="" />
       </div>
@@ -190,7 +190,7 @@
   const btn = document.getElementById('sync-materials');
   const HAD = {{ 'true' if lessons else 'false' }};
   function poll(n) {
-    fetch(`/api/populi/course/${encodeURIComponent(OFF)}/files`, { credentials: 'same-origin' })
+    fetch(`/api/lms/course/${encodeURIComponent(OFF)}/files`, { credentials: 'same-origin' })
       .then(r => r.json())
       .then(d => {
         if ((d.files || []).length && n < 6) { location.reload(); }   // give lessons a beat, then re-render server-side
@@ -201,7 +201,7 @@
   }
   btn.addEventListener('click', () => {
     btn.disabled = true; btn.textContent = 'Syncing…';
-    fetch(`/api/populi/course/${encodeURIComponent(OFF)}/materials`, { method: 'POST', credentials: 'same-origin' })
+    fetch(`/api/lms/course/${encodeURIComponent(OFF)}/materials`, { method: 'POST', credentials: 'same-origin' })
       .then(r => r.json())
       .then(() => setTimeout(() => poll(9), 8000))
       .catch(() => { btn.disabled = false; btn.textContent = 'Retry'; });

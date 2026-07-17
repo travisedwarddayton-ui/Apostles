@@ -27,35 +27,34 @@
             <div class="step" data-step="3"><span>3</span></div>
         </div>
 
-        <!-- Step 1: Populi school address -->
+        <!-- Step 1: school portal address -->
         <div id="step-1" class="step-panel active">
-            <h2>Find your school on Populi</h2>
-            <p class="step-sub">Enter your school's Populi address.</p>
-            <div class="field populi-field">
+            <h2>Find your school</h2>
+            <p class="step-sub">Enter your school's portal address.</p>
+            <div class="field portal-field">
                 <input
                     type="text"
-                    id="populi-sub"
-                    class="input populi-sub-input"
+                    id="school-code"
+                    class="input portal-input"
                     placeholder="yourschool"
                     autocomplete="off"
                     autocapitalize="none"
                     spellcheck="false"
-                    oninput="onPopuliInput()"
+                    oninput="onSchoolInput()"
                     onkeydown="if(event.key==='Enter'){event.preventDefault();goStep(2)}"
                 />
-                <span class="populi-suffix">.populiweb.com</span>
             </div>
-            <p class="step-sub populi-hint" id="populi-hint">
-                That's the web address you use to sign in to Populi.
+            <p class="step-sub portal-hint" id="portal-hint">
+                That's the web address you use to sign in to your school.
             </p>
             <input type="hidden" id="uni-domain" />
             <input type="hidden" id="uni-portal-url" />
             <button class="btn-next" id="btn-step1" onclick="goStep(2)" disabled>Continue</button>
         </div>
 
-        <!-- Step 2: Populi username -->
+        <!-- Step 2: portal username -->
         <div id="step-2" class="step-panel">
-            <h2>Enter your Populi username</h2>
+            <h2>Enter your username</h2>
             <p class="step-sub" id="uni-name-display"></p>
             <div class="field">
                 <input
@@ -143,7 +142,7 @@
         </div>
 
         <p class="login-footer">
-            Your credentials are sent to Populi directly.<br>
+            Your credentials are sent to your school's portal directly.<br>
             Apostles never stores your password.
         </p>
     </div>
@@ -152,45 +151,44 @@
 
 {% block scripts %}
 <script>
-// --- Populi school ---
-// Apostles connects to the student's school on Populi (<school>.populiweb.com).
-// There is no institution list: the student types their school's Populi
-// subdomain (or full address) and we derive the portal URL + domain from it.
-let selectedUni = null;   // { name, domain, portal } — set from the Populi address
+// --- School portal ---
+// Apostles connects to the student's school portal. There is no institution
+// list: the student types their school's portal address (or a full URL) and we
+// send the bare school code to the server, which resolves the full host.
+let selectedUni = null;   // { code } — set from the portal address
 // Set by doLogin() on mfa_pending — passed to doConfirm()
 let _mfaContext = null;
 
-// Accepts "yourschool", "yourschool.populiweb.com", or a full URL and
-// returns the bare Populi subdomain (or '' if it doesn't look valid).
-function parsePopuliSubdomain(raw) {
+// Accepts "yourschool", "yourschool.example.com", or a full URL and returns
+// the bare school code (first hostname label), or '' if it doesn't look valid.
+function parseSchoolCode(raw) {
     let v = (raw || '').trim().toLowerCase();
     if (!v) return '';
     if (v.includes('://')) { try { v = new URL(v).hostname; } catch (_) { return ''; } }
     v = v.replace(/^https?:\/\//, '').replace(/\/.*$/, '');   // strip scheme/path
-    v = v.replace(/\.populiweb\.com$/, '');                    // strip the known suffix
-    v = v.replace(/[^a-z0-9-]/g, '');                          // subdomains are a-z0-9-
+    v = v.split('.')[0];                                       // first label only
+    v = v.replace(/[^a-z0-9-]/g, '');                          // codes are a-z0-9-
     return v;
 }
 
-function onPopuliInput() {
-    const raw = document.getElementById('populi-sub').value;
-    const sub = parsePopuliSubdomain(raw);
+function onSchoolInput() {
+    const raw = document.getElementById('school-code').value;
+    const code = parseSchoolCode(raw);
     const btn = document.getElementById('btn-step1');
-    const hint = document.getElementById('populi-hint');
+    const hint = document.getElementById('portal-hint');
 
-    if (sub) {
-        const portal = `https://${sub}.populiweb.com`;
-        selectedUni = { name: sub, domain: `${sub}.populiweb.com`, portal };
-        document.getElementById('uni-domain').value = `${sub}.populiweb.com`;
-        document.getElementById('uni-portal-url').value = portal;
+    if (code) {
+        selectedUni = { code };
+        document.getElementById('uni-domain').value = code;
+        document.getElementById('uni-portal-url').value = code;
         btn.disabled = false;
-        hint.textContent = `You'll sign in at ${sub}.populiweb.com`;
+        hint.textContent = `You'll sign in to ${code}`;
     } else {
         selectedUni = null;
         document.getElementById('uni-domain').value = '';
         document.getElementById('uni-portal-url').value = '';
         btn.disabled = true;
-        hint.textContent = "That's the web address you use to sign in to Populi.";
+        hint.textContent = "That's the web address you use to sign in to your school.";
     }
 }
 
@@ -227,12 +225,11 @@ function goStep(n) {
 
 // --- Login ---
 async function doLogin() {
-    const domain = document.getElementById('uni-domain').value;
-    const portalUrl = document.getElementById('uni-portal-url').value;
+    const schoolCode = document.getElementById('uni-domain').value;
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
 
-    if (!domain || !portalUrl || !username || !password) return;
+    if (!schoolCode || !username || !password) return;
 
     // Show loading
     const btn = document.getElementById('btn-login');
@@ -246,8 +243,7 @@ async function doLogin() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                university_domain: domain,
-                portal_url: portalUrl,
+                school_code: schoolCode,
                 username,
                 password,
             }),
@@ -264,7 +260,7 @@ async function doLogin() {
         if (data.mfa_pending) {
             // Store context for the confirm/sms-code call, then show MFA step
             _mfaContext = {
-                university_domain: domain,
+                university_domain: data.university_domain || schoolCode,
                 student_email: data.student_email,
                 mfa_type: data.mfa_type || 'push',
             };
@@ -426,7 +422,21 @@ async function doConfirm() {
     }
 }
 
-// Init
-document.getElementById('populi-sub').focus();
+// Init — a /s/<school> vanity URL prefills the school code and skips step 1
+const PRESET_SCHOOL = {{ (preset_school or '') | tojson }};
+const PRESET_NAME = {{ (preset_name or '') | tojson }};
+if (PRESET_SCHOOL) {
+    document.getElementById('school-code').value = PRESET_SCHOOL;
+    onSchoolInput();
+    if (selectedUni) {
+        goStep(2);
+        document.getElementById('uni-name-display').textContent =
+            PRESET_NAME ? `${PRESET_NAME} — ${selectedUni.code}` : selectedUni.code;
+    } else {
+        document.getElementById('school-code').focus();
+    }
+} else {
+    document.getElementById('school-code').focus();
+}
 </script>
 {% endblock %}

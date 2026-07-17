@@ -17,11 +17,39 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+# Multi-tenant portal suffix. Kept server-side ONLY: the browser sends a bare
+# school code and we build the full host here, so the vendor's domain never
+# appears in any served HTML/JS or in client-visible network payloads.
+_PORTAL_SUFFIX = "populiweb.com"
+
+
+def _resolve_portal(body: "PortalLoginRequest") -> tuple[str, str]:
+    """(university_domain, portal_url) resolved from the student's school code.
+
+    The client posts only a bare code (or, for backward compat, may still send
+    an explicit domain/url). Normalization to `<sub>.<suffix>` happens here so
+    the suffix is never shipped to the browser."""
+    if body.university_domain and body.portal_url:
+        return body.university_domain, body.portal_url
+    raw = (body.school_code or body.university_domain or "").strip().lower()
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0]                      # strip any path
+    sub = raw.split(".", 1)[0]                      # first label only
+    sub = "".join(ch for ch in sub if ch.isalnum() or ch == "-")
+    if not sub:
+        raise HTTPException(422, "Enter your school portal address.")
+    domain = f"{sub}.{_PORTAL_SUFFIX}"
+    return domain, f"https://{domain}"
+
+
 class PortalLoginRequest(BaseModel):
-    university_domain: str
-    portal_url: str
     username: str
     password: str
+    school_code: str | None = None
+    # Legacy/explicit fields — optional now that the server resolves the host.
+    university_domain: str | None = None
+    portal_url: str | None = None
 
 class PortalConfirmRequest(BaseModel):
     university_domain: str
@@ -35,6 +63,9 @@ class PortalSmsCodeRequest(BaseModel):
 @router.post("/portal/login")
 async def portal_login(request: Request, body: PortalLoginRequest, background_tasks: BackgroundTasks):
     """Log into a university portal via headless browser, capture cookies."""
+    # Resolve the school code → full portal host server-side, then work off the
+    # resolved values (all downstream references read body.*).
+    body.university_domain, body.portal_url = _resolve_portal(body)
     # If the domain uses Google or Microsoft OAuth, redirect instead.
     # Save the portal credentials in the session so _post_login can use them
     # after OAuth to automatically authenticate the headless browser to Brightspace.
@@ -60,18 +91,19 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
                 },
             )
     except httpx.ConnectError:
-        raise HTTPException(503, "Agent service unavailable. Please try again.")
+        raise HTTPException(503, "Service temporarily unavailable. Please try again.")
     except httpx.ReadTimeout:
         raise HTTPException(504, "Portal login timed out. The portal may be slow.")
 
     if resp.status_code != 200:
-        detail = "Login failed."
+        # Log the upstream detail server-side; never echo it to the client (it
+        # can carry portal-vendor error text / automation internals).
         try:
-            data = resp.json()
-            detail = data.get("error", detail)
+            logger.warning("[portal_login] upstream %s: %s",
+                           resp.status_code, resp.json().get("error"))
         except Exception:
-            pass
-        raise HTTPException(resp.status_code, detail)
+            logger.warning("[portal_login] upstream %s (unparseable body)", resp.status_code)
+        raise HTTPException(resp.status_code, "Could not sign in. Check your credentials and try again.")
 
     login_result = resp.json()
 
@@ -87,10 +119,9 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
         }
 
     if not login_result.get("success"):
-        raise HTTPException(
-            401,
-            login_result.get("error", "Could not log into the portal. Check your credentials."),
-        )
+        if login_result.get("error"):
+            logger.warning("[portal_login] failure: %s", login_result["error"])
+        raise HTTPException(401, "Could not sign in. Check your credentials and try again.")
 
     # Upsert student profile in Neo4j
     student_email = login_result.get("student_email", f"{body.username}@{body.university_domain}")
@@ -173,18 +204,17 @@ async def portal_confirm(request: Request, body: PortalConfirmRequest, backgroun
                 },
             )
     except httpx.ConnectError:
-        raise HTTPException(503, "Agent service unavailable.")
+        raise HTTPException(503, "Service temporarily unavailable. Please try again.")
     except httpx.ReadTimeout:
         raise HTTPException(504, "Confirmation timed out.")
 
     if resp.status_code != 200:
-        detail = "Confirmation failed."
         try:
-            data = resp.json()
-            detail = data.get("error", detail)
+            logger.warning("[portal_confirm] upstream %s: %s",
+                           resp.status_code, resp.json().get("error"))
         except Exception:
-            pass
-        raise HTTPException(resp.status_code, detail)
+            logger.warning("[portal_confirm] upstream %s (unparseable body)", resp.status_code)
+        raise HTTPException(resp.status_code, "Could not complete sign-in. Please try again.")
 
     confirm_result = resp.json()
 
@@ -197,10 +227,9 @@ async def portal_confirm(request: Request, body: PortalConfirmRequest, backgroun
         }
 
     if not confirm_result.get("success"):
-        raise HTTPException(
-            401,
-            confirm_result.get("error", "Could not complete portal login."),
-        )
+        if confirm_result.get("error"):
+            logger.warning("[portal_confirm] failure: %s", confirm_result["error"])
+        raise HTTPException(401, "Could not complete sign-in. Please try again.")
 
     # Set session
     request.session["student_email"] = body.student_email
@@ -276,12 +305,12 @@ async def portal_sms_code(request: Request, body: PortalSmsCodeRequest, backgrou
                 },
             )
     except httpx.ConnectError:
-        raise HTTPException(503, "Agent service unavailable.")
+        raise HTTPException(503, "Service temporarily unavailable. Please try again.")
     except httpx.ReadTimeout:
         raise HTTPException(504, "MFA submission timed out.")
 
     if resp.status_code >= 500:
-        raise HTTPException(resp.status_code, "Agent service error completing MFA.")
+        raise HTTPException(resp.status_code, "Could not complete sign-in. Please try again.")
 
     result = resp.json()
 
@@ -293,9 +322,11 @@ async def portal_sms_code(request: Request, body: PortalSmsCodeRequest, backgrou
         }
 
     if not result.get("success"):
+        if result.get("error"):
+            logger.warning("[portal_sms_code] failure: %s", result["error"])
         raise HTTPException(
             resp.status_code if resp.status_code != 200 else 400,
-            result.get("error", "Could not complete SMS MFA."),
+            "That code was not accepted. Please try again.",
         )
 
     # Upsert (:Student) in this student's FalkorDB graph + set the FastAPI

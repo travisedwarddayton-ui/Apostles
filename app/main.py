@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -251,11 +252,19 @@ async def lifespan(app: FastAPI):
         # neo4j_driver.close() removed — per-student FalkorDB client manages its own pool.
 
 
+# Interactive API docs + the OpenAPI schema expose every route path and its
+# docstring (which describe internal integrations). Keep them OFF in production;
+# set APOSTLES_ENABLE_DOCS=1 locally when you need them.
+_ENABLE_DOCS = os.getenv("APOSTLES_ENABLE_DOCS") == "1"
+
 app = FastAPI(
     title="Apostles Platform",
     description="AI student assistant with semantic knowledge graph",
     version="0.4.0",
     lifespan=lifespan,
+    docs_url="/docs" if _ENABLE_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_DOCS else None,
 )
 
 app.add_middleware(
@@ -315,11 +324,63 @@ async def logout(request: Request):
     return RedirectResponse("/")
 
 
+async def _resolve_school_slug(slug: str) -> dict | None:
+    """Resolve a login-URL school slug to {subdomain, display_name}.
+
+    Order: curated alias (dio.school_aliases) -> seeded institution
+    (dio.institutions, keyed domain:<sub>.populiweb.com) -> the slug itself
+    as a Populi subdomain. The slug never grants anything — it only prefills
+    the school step; credentials are still verified against Populi.
+    """
+    import re
+    slug = (slug or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9-]{2,63}", slug):
+        return None
+    from app.mongo_driver import get_db
+    db = get_db()
+    try:
+        alias = await db["school_aliases"].find_one({"_id": slug})
+    except Exception:
+        alias = None
+    sub = (alias or {}).get("subdomain") or slug
+    name = (alias or {}).get("display_name")
+    if not name:
+        try:
+            inst = await db["institutions"].find_one({"_id": f"domain:{sub}.populiweb.com"})
+            name = (inst or {}).get("display_name")
+        except Exception:
+            name = None
+    return {"subdomain": sub, "display_name": name or ""}
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     if request.session.get("student_email"):
         return RedirectResponse("/dashboard")
-    return templates.TemplateResponse("login.html", {"request": request})
+    preset = None
+    school = request.query_params.get("school")
+    if school:
+        preset = await _resolve_school_slug(school)
+    return templates.TemplateResponse("login.html", {
+        "request": request,
+        "preset_school": (preset or {}).get("subdomain", ""),
+        "preset_name": (preset or {}).get("display_name", ""),
+    })
+
+
+@app.get("/s/{school_slug}", response_class=HTMLResponse)
+async def school_login(school_slug: str, request: Request):
+    """Per-school login URL (e.g. /s/lighthouse) — prefills the Populi school step."""
+    if request.session.get("student_email"):
+        return RedirectResponse("/dashboard")
+    preset = await _resolve_school_slug(school_slug)
+    if not preset:
+        return RedirectResponse("/")
+    return templates.TemplateResponse("login.html", {
+        "request": request,
+        "preset_school": preset["subdomain"],
+        "preset_name": preset["display_name"],
+    })
 
 
 @app.get("/course/{offering_id}", response_class=HTMLResponse)

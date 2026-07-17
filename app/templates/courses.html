@@ -49,7 +49,7 @@
   .card:hover{box-shadow:0 6px 18px rgba(0,0,0,.12);transform:translateY(-2px)}
   .cover{position:relative;height:130px;background:#14142B;overflow:hidden}
   .cover img{width:100%;height:100%;object-fit:cover;display:block}
-  /* themed fallback cover (courses with no Populi art) */
+  /* themed fallback cover (courses with no cover art) */
   .cover.fallback{display:flex;align-items:center;justify-content:center}
   .cover.fallback .mono{font-family:Georgia,'Times New Roman',serif;font-weight:700;color:#fff;font-size:30px;letter-spacing:1px;opacity:.96;text-shadow:0 2px 10px rgba(0,0,0,.35);z-index:1}
   .cover.fallback::after{content:'';position:absolute;inset:0;background:radial-gradient(120% 120% at 20% 0%,rgba(255,255,255,.14),transparent 55%)}
@@ -127,7 +127,7 @@
            data-search="{{ (c.title ~ ' ' ~ (c.instructor or '')) | lower }}">
           {% if c.image_status == 'captured' %}
           <div class="cover" data-hue="{{ loop.index0 }}">
-            <img class="coverimg" src="/api/populi/course/{{ c.lms_id }}/image" alt="{{ c.title }}"
+            <img class="coverimg" src="/api/lms/course/{{ c.lms_id }}/image" alt="{{ c.title }}"
                  loading="lazy" data-mono="{{ c.code or c.title }}" />
             <button class="heart" type="button" aria-label="Favorite" onclick="fav(event,this)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg></button>
           </div>
@@ -150,7 +150,7 @@
           </div>
         </a>
         {% else %}
-        <div class="empty"><b>No current courses yet.</b><br>Run a sync from the dashboard to pull your Populi courses.</div>
+        <div class="empty"><b>No current courses yet.</b><br>Run a sync from the dashboard to pull your courses.</div>
         {% endfor %}
       </div>
     </div>

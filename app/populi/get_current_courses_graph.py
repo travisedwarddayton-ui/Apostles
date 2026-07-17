@@ -255,8 +255,8 @@ if __name__ == "__main__":
 
     async def _main():
         result = await run_populi_current_courses(
-            student_email=os.environ.get("POPULI_STUDENT_EMAIL", "tdayton25@gme.populiweb.com"),
-            portal_url=os.environ.get("POPULI_PORTAL_URL", "https://gme.populiweb.com"),
+            student_email=os.environ["POPULI_STUDENT_EMAIL"],
+            portal_url=os.environ["POPULI_PORTAL_URL"],
             username=os.environ["POPULI_USERNAME"],
             password=os.environ["POPULI_PASSWORD"],
         )

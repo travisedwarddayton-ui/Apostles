@@ -246,7 +246,7 @@
     <span class="crumb">· {{ doc.crumb if doc.crumb is defined else (doc.course_code or doc.course_title or '') }}</span>
     <span class="spacer"></span>
     <span class="chip dim" id="ground-chip">grounding</span>
-    {% set _dl = download_url if download_url is defined else ('/api/populi/file/' ~ doc.file_id ~ '?download=1') %}
+    {% set _dl = download_url if download_url is defined else ('/api/lms/file/' ~ doc.file_id ~ '?download=1') %}
     {% if _dl %}
     <a class="close dl" href="{{ _dl }}"{% if download_new_tab is not defined %} download="{{ doc.name }}"{% else %} target="_blank" rel="noopener"{% endif %} title="Open the source">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -401,10 +401,10 @@ function _syncBullets(){
 </script>
 <script>
 const FID = {{ doc.file_id | tojson }};
-// API base for view/insights/chat. Coursework → /api/populi/file/<id> (default,
+// API base for view/insights/chat. Coursework → /api/lms/file/<id> (default,
 // unchanged). Library → /api/library/work/<key>/<slug>. Same endpoint shapes, so
 // the SAME reader serves both (raw-file/PDF paths below stay coursework-only).
-const API_BASE = {{ (api_base or ('/api/populi/file/' ~ doc.file_id)) | tojson }};
+const API_BASE = {{ (api_base or ('/api/lms/file/' ~ doc.file_id)) | tojson }};
 const IS_PDF = {{ 'true' if doc.is_pdf else 'false' }};
 const DOCNAME = {{ doc.name | tojson }};
 const msgs = document.getElementById('msgs');
@@ -415,14 +415,14 @@ const groundChip = document.getElementById('ground-chip');
 const convo = [];  // conversation history for context-aware follow-ups
 
 function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
-function pdfFrame(){ return '<iframe src="/api/populi/file/'+encodeURIComponent(FID)+'#view=FitH" title="'+esc(DOCNAME)+'"></iframe>'; }
+function pdfFrame(){ return '<iframe src="/api/lms/file/'+encodeURIComponent(FID)+'#view=FitH" title="'+esc(DOCNAME)+'"></iframe>'; }
 
 // Mobile browsers can't scroll multipage PDFs inside a plain iframe (iOS shows
 // page 1 only, Android Chrome often shows nothing). On mobile a PDF gets two
 // in-app views: Reader (server-reflowed text, e-reader feel) and Pages (the
 // vendored Mozilla pdf.js viewer — pinch zoom, selection, search).
 function viewerFrame(){ return '<iframe src="/static/pdfjs-viewer/web/viewer.html?file='+
-  encodeURIComponent('/api/populi/file/'+encodeURIComponent(FID))+'" title="'+esc(DOCNAME)+'"></iframe>'; }
+  encodeURIComponent('/api/lms/file/'+encodeURIComponent(FID))+'" title="'+esc(DOCNAME)+'"></iframe>'; }
 
 // ── shared sheet builder: html verbatim; plain text becomes real paragraphs
 // (blank-line splits) so .txt/fallback docs keep visual space between
@@ -493,7 +493,7 @@ function initTranslate(sheet, holder){
 async function renderPdfDesktop(wrap){
   let readerDoc=null;
   try{
-    const r=await fetch('/api/populi/file/'+encodeURIComponent(FID)+'/view?reader=1',{credentials:'same-origin'});
+    const r=await fetch('/api/lms/file/'+encodeURIComponent(FID)+'/view?reader=1',{credentials:'same-origin'});
     const d=await r.json();
     if((d.mode==='html'&&(d.html||'').trim())||(d.mode==='text'&&(d.text||'').trim())) readerDoc=d;
   }catch(_){}
@@ -535,7 +535,7 @@ async function renderPdf(wrap){
   if (!window.matchMedia('(max-width:820px)').matches){ return renderPdfDesktop(wrap); }
   let readerDoc=null;
   try{
-    const r=await fetch('/api/populi/file/'+encodeURIComponent(FID)+'/view?reader=1',{credentials:'same-origin'});
+    const r=await fetch('/api/lms/file/'+encodeURIComponent(FID)+'/view?reader=1',{credentials:'same-origin'});
     const d=await r.json();
     if((d.mode==='html'&&(d.html||'').trim())||(d.mode==='text'&&(d.text||'').trim())) readerDoc=d;
   }catch(_){}

@@ -206,7 +206,7 @@
 (function(){
   const kp=document.getElementById('kp'); if(!kp) return;
   const esc=(s)=>String(s==null?'':s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-  fetch('/api/populi/course/{{ offering_id }}/week/{{ week.id }}/keypoints',{credentials:'same-origin'})
+  fetch('/api/lms/course/{{ offering_id }}/week/{{ week.id }}/keypoints',{credentials:'same-origin'})
     .then(r=>r.json()).then(d=>{
       const pts=d.points||[];
       document.getElementById('kp-dots').textContent='';

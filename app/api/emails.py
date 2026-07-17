@@ -767,11 +767,12 @@ async def draft_reply(request: Request, body: DraftReplyRequest):
             resp.raise_for_status()
             data = resp.json()
     except httpx.ConnectError:
-        raise HTTPException(503, "Agent service unavailable.")
+        raise HTTPException(503, "Service temporarily unavailable. Please try again.")
     except httpx.ReadTimeout:
         raise HTTPException(504, "Drafting took too long.")
     except httpx.HTTPStatusError as e:
-        raise HTTPException(502, f"Agent error: {e.response.text}")
+        logger.warning("[emails] upstream draft error %s: %s", e.response.status_code, e.response.text[:300])
+        raise HTTPException(502, "Could not draft a reply right now. Please try again.")
 
     raw = (data.get("response") or "").strip()
     # Trim common preambles agents like to add despite the instruction.

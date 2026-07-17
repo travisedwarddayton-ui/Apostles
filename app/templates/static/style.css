@@ -328,15 +328,15 @@ body {
 .uni-empty { color: var(--text-muted); justify-content: center; cursor: default; }
 .uni-empty:hover { background: none; }
 
-/* Populi school address field — subdomain input with fixed .populiweb.com suffix */
-.populi-field { display: flex; align-items: stretch; }
-.populi-sub-input {
+/* School portal address field */
+.portal-field { display: flex; align-items: stretch; }
+.portal-input {
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
     border-right: none;
     text-align: right;
 }
-.populi-suffix {
+.portal-suffix {
     display: flex;
     align-items: center;
     padding: 0 0.9rem;
@@ -349,8 +349,8 @@ body {
     border-top-right-radius: var(--radius-sm);
     border-bottom-right-radius: var(--radius-sm);
 }
-.populi-field:focus-within .populi-suffix { border-color: var(--accent); }
-.populi-hint {
+.portal-field:focus-within .portal-suffix { border-color: var(--accent); }
+.portal-hint {
     font-size: 0.8rem;
     opacity: 0.7;
     margin-top: -0.6rem;
@@ -2248,9 +2248,9 @@ body {
     .teams-sidebar { width: 220px; min-width: 220px; }
 }
 
-/* ─── Brightspace Agent Panel ──────────────────────────────────────────────── */
+/* ─── Course Panel ──────────────────────────────────────────────── */
 
-.brightspace-view {
+.lms-view {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -2259,13 +2259,13 @@ body {
 }
 
 /* Course cards bar */
-.brightspace-courses-bar {
+.lms-courses-bar {
     flex-shrink: 0;
     border-bottom: 1px solid var(--border-subtle);
     padding: 12px 16px 10px;
 }
 
-.brightspace-crawl-banner {
+.lms-crawl-banner {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -2278,7 +2278,7 @@ body {
     margin-bottom: 10px;
 }
 
-.brightspace-course-list {
+.lms-course-list {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -2287,7 +2287,7 @@ body {
     gap: 8px;
 }
 
-.brightspace-course-card {
+.lms-course-card {
     display: flex;
     align-items: flex-start;
     gap: 14px;
@@ -2298,12 +2298,12 @@ body {
     cursor: pointer;
     transition: background 0.15s, border-color 0.15s;
 }
-.brightspace-course-card:hover {
+.lms-course-card:hover {
     background: #1a1628;
     border-color: #2e2e5a;
 }
 
-.brightspace-card-icon {
+.lms-card-icon {
     flex-shrink: 0;
     width: 40px;
     height: 40px;
@@ -2314,12 +2314,12 @@ body {
     font-size: 20px;
 }
 
-.brightspace-card-body {
+.lms-card-body {
     flex: 1;
     min-width: 0;
 }
 
-.brightspace-card-title {
+.lms-card-title {
     font-size: 14px;
     font-weight: 600;
     color: #d0d0f0;
@@ -2327,13 +2327,13 @@ body {
     margin-bottom: 2px;
 }
 
-.brightspace-card-code {
+.lms-card-code {
     font-size: 11px;
     color: #5a6a9a;
     margin-bottom: 6px;
 }
 
-.brightspace-card-description {
+.lms-card-description {
     font-size: 12px;
     color: #7a7aaa;
     line-height: 1.5;
@@ -2344,19 +2344,19 @@ body {
     overflow: hidden;
 }
 
-.brightspace-card-footer {
+.lms-card-footer {
     display: flex;
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
 }
 
-.brightspace-card-stats {
+.lms-card-stats {
     font-size: 11px;
     color: #4a5a7a;
 }
 
-.brightspace-card-due {
+.lms-card-due {
     display: flex;
     align-items: center;
     gap: 4px;
@@ -2364,17 +2364,17 @@ body {
     color: #e07030;
 }
 
-.brightspace-card-chevron {
+.lms-card-chevron {
     flex-shrink: 0;
     color: #2e2e5a;
     font-size: 14px;
     padding-top: 2px;
     transition: color 0.15s;
 }
-.brightspace-course-card:hover .brightspace-card-chevron { color: #6a6aaa; }
+.lms-course-card:hover .lms-card-chevron { color: #6a6aaa; }
 
-/* Brightspace workspace — tree + resource panel */
-.brightspace-workspace {
+/* Course workspace — tree + resource panel */
+.lms-workspace {
     display: flex;
     flex: 1;
     min-height: 0;
@@ -2382,7 +2382,7 @@ body {
     position: relative;
 }
 
-.brightspace-tree {
+.lms-tree {
     width: 280px;
     min-width: 220px;
     flex-shrink: 0;
@@ -2394,11 +2394,11 @@ body {
 /* Narrow viewports — stack tree on top, scroll the panel into view on
    assignment click via the .panel-active modifier added by JS. */
 @media (max-width: 900px) {
-    .brightspace-workspace {
+    .lms-workspace {
         flex-direction: column;
         overflow-y: auto;
     }
-    .brightspace-tree {
+    .lms-tree {
         width: 100%;
         min-width: 0;
         max-height: 45vh;
@@ -2409,32 +2409,32 @@ body {
         top: 0;
         z-index: 5;
     }
-    .brightspace-resource-panel {
+    .lms-resource-panel {
         min-height: 60vh;
     }
 }
 
-.brightspace-tree-header {
+.lms-tree-header {
     padding: 12px 14px 10px;
     border-left: 3px solid var(--course-fallback);
     margin: 10px 10px 6px;
     background: #13112a;
     border-radius: 6px;
 }
-.brightspace-tree-course-title {
+.lms-tree-course-title {
     font-size: 13px;
     font-weight: 600;
     color: #d0d0f0;
 }
-.brightspace-tree-course-meta {
+.lms-tree-course-meta {
     font-size: 11px;
     color: #5a5a8a;
     margin-top: 2px;
 }
 
 /* Module accordion */
-.brightspace-module { border-bottom: 1px solid #13122a; }
-.brightspace-module-title {
+.lms-module { border-bottom: 1px solid #13122a; }
+.lms-module-title {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -2447,22 +2447,22 @@ body {
     text-transform: uppercase;
     letter-spacing: 0.04em;
 }
-.brightspace-module-title:hover { color: #b0b0d0; background: #13122a; }
+.lms-module-title:hover { color: #b0b0d0; background: #13122a; }
 
-.brightspace-caret {
+.lms-caret {
     font-size: 12px;
     transition: transform 0.15s;
     flex-shrink: 0;
 }
-.brightspace-module-open .brightspace-caret { transform: rotate(90deg); }
+.lms-module-open .lms-caret { transform: rotate(90deg); }
 
-.brightspace-module-assignments { display: none; }
-.brightspace-module-open .brightspace-module-assignments { display: block; }
+.lms-module-assignments { display: none; }
+.lms-module-open .lms-module-assignments { display: block; }
 
-.brightspace-module-locked .brightspace-module-title { color: #444; cursor: default; }
-.brightspace-module-locked .brightspace-module-title:hover { background: none; }
+.lms-module-locked .lms-module-title { color: #444; cursor: default; }
+.lms-module-locked .lms-module-title:hover { background: none; }
 
-.brightspace-assignment {
+.lms-assignment {
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -2471,51 +2471,51 @@ body {
     border-left: 2px solid transparent;
     transition: background 0.1s, border-color 0.1s;
 }
-.brightspace-assignment:hover { background: #1a1628; border-left-color: #3a3a6a; }
-.brightspace-assignment-active { background: #1e1c38 !important; border-left-color: #5a6ae0 !important; }
+.lms-assignment:hover { background: #1a1628; border-left-color: #3a3a6a; }
+.lms-assignment-active { background: #1e1c38 !important; border-left-color: #5a6ae0 !important; }
 
-.brightspace-asgn-row-top {
+.lms-asgn-row-top {
     display: flex; align-items: center; gap: 6px;
     min-width: 0;
 }
-.brightspace-asgn-title { font-size: 12px; color: #c0c0e0; line-height: 1.3; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.brightspace-asgn-meta { display: flex; gap: 8px; font-size: 11px; color: #555; padding-left: 16px; }
-.brightspace-asgn-due { color: #c06030; }
-.brightspace-asgn-pts { color: #50a050; }
+.lms-asgn-title { font-size: 12px; color: #c0c0e0; line-height: 1.3; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.lms-asgn-meta { display: flex; gap: 8px; font-size: 11px; color: #555; padding-left: 16px; }
+.lms-asgn-due { color: #c06030; }
+.lms-asgn-pts { color: #50a050; }
 
 /* RAG-readiness dot — at a glance, can the student chat with this? */
-.brightspace-asgn-rag {
+.lms-asgn-rag {
     width: 8px; height: 8px; border-radius: 50%;
     flex-shrink: 0; cursor: help;
 }
-.brightspace-asgn-rag.rag-real    { background: var(--positive); box-shadow: 0 0 6px rgba(110,231,183,0.4); }
-.brightspace-asgn-rag.rag-synth   { background: var(--warning); box-shadow: 0 0 4px rgba(252,211,77,0.3); }
-.brightspace-asgn-rag.rag-empty   { background: #555; }
-.brightspace-asgn-rag.rag-pending { background: #2a2a3a; border: 1px dashed #444; }
+.lms-asgn-rag.rag-real    { background: var(--positive); box-shadow: 0 0 6px rgba(110,231,183,0.4); }
+.lms-asgn-rag.rag-synth   { background: var(--warning); box-shadow: 0 0 4px rgba(252,211,77,0.3); }
+.lms-asgn-rag.rag-empty   { background: #555; }
+.lms-asgn-rag.rag-pending { background: #2a2a3a; border: 1px dashed #444; }
 
 /* Grade badge — surfaces the student's score percentage. */
-.brightspace-asgn-grade {
+.lms-asgn-grade {
     font-size: 10px; font-weight: 700;
     padding: 1px 6px; border-radius: 999px;
     flex-shrink: 0; font-variant-numeric: tabular-nums;
 }
-.brightspace-asgn-grade.rag-grade-a    { background: rgba(110,231,183,0.18); color: var(--positive); }
-.brightspace-asgn-grade.rag-grade-b    { background: rgba(155,135,245,0.18); color: var(--accent-strong); }
-.brightspace-asgn-grade.rag-grade-c    { background: rgba(252,211,77,0.18);  color: var(--warning); }
-.brightspace-asgn-grade.rag-grade-low  { background: rgba(248,113,113,0.18); color: var(--risk); }
+.lms-asgn-grade.rag-grade-a    { background: rgba(110,231,183,0.18); color: var(--positive); }
+.lms-asgn-grade.rag-grade-b    { background: rgba(155,135,245,0.18); color: var(--accent-strong); }
+.lms-asgn-grade.rag-grade-c    { background: rgba(252,211,77,0.18);  color: var(--warning); }
+.lms-asgn-grade.rag-grade-low  { background: rgba(248,113,113,0.18); color: var(--risk); }
 
 /* Concept count chip — small hint of how rich the extraction is. */
-.brightspace-asgn-concepts {
+.lms-asgn-concepts {
     color: var(--accent-strong);
     font-variant-numeric: tabular-nums;
 }
 
-.brightspace-no-items { padding: 6px 14px 6px 28px; font-size: 11px; color: #444; font-style: italic; }
+.lms-no-items { padding: 6px 14px 6px 28px; font-size: 11px; color: #444; font-style: italic; }
 
 /* Module-attached learning material (PDFs, pages, lecture notes, links).
    Visually distinct from assignments — flatter row, file icon, no due-date.
    Click opens an inline drawer with the extracted content. */
-.brightspace-resource {
+.lms-resource {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -2526,24 +2526,24 @@ body {
     font-size: 12px;
     color: #b8b0d4;
 }
-.brightspace-resource:hover { background: #1a1628; border-left-color: #3a3a6a; color: #d8d0f4; }
-.brightspace-resource.open { background: #1e1c38; border-left-color: #5a6ae0; color: #ffffff; }
-.brightspace-res-icon { font-size: 14px; color: #7a72a5; flex: none; }
-.brightspace-resource-page  .brightspace-res-icon { color: var(--info); }
-.brightspace-resource-file  .brightspace-res-icon { color: var(--risk); }
-.brightspace-resource-link  .brightspace-res-icon { color: #c2a8ff; }
-.brightspace-res-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.brightspace-res-status {
+.lms-resource:hover { background: #1a1628; border-left-color: #3a3a6a; color: #d8d0f4; }
+.lms-resource.open { background: #1e1c38; border-left-color: #5a6ae0; color: #ffffff; }
+.lms-res-icon { font-size: 14px; color: #7a72a5; flex: none; }
+.lms-resource-page  .lms-res-icon { color: var(--info); }
+.lms-resource-file  .lms-res-icon { color: var(--risk); }
+.lms-resource-link  .lms-res-icon { color: #c2a8ff; }
+.lms-res-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lms-res-status {
     width: 6px; height: 6px; border-radius: 50%; flex: none;
 }
-.brightspace-res-status.res-ready   { background: var(--positive); box-shadow: 0 0 4px rgba(111, 220, 140, 0.5); }
-.brightspace-res-status.res-pending { background: #5a5a7a; }
-.brightspace-res-status.res-error   { background: #c05050; }
+.lms-res-status.res-ready   { background: var(--positive); box-shadow: 0 0 4px rgba(111, 220, 140, 0.5); }
+.lms-res-status.res-pending { background: #5a5a7a; }
+.lms-res-status.res-error   { background: #c05050; }
 
-.brightspace-tree-loading { padding: 24px; text-align: center; color: #555; font-size: 13px; }
+.lms-tree-loading { padding: 24px; text-align: center; color: #555; font-size: 13px; }
 
 /* Resource panel */
-.brightspace-resource-panel {
+.lms-resource-panel {
     flex: 1;
     overflow-y: auto;
     display: flex;
@@ -2551,7 +2551,7 @@ body {
     background: var(--bg-base);
 }
 
-.brightspace-resource-empty, .brightspace-no-resources {
+.lms-resource-empty, .lms-no-resources {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2563,20 +2563,20 @@ body {
     text-align: center;
     gap: 10px;
 }
-.brightspace-resource-empty i, .brightspace-no-resources i { font-size: 32px; }
+.lms-resource-empty i, .lms-no-resources i { font-size: 32px; }
 
-.brightspace-resource-header {
+.lms-resource-header {
     padding: 16px 20px 10px;
     border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
 }
-.brightspace-resource-title {
+.lms-resource-title {
     font-size: 15px;
     font-weight: 600;
     color: #d0d0f0;
     margin-bottom: 6px;
 }
-.brightspace-resource-meta {
+.lms-resource-meta {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
@@ -2584,14 +2584,14 @@ body {
     color: #6a6a9a;
     align-items: center;
 }
-.brightspace-resource-open {
+.lms-resource-open {
     color: var(--course-fallback);
     text-decoration: none;
     font-size: 11px;
 }
-.brightspace-resource-open:hover { text-decoration: underline; }
+.lms-resource-open:hover { text-decoration: underline; }
 
-.brightspace-resource-description {
+.lms-resource-description {
     padding: 12px 20px;
     font-size: 13px;
     color: #8a8aaa;
@@ -2602,14 +2602,14 @@ body {
 }
 
 /* Resource list */
-.brightspace-resource-list {
+.lms-resource-list {
     padding: 10px 16px;
     display: flex;
     flex-direction: column;
     gap: 4px;
     flex-shrink: 0;
 }
-.brightspace-resource-item {
+.lms-resource-item {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -2620,12 +2620,12 @@ body {
     border: 1px solid var(--border-subtle);
     transition: background 0.1s;
 }
-.brightspace-resource-item:hover { background: #1a1628; }
-.brightspace-resource-active { background: #1e1c38 !important; border-color: #3a3a7a !important; }
+.lms-resource-item:hover { background: #1a1628; }
+.lms-resource-active { background: #1e1c38 !important; border-color: #3a3a7a !important; }
 
-.brightspace-resource-icon { font-size: 18px; flex-shrink: 0; }
-.brightspace-resource-item-meta { flex: 1; min-width: 0; }
-.brightspace-resource-name {
+.lms-resource-icon { font-size: 18px; flex-shrink: 0; }
+.lms-resource-item-meta { flex: 1; min-width: 0; }
+.lms-resource-name {
     display: block;
     font-size: 13px;
     color: #c0c0e0;
@@ -2633,8 +2633,8 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.brightspace-resource-size { font-size: 11px; color: #555; }
-.brightspace-resource-type-badge {
+.lms-resource-size { font-size: 11px; color: #555; }
+.lms-resource-type-badge {
     font-size: 10px;
     background: var(--border-subtle);
     color: #6a6a9a;
@@ -2646,14 +2646,14 @@ body {
 }
 
 /* Inline resource viewer */
-.brightspace-viewer {
+.lms-viewer {
     flex: 1;
     min-height: 300px;
     display: flex;
     flex-direction: column;
     padding: 12px 16px;
 }
-.brightspace-iframe {
+.lms-iframe {
     width: 100%;
     height: 100%;
     min-height: 400px;
@@ -2661,9 +2661,9 @@ body {
     border-radius: 6px;
     background: #fff;
 }
-.brightspace-iframe-video { min-height: 320px; aspect-ratio: 16/9; height: auto; }
-.brightspace-img { max-width: 100%; border-radius: 6px; border: 1px solid var(--border-subtle); }
-.brightspace-resource-link-preview {
+.lms-iframe-video { min-height: 320px; aspect-ratio: 16/9; height: auto; }
+.lms-img { max-width: 100%; border-radius: 6px; border: 1px solid var(--border-subtle); }
+.lms-resource-link-preview {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2674,7 +2674,7 @@ body {
     text-align: center;
     font-size: 13px;
 }
-.brightspace-open-link {
+.lms-open-link {
     color: var(--course-fallback);
     text-decoration: none;
     font-size: 13px;
@@ -2682,40 +2682,40 @@ body {
     padding: 7px 16px;
     border-radius: 6px;
 }
-.brightspace-open-link:hover { background: #1a2a4a; }
+.lms-open-link:hover { background: #1a2a4a; }
 
-.brightspace-resource-loading {
+.lms-resource-loading {
     padding: 32px;
     text-align: center;
     color: #555;
     font-size: 13px;
 }
 
-/* Brightspace chat strip */
-.brightspace-chat-strip {
+/* Course chat strip */
+.lms-chat-strip {
     flex-shrink: 0;
     border-top: 1px solid var(--border-subtle);
     background: #0d0b1e;
 }
-.brightspace-chat-thread {
+.lms-chat-thread {
     max-height: 120px;
     overflow-y: auto;
     padding: 6px 14px 0;
 }
-.brightspace-chat-msg {
+.lms-chat-msg {
     font-size: 12px;
     padding: 4px 0;
     line-height: 1.4;
 }
-.brightspace-chat-user { color: #8080c0; text-align: right; }
-.brightspace-chat-agent { color: #a0a0d0; }
-.brightspace-chat-form {
+.lms-chat-user { color: #8080c0; text-align: right; }
+.lms-chat-agent { color: #a0a0d0; }
+.lms-chat-form {
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 8px 14px;
 }
-.brightspace-chat-form input {
+.lms-chat-form input {
     flex: 1;
     background: #13112a;
     border: 1px solid var(--border-subtle);
@@ -2725,9 +2725,9 @@ body {
     font-size: 13px;
     outline: none;
 }
-.brightspace-chat-form input:focus { border-color: #2a2a6a; }
+.lms-chat-form input:focus { border-color: #2a2a6a; }
 
-.brightspace-placeholder {
+.lms-placeholder {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2739,16 +2739,16 @@ body {
     text-align: center;
     width: 100%;
 }
-.brightspace-placeholder i { font-size: 24px; }
+.lms-placeholder i { font-size: 24px; }
 
 /* Spinner animation */
-@keyframes brightspace-spin-anim { to { transform: rotate(360deg); } }
-.brightspace-spin { display: inline-block; animation: brightspace-spin-anim 1s linear infinite; }
+@keyframes lms-spin-anim { to { transform: rotate(360deg); } }
+.lms-spin { display: inline-block; animation: lms-spin-anim 1s linear infinite; }
 
 
 
-/* ─── Brightspace Connect Form ─────────────────────────────────────────────────── */
-.brightspace-connect-form {
+/* ─── Course Connect Form ─────────────────────────────────────────────────── */
+.lms-connect-form {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2756,10 +2756,10 @@ body {
     max-width: 520px;
     width: 100%;
 }
-.brightspace-connect-icon { font-size: 32px; color: var(--course-fallback); margin-bottom: 10px; }
-.brightspace-connect-title { font-size: 16px; font-weight: 600; color: #d0d0f0; margin: 0 0 8px; }
-.brightspace-connect-desc { font-size: 13px; color: #6a6a9a; text-align: center; line-height: 1.6; margin-bottom: 16px; }
-.brightspace-connect-steps {
+.lms-connect-icon { font-size: 32px; color: var(--course-fallback); margin-bottom: 10px; }
+.lms-connect-title { font-size: 16px; font-weight: 600; color: #d0d0f0; margin: 0 0 8px; }
+.lms-connect-desc { font-size: 13px; color: #6a6a9a; text-align: center; line-height: 1.6; margin-bottom: 16px; }
+.lms-connect-steps {
     background: #13112a;
     border: 1px solid var(--border-subtle);
     border-radius: 8px;
@@ -2767,10 +2767,10 @@ body {
     width: 100%;
     margin-bottom: 16px;
 }
-.brightspace-connect-step { font-size: 12px; color: #8a8aaa; padding: 4px 0; }
-.brightspace-connect-step strong { color: #c0c0e0; }
-.brightspace-connect-inputs { display: flex; flex-direction: column; gap: 8px; width: 100%; }
-.brightspace-connect-input {
+.lms-connect-step { font-size: 12px; color: #8a8aaa; padding: 4px 0; }
+.lms-connect-step strong { color: #c0c0e0; }
+.lms-connect-inputs { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.lms-connect-input {
     background: #13112a;
     border: 1px solid var(--border-subtle);
     border-radius: 8px;
@@ -2781,8 +2781,8 @@ body {
     width: 100%;
     box-sizing: border-box;
 }
-.brightspace-connect-input:focus { border-color: var(--course-fallback); }
-.brightspace-connect-btn {
+.lms-connect-input:focus { border-color: var(--course-fallback); }
+.lms-connect-btn {
     background: var(--course-fallback);
     border: none;
     border-radius: 8px;
@@ -2797,8 +2797,8 @@ body {
     justify-content: center;
     margin-top: 4px;
 }
-.brightspace-connect-btn:hover { background: #3a7ec9; }
-.brightspace-connect-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.lms-connect-btn:hover { background: #3a7ec9; }
+.lms-connect-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* ════════════════════════════════════════════════════════════════════════════
    Email agent UI — ported from cao-agent-platform.
@@ -3104,26 +3104,26 @@ body {
 .email-modal-overlay .email-send-status.success { color: #34d399; }
 .email-modal-overlay .email-send-status.error   { color: #f87171; }
 
-/* ── Brightspace / LMS Knowledge panel — concept cloud + material summaries
+/* ── Course / LMS Knowledge panel — concept cloud + material summaries
    from the Qwen-powered extractor. ─────────────────────────────────────── */
-.brightspace-knowledge {
+.lms-knowledge {
     background: rgba(124, 92, 255, 0.04);
     border: 1px solid var(--accent-soft);
     border-radius: 12px;
     padding: 0.85rem 1rem 1rem;
     margin: 0 0 1rem;
 }
-.brightspace-knowledge .bk-header {
+.lms-knowledge .bk-header {
     display: flex; align-items: center; justify-content: space-between;
     gap: 0.6rem;
     margin-bottom: 0.65rem;
 }
-.brightspace-knowledge .bk-title {
+.lms-knowledge .bk-title {
     font-size: 0.78rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.05em;
     color: var(--accent-strong);
 }
-.brightspace-knowledge .bk-extract-btn {
+.lms-knowledge .bk-extract-btn {
     background: var(--accent-soft);
     border: 1px solid var(--accent-glow);
     color: #d6c8ff; font-size: 0.74rem; font-weight: 600;
@@ -3131,28 +3131,28 @@ body {
     cursor: pointer; font-family: inherit;
     transition: background 0.15s;
 }
-.brightspace-knowledge .bk-extract-btn:hover {
+.lms-knowledge .bk-extract-btn:hover {
     background: var(--accent-mid);
 }
-.brightspace-knowledge .bk-extract-btn:disabled {
+.lms-knowledge .bk-extract-btn:disabled {
     opacity: 0.6; cursor: not-allowed;
 }
-.brightspace-knowledge .bk-empty {
+.lms-knowledge .bk-empty {
     font-size: 0.82rem; color: rgba(255, 255, 255, 0.55);
     line-height: 1.5;
     padding: 0.5rem 0;
 }
-.brightspace-knowledge .bk-section-label {
+.lms-knowledge .bk-section-label {
     font-size: 0.68rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.06em;
     color: rgba(255, 255, 255, 0.4);
     margin: 0.85rem 0 0.4rem;
 }
-.brightspace-knowledge .bk-concept-cloud {
+.lms-knowledge .bk-concept-cloud {
     display: flex; flex-wrap: wrap; gap: 6px;
     align-items: baseline;
 }
-.brightspace-knowledge .bk-chip {
+.lms-knowledge .bk-chip {
     background: var(--accent-faint);
     border: 1px solid var(--accent-mid);
     color: #c9b9ff;
@@ -3161,60 +3161,60 @@ body {
     cursor: default; white-space: nowrap;
     transition: background 0.15s;
 }
-.brightspace-knowledge .bk-chip:hover {
+.lms-knowledge .bk-chip:hover {
     background: var(--accent-soft);
 }
-.brightspace-knowledge .bk-chip-count {
+.lms-knowledge .bk-chip-count {
     margin-left: 4px;
     background: rgba(255, 255, 255, 0.08);
     color: rgba(255, 255, 255, 0.6);
     padding: 0 5px; border-radius: 6px;
     font-size: 0.62em;
 }
-.brightspace-knowledge .bk-materials {
+.lms-knowledge .bk-materials {
     display: flex; flex-direction: column; gap: 8px;
 }
-.brightspace-knowledge .bk-material {
+.lms-knowledge .bk-material {
     background: rgba(0, 0, 0, 0.18);
     border: 1px solid rgba(255, 255, 255, 0.05);
     border-radius: 8px;
     padding: 0.55rem 0.7rem 0.65rem;
 }
-.brightspace-knowledge .bk-material-head {
+.lms-knowledge .bk-material-head {
     display: flex; align-items: center; gap: 0.5rem;
     margin-bottom: 0.3rem;
 }
-.brightspace-knowledge .bk-kind {
+.lms-knowledge .bk-kind {
     font-size: 0.62rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.05em;
     padding: 1px 7px; border-radius: 999px;
     background: rgba(255, 255, 255, 0.06);
     color: rgba(255, 255, 255, 0.55);
 }
-.brightspace-knowledge .bk-kind-lecture     { background: rgba(155, 135, 245, 0.18); color: var(--accent-strong); }
-.brightspace-knowledge .bk-kind-reading     { background: rgba(52, 211, 153, 0.15); color: var(--positive); }
-.brightspace-knowledge .bk-kind-assignment  { background: rgba(248, 113, 113, 0.15); color: var(--risk); }
-.brightspace-knowledge .bk-kind-syllabus    { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
-.brightspace-knowledge .bk-kind-exam        { background: rgba(239, 68, 68, 0.18); color: #fb7185; }
-.brightspace-knowledge .bk-kind-reference   { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
-.brightspace-knowledge .bk-material-title {
+.lms-knowledge .bk-kind-lecture     { background: rgba(155, 135, 245, 0.18); color: var(--accent-strong); }
+.lms-knowledge .bk-kind-reading     { background: rgba(52, 211, 153, 0.15); color: var(--positive); }
+.lms-knowledge .bk-kind-assignment  { background: rgba(248, 113, 113, 0.15); color: var(--risk); }
+.lms-knowledge .bk-kind-syllabus    { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
+.lms-knowledge .bk-kind-exam        { background: rgba(239, 68, 68, 0.18); color: #fb7185; }
+.lms-knowledge .bk-kind-reference   { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
+.lms-knowledge .bk-material-title {
     font-size: 0.85rem; font-weight: 600;
     color: white;
     text-decoration: none;
     overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; flex: 1; min-width: 0;
 }
-.brightspace-knowledge a.bk-material-title:hover { color: var(--accent-strong); }
-.brightspace-knowledge .bk-material-summary {
+.lms-knowledge a.bk-material-title:hover { color: var(--accent-strong); }
+.lms-knowledge .bk-material-summary {
     font-size: 0.78rem; line-height: 1.5;
     color: rgba(255, 255, 255, 0.7);
     margin-bottom: 0.35rem;
 }
-.brightspace-knowledge .bk-objectives {
+.lms-knowledge .bk-objectives {
     display: flex; flex-wrap: wrap; gap: 4px;
     margin-top: 0.35rem;
 }
-.brightspace-knowledge .bk-obj {
+.lms-knowledge .bk-obj {
     background: rgba(255, 255, 255, 0.04);
     color: rgba(255, 255, 255, 0.55);
     border: 1px solid rgba(255, 255, 255, 0.06);
@@ -3223,7 +3223,7 @@ body {
 }
 
 /* ── Assignment "study this" panel — shows on the right when a student
-   clicks an assignment in the course tree.  Mirrors the .brightspace-knowledge
+   clicks an assignment in the course tree.  Mirrors the .lms-knowledge
    styling so the experience feels continuous. ─────────────────────────── */
 .bk-asg-summary {
     font-size: 0.84rem; line-height: 1.55;
@@ -3796,12 +3796,12 @@ body.bk-fs-locked { overflow: hidden; }
     background: #fff;
 }
 
-/* Brightspace toolbar — manual "Sync materials" button. */
-.brightspace-toolbar {
+/* Course toolbar — manual "Sync materials" button. */
+.lms-toolbar {
     display: flex; justify-content: flex-end;
     padding: 0.5rem 0.75rem 0.25rem;
 }
-.brightspace-sync-btn {
+.lms-sync-btn {
     background: var(--accent-soft);
     border: 1px solid var(--accent-mid);
     color: #cfc4ff;
@@ -3812,12 +3812,12 @@ body.bk-fs-locked { overflow: hidden; }
     display: inline-flex; align-items: center; gap: 0.4rem;
     transition: background 0.15s, color 0.15s;
 }
-.brightspace-sync-btn:hover:not(:disabled) {
+.lms-sync-btn:hover:not(:disabled) {
     background: var(--accent-mid);
     color: #fff;
 }
-.brightspace-sync-btn:disabled { opacity: 0.7; cursor: progress; }
-.brightspace-sync-btn i { font-size: 0.95rem; }
+.lms-sync-btn:disabled { opacity: 0.7; cursor: progress; }
+.lms-sync-btn i { font-size: 0.95rem; }
 
 /* MASTERY checklist with progress bar */
 .bk-fs-mastery-counter {
@@ -4027,7 +4027,7 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-fs-quick-btn i { font-size: 0.95rem; }
 
 /* Tree row — completed assignment shows a check fat */
-.brightspace-asgn-rag.rag-complete {
+.lms-asgn-rag.rag-complete {
     background: var(--positive);
     color: #0d2818;
     width: 14px; height: 14px;
@@ -4035,7 +4035,7 @@ body.bk-fs-locked { overflow: hidden; }
     border-radius: 4px;
     box-shadow: 0 0 6px rgba(110, 231, 183, 0.5);
 }
-.brightspace-asgn-rag.rag-complete i { font-size: 9px; font-weight: 900; }
+.lms-asgn-rag.rag-complete i { font-size: 9px; font-weight: 900; }
 .bk-fs-action-btn {
     display: inline-flex; align-items: center; gap: 0.45rem;
     background: var(--accent-soft);
@@ -4224,7 +4224,7 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-asg-chat-send i { font-size: 1.05rem; }
 
 /* ── Per-resource enrichment in the linked-materials list ──────────────── */
-.brightspace-resource-name-row {
+.lms-resource-name-row {
     display: flex; align-items: center; gap: 0.45rem;
 }
 .bk-kind {
@@ -5807,7 +5807,7 @@ body.bk-fs-locked { overflow: hidden; }
 /* Body of every main view goes light. */
 .dio-view,
 .coach-view,
-.brightspace-view,
+.lms-view,
 .teams-main,
 .container {
     background: var(--bg-base) !important;
@@ -5817,16 +5817,16 @@ body.bk-fs-locked { overflow: hidden; }
 /* Anything inside a main view that uses hardcoded white text gets
    pulled back to the dark navy text color.  Targeted to text-only
    classes, never to backgrounds or borders. */
-.dio-view, .coach-view, .brightspace-view,
-.dio-view p, .coach-view p, .brightspace-view p,
-.dio-view span, .coach-view span, .brightspace-view span,
-.dio-view div, .coach-view div, .brightspace-view div,
+.dio-view, .coach-view, .lms-view,
+.dio-view p, .coach-view p, .lms-view p,
+.dio-view span, .coach-view span, .lms-view span,
+.dio-view div, .coach-view div, .lms-view div,
 .dio-view h1, .dio-view h2, .dio-view h3, .dio-view h4, .dio-view h5,
 .coach-view h1, .coach-view h2, .coach-view h3, .coach-view h4,
-.brightspace-view h1, .brightspace-view h2, .brightspace-view h3 {
+.lms-view h1, .lms-view h2, .lms-view h3 {
     color: inherit;
 }
-.dio-view, .coach-view, .brightspace-view { color: var(--text-primary); }
+.dio-view, .coach-view, .lms-view { color: var(--text-primary); }
 
 /* Cards across the dashboard — white surfaces with the soft shadow. */
 .dio-bucket,
@@ -5839,7 +5839,7 @@ body.bk-fs-locked { overflow: hidden; }
 .bk-fs-card,
 .coach-card,
 .coach-focus,
-.brightspace-card {
+.lms-card {
     background: var(--bg-panel) !important;
     border: 1px solid var(--border-mid) !important;
     color: var(--text-primary) !important;
@@ -5886,7 +5886,7 @@ body.bk-fs-locked { overflow: hidden; }
 }
 
 /* Progress bars — flat track + blue fill, no inset. */
-.brightspace-bar,
+.lms-bar,
 .dio-bar,
 .coach-progress,
 progress {
@@ -5894,7 +5894,7 @@ progress {
     box-shadow: none !important;
     border: none !important;
 }
-.brightspace-bar > div,
+.lms-bar > div,
 .dio-bar-seg,
 .coach-progress > div {
     box-shadow: none !important;
@@ -5976,10 +5976,10 @@ textarea:focus {
     border: 1px solid var(--border-mid) !important;
 }
 
-/* Coach + Brightspace dark surfaces flip to light. */
+/* Coach + Course dark surfaces flip to light. */
 .coach-thread,
 .coach-message,
-.brightspace-list,
+.lms-list,
 .bk-fs-overlay,
 .bk-fs-shell {
     background: var(--bg-panel) !important;
@@ -6023,7 +6023,7 @@ textarea:focus {
 /* ============================================================
    Atrium Light — pass 2: dark-locked elements that pass 1 missed.
    Targets the assignment items inside bucket bodies, the quick-reply
-   chip strip, the chat compose bar, and dark coach/brightspace text.
+   chip strip, the chat compose bar, and dark coach/course text.
    ============================================================ */
 
 /* Assignment + study-block items inside Today/This Week/This Month. */
@@ -6139,11 +6139,11 @@ textarea:focus {
     border: 1px solid var(--border-mid) !important;
 }
 
-/* Brightspace + full-screen assignment viewport — flip card surfaces. */
-.brightspace-list,
-.brightspace-course-card,
-.brightspace-assignment,
-.brightspace-resource-item,
+/* Course + full-screen assignment viewport — flip card surfaces. */
+.lms-list,
+.lms-course-card,
+.lms-assignment,
+.lms-resource-item,
 .bk-fs-overlay,
 .bk-fs-shell,
 .bk-fs-card,
@@ -6157,15 +6157,15 @@ textarea:focus {
 }
 .bk-fs-overlay { background: var(--bg-overlay) !important; }
 .bk-fs-shell  { background: var(--bg-base) !important; }
-.brightspace-course-card *,
-.brightspace-assignment *,
+.lms-course-card *,
+.lms-assignment *,
 .bk-fs-card * { color: inherit; }
 .bk-fs-title,
-.brightspace-course-title,
-.brightspace-assignment-title { color: var(--text-primary) !important; }
+.lms-course-title,
+.lms-assignment-title { color: var(--text-primary) !important; }
 .bk-fs-meta,
-.brightspace-course-meta,
-.brightspace-assignment-meta,
+.lms-course-meta,
+.lms-assignment-meta,
 .bk-fs-status { color: var(--text-tertiary) !important; }
 
 /* Dio thread bubbles (the chat that lives in the dashboard). */
@@ -6206,13 +6206,13 @@ textarea:focus {
    intentionally-white text on accent buttons (which use color: var(--text-on-dark)). */
 .dio-view [style*="color:#fff"],
 .coach-view [style*="color:#fff"],
-.brightspace-view [style*="color:#fff"] {
+.lms-view [style*="color:#fff"] {
     color: var(--text-primary) !important;
 }
 
 
 /* ============================================================
-   Atrium Light — pass 3: calendar week grid + brightspace module
+   Atrium Light — pass 3: calendar week grid + course module
    tree + the dark assignment full-screen quick-reply chips.  These
    were holdouts because they used inline styles or class names not
    covered by pass-1/2 selectors.
@@ -6341,52 +6341,52 @@ textarea:focus {
 }
 .cal-chat-send:hover { background: var(--accent-hover) !important; }
 
-/* — Brightspace module tree (the SpartanLearn course-navigator on
-   the left of the brightspace view). — */
-.brightspace-tree,
-.brightspace-tree-header,
-.brightspace-module,
-.brightspace-module-title,
-.brightspace-module-assignments {
+/* — Course module tree (the SpartanLearn course-navigator on
+   the left of the course view). — */
+.lms-tree,
+.lms-tree-header,
+.lms-module,
+.lms-module-title,
+.lms-module-assignments {
     background: var(--bg-panel) !important;
     color: var(--text-primary) !important;
     border-color: var(--border-subtle) !important;
 }
-.brightspace-tree { border: 1px solid var(--border-mid) !important; border-radius: var(--radius-md); }
-.brightspace-module { border-bottom: 1px solid var(--border-subtle) !important; }
-.brightspace-tree-course-title { color: var(--text-primary) !important; font-weight: 700; }
-.brightspace-tree-course-meta { color: var(--text-tertiary) !important; }
-.brightspace-module-title {
+.lms-tree { border: 1px solid var(--border-mid) !important; border-radius: var(--radius-md); }
+.lms-module { border-bottom: 1px solid var(--border-subtle) !important; }
+.lms-tree-course-title { color: var(--text-primary) !important; font-weight: 700; }
+.lms-tree-course-meta { color: var(--text-tertiary) !important; }
+.lms-module-title {
     color: var(--text-secondary) !important;
     font-weight: 600;
 }
-.brightspace-module-title:hover {
+.lms-module-title:hover {
     background: var(--accent-faint) !important;
     color: var(--accent-strong) !important;
 }
-.brightspace-tree-loading { color: var(--text-tertiary) !important; }
-.brightspace-module-locked .brightspace-module-title { color: var(--text-faint) !important; }
-.brightspace-asgn-rag { color: var(--text-secondary) !important; }
-.brightspace-asgn-rag.rag-complete { background: var(--positive-soft) !important; color: var(--positive) !important; }
-.brightspace-caret { color: var(--text-tertiary) !important; }
+.lms-tree-loading { color: var(--text-tertiary) !important; }
+.lms-module-locked .lms-module-title { color: var(--text-faint) !important; }
+.lms-asgn-rag { color: var(--text-secondary) !important; }
+.lms-asgn-rag.rag-complete { background: var(--positive-soft) !important; color: var(--positive) !important; }
+.lms-caret { color: var(--text-tertiary) !important; }
 
-/* Brightspace chat strip at the bottom. */
-.brightspace-chat-strip,
-.brightspace-chat-thread,
-.brightspace-chat-form {
+/* Course chat strip at the bottom. */
+.lms-chat-strip,
+.lms-chat-thread,
+.lms-chat-form {
     background: var(--bg-panel) !important;
     color: var(--text-primary) !important;
     border-color: var(--border-mid) !important;
 }
-.brightspace-chat-user  { color: var(--accent) !important; }
-.brightspace-chat-agent { color: var(--text-secondary) !important; }
-.brightspace-chat-form input {
+.lms-chat-user  { color: var(--accent) !important; }
+.lms-chat-agent { color: var(--text-secondary) !important; }
+.lms-chat-form input {
     background: var(--bg-elevated) !important;
     color: var(--text-primary) !important;
     border: 1px solid var(--border-mid) !important;
 }
-.brightspace-chat-form input::placeholder { color: var(--text-muted) !important; }
-.brightspace-chat-form input:focus {
+.lms-chat-form input::placeholder { color: var(--text-muted) !important; }
+.lms-chat-form input:focus {
     border-color: var(--accent) !important;
     box-shadow: 0 0 0 3px var(--accent-soft);
 }
@@ -6815,7 +6815,7 @@ textarea:focus {
 /* "ASSIGNMENT" / "QUIZ" / "EXAM" tag chips next to titles. */
 .coach-asg-kind,
 .bk-fs-ref-kind,
-.brightspace-kind-chip {
+.lms-kind-chip {
     background: var(--risk-soft) !important;
     color: var(--risk) !important;
     border: 1px solid var(--risk-mid) !important;
@@ -6829,7 +6829,7 @@ textarea:focus {
 /* The orange/red tone is for ASSIGNMENT/EXAM; quizzes get amber. */
 .coach-asg-kind[data-kind="quiz"],
 .bk-fs-ref-kind[data-kind="quiz"],
-.brightspace-kind-chip[data-kind="quiz"] {
+.lms-kind-chip[data-kind="quiz"] {
     background: var(--warning-soft) !important;
     color: var(--warning) !important;
     border-color: var(--warning-mid) !important;
@@ -7588,7 +7588,7 @@ body.syl-fs-locked { overflow: hidden; }
 
 
 /* ============================================================
-   Atrium Light — pass 6: Brightspace assignment detail panel —
+   Atrium Light — pass 6: Course assignment detail panel —
    Concepts cloud, Prerequisites pills, Learning Objectives bullets,
    Linked Materials list, kind chips.
    ============================================================ */
@@ -7655,27 +7655,27 @@ body.syl-fs-locked { overflow: hidden; }
 .bk-extract-btn:hover { background: var(--accent-hover) !important; }
 
 /* Linked materials list — keep card pattern. */
-.brightspace-resource-list,
-.brightspace-resource-item {
+.lms-resource-list,
+.lms-resource-item {
     background: var(--bg-panel) !important;
     border: 1px solid var(--border-mid) !important;
     color: var(--text-primary) !important;
 }
-.brightspace-resource-item:hover {
+.lms-resource-item:hover {
     background: var(--accent-faint) !important;
     border-color: var(--accent-soft) !important;
 }
-.brightspace-resource-icon { color: var(--accent) !important; }
-.brightspace-resource-name { color: var(--text-primary) !important; font-weight: 600; }
-.brightspace-resource-size,
-.brightspace-resource-meta,
-.brightspace-resource-type-badge {
+.lms-resource-icon { color: var(--accent) !important; }
+.lms-resource-name { color: var(--text-primary) !important; font-weight: 600; }
+.lms-resource-size,
+.lms-resource-meta,
+.lms-resource-type-badge {
     color: var(--text-tertiary) !important;
     background: var(--bg-elevated) !important;
 }
 .bk-resource-summary { color: var(--text-secondary) !important; }
 .bk-resource-concepts { color: var(--text-tertiary) !important; }
-.brightspace-no-resources { color: var(--text-tertiary) !important; }
+.lms-no-resources { color: var(--text-tertiary) !important; }
 
 /* Kind chips (LECTURE / READING / ASSIGNMENT / SYLLABUS / EXAM /
    REFERENCE) — recolor for light bg. */
@@ -7692,14 +7692,14 @@ body.syl-fs-locked { overflow: hidden; }
 .bk-kind-exam       { background: var(--risk-soft) !important; color: var(--risk) !important; border-color: var(--risk-mid) !important; }
 .bk-kind-reference  { background: var(--accent-faint) !important; color: var(--accent) !important; border-color: var(--accent-soft) !important; }
 
-/* Brightspace nested asgn rows (under each module). */
-.brightspace-asgn,
-.brightspace-asgn-row,
-.brightspace-asgn-list {
+/* Course nested asgn rows (under each module). */
+.lms-asgn,
+.lms-asgn-row,
+.lms-asgn-list {
     color: var(--text-primary) !important;
 }
-.brightspace-asgn-meta { color: var(--text-tertiary) !important; }
-.brightspace-asgn:hover {
+.lms-asgn-meta { color: var(--text-tertiary) !important; }
+.lms-asgn:hover {
     background: var(--accent-faint) !important;
 }
 
@@ -8023,13 +8023,13 @@ body {
 
 
 /* — Course drill-down: counts strip, re-sync button, syllabus card — */
-.brightspace-tree-header-row {
+.lms-tree-header-row {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
 }
-.brightspace-resync-btn {
+.lms-resync-btn {
     background: var(--bg-elevated);
     border: 1px solid var(--border-mid);
     border-radius: 6px;
@@ -8043,19 +8043,19 @@ body {
     transition: background 0.12s, color 0.12s;
     white-space: nowrap;
 }
-.brightspace-resync-btn:hover:not(:disabled) {
+.lms-resync-btn:hover:not(:disabled) {
     background: var(--accent-soft);
     color: var(--accent);
     border-color: var(--accent-soft);
 }
-.brightspace-resync-btn:disabled { cursor: default; opacity: 0.7; }
-.brightspace-count-strip {
+.lms-resync-btn:disabled { cursor: default; opacity: 0.7; }
+.lms-count-strip {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin-top: 10px;
 }
-.brightspace-count-pill {
+.lms-count-pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -8067,9 +8067,9 @@ body {
     font-size: 11.5px;
     font-variant-numeric: tabular-nums;
 }
-.brightspace-count-pill i { font-size: 13px; color: var(--text-tertiary); }
+.lms-count-pill i { font-size: 13px; color: var(--text-tertiary); }
 
-.brightspace-syllabus-card {
+.lms-syllabus-card {
     display: flex;
     align-items: center;
     gap: 12px;
@@ -8080,16 +8080,16 @@ body {
     cursor: pointer;
     transition: background 0.12s, border-color 0.12s;
 }
-.brightspace-syllabus-card:hover {
+.lms-syllabus-card:hover {
     background: var(--accent-soft);
     border-color: var(--accent);
 }
-.brightspace-syllabus-icon i {
+.lms-syllabus-icon i {
     font-size: 1.6rem;
     color: var(--accent);
 }
-.brightspace-syllabus-body { flex: 1; min-width: 0; }
-.brightspace-syllabus-title {
+.lms-syllabus-body { flex: 1; min-width: 0; }
+.lms-syllabus-title {
     font-size: 13px;
     font-weight: 500;
     color: var(--text-primary);
@@ -8097,13 +8097,13 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.brightspace-syllabus-meta {
+.lms-syllabus-meta {
     font-size: 11.5px;
     color: var(--text-tertiary);
     margin-top: 2px;
 }
-.brightspace-syllabus-cta i { font-size: 1.1rem; color: var(--text-tertiary); }
-.brightspace-syllabus-card:hover .brightspace-syllabus-cta i { color: var(--accent); }
+.lms-syllabus-cta i { font-size: 1.1rem; color: var(--text-tertiary); }
+.lms-syllabus-card:hover .lms-syllabus-cta i { color: var(--accent); }
 
 /* ═══════════════════════════════════════════════════════════════════════
  * EDITORIAL LOGIN (light) — overrides the legacy dark-glass sign-in scene.
@@ -8137,7 +8137,7 @@ body {
 }
 .brand-tagline,
 .step-sub,
-.populi-hint { color: var(--text-tertiary); }
+.portal-hint { color: var(--text-tertiary); }
 
 /* Step indicator on light */
 .step {
@@ -8156,15 +8156,15 @@ body {
 
 /* Inputs on light */
 .input,
-.populi-suffix {
+.portal-suffix {
     background: var(--bg-base);
     border-color: var(--border-strong);
     color: var(--text-primary);
 }
 .input::placeholder { color: var(--text-faint); }
 .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-faint); }
-.populi-suffix { color: var(--text-tertiary); }
-.populi-field:focus-within .populi-suffix { border-color: var(--accent); }
+.portal-suffix { color: var(--text-tertiary); }
+.portal-field:focus-within .portal-suffix { border-color: var(--accent); }
 
 /* University dropdown on light */
 .uni-dropdown { background: var(--bg-panel); border-color: var(--border-mid); }
