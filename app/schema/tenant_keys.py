@@ -60,6 +60,7 @@ REGISTRY: dict[str, str] = {
     "week_plan_cache": "student_email",
     "referrals": "student_email",
     "referral_conversions": "student_email",
+    "interaction_events": "student_email",
 }
 
 

@@ -91,11 +91,28 @@ async def performance_block(email: str) -> str:
     except Exception as e:
         logger.warning("[performance] grade signal failed: %s", e)
 
+    # ── conversation signal (learn-student loop) ────────────────────────
+    try:
+        from app.learning.events import conversation_signals
+        sig = await conversation_signals(email)
+        if sig.get("discussed"):
+            lines = ["What they have been asking the coach about lately:"]
+            for concept, n in sig["discussed"][:6]:
+                mark = " (showed confusion)" if concept in (sig.get("confused") or []) else ""
+                lines.append(f"  - {concept} ({n} exchange{'s' if n != 1 else ''}){mark}")
+            parts.append("\n".join(lines))
+    except Exception as e:
+        logger.warning("[performance] conversation signal failed: %s", e)
+
     if not parts:
         return ""
-    return ("\nPERFORMANCE SNAPSHOT (what this student's own scores show — "
-            "use it to COACH: when the current question genuinely touches one "
-            "of their demonstrated weak spots, connect it and steer their next "
-            "step; when it doesn't, do NOT force a connection. Encourage — "
-            "never shame, never recite this list back verbatim):\n"
+    return ("\nPERFORMANCE SNAPSHOT (what this student's own scores and "
+            "conversations show — use it to COACH: when the current question "
+            "genuinely touches one of their demonstrated weak spots, connect "
+            "it and steer their next step; when it doesn't, do NOT force a "
+            "connection. When they ask what to review, focus on, or study "
+            "next, ALWAYS include the concepts they showed confusion about "
+            "in recent coach conversations — active confusion outranks "
+            "general coverage. Encourage — never shame, never recite this "
+            "list back verbatim):\n"
             + "\n".join(parts) + "\n")

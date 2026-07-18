@@ -660,7 +660,15 @@ async def coach_chat(body: _CoachChatBody, request: Request):
     if not question:
         raise HTTPException(400, "Empty question")
 
-    return await run_coach(email, question, history=body.history, top_k=int(body.top_k))
+    result = await run_coach(email, question, history=body.history, top_k=int(body.top_k))
+    # learn-student loop: structured signal capture (fail-soft, never blocks)
+    try:
+        from app.learning.events import record_interaction
+        await record_interaction(email, "coach_chat", question,
+                                 (result or {}).get("answer") or "")
+    except Exception:
+        pass
+    return result
 
 
 class _CoachConfigBody(_BaseModel):

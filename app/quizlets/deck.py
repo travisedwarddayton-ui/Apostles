@@ -154,7 +154,49 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False,
                                            lesson_id=lesson_id)
     if not material:
         return {"cards": [], "reason": "no_material"}
-    mhash = hashlib.sha1(material.encode()).hexdigest()[:16]
+
+    # learn-student loop: concepts the student has been discussing (and
+    # struggling with) in coaching chats steer the next deck. The signal is
+    # part of the cache hash so new conversations refresh the deck.
+    discussed: list[str] = []
+    confused: list[str] = []
+    try:
+        from app.learning.events import conversation_signals
+        sig = await conversation_signals(email)
+        discussed = [c for c, _n in (sig.get("discussed") or [])][:6]
+        confused = list(sig.get("confused") or [])[:4]
+    except Exception as e:
+        logger.warning("[quizlets] conversation signal unavailable: %s", e)
+
+    # steer the MATERIAL too: rotation walks the corpus, but concepts the
+    # student is actively working through must be in scope THIS deck, not
+    # whenever the cursor happens to reach them. Pull matching chunks in.
+    if discussed or confused:
+        try:
+            graph_sig = get_student_graph(email)
+            wanted = list(dict.fromkeys(confused + discussed))[:5]
+            extra: list[str] = []
+            for cn in wanted:
+                if cn.lower() in material.lower():
+                    continue          # already in scope this rotation
+                rows = graph_sig.query(
+                    "MATCH (s:Student {email:$email})-[:ENROLLED_IN]->"
+                    "(c:LMSCourse {lms_id:$off})-[:HAS_RESOURCE]->(r:LMSResource)"
+                    "-[:HAS_CHUNK]->(k:LMSChunk) "
+                    "WHERE toLower(k.text) CONTAINS toLower($cn) "
+                    "RETURN r.name, k.text ORDER BY k.idx LIMIT 3",
+                    {"email": email, "off": offering_id, "cn": cn})
+                for rn, t in rows.result_set:
+                    if (t or "").strip():
+                        extra.append(f"\n\n=== {rn} (student-signal: {cn}) ===\n"
+                                     + t[:SNIPPET])
+            if extra:
+                material = (material + "".join(extra))[:MAX_CONTEXT + 6000]
+        except Exception as e:
+            logger.warning("[quizlets] signal-chunk pull failed: %s", e)
+
+    mhash = hashlib.sha1((material + "|conv:" + ",".join(discussed + confused))
+                         .encode()).hexdigest()[:16]
 
     cached = _read_cached(graph, email, offering_id, lesson_id)
     if cached and cached.get("hash") == mhash and not refresh:
@@ -183,8 +225,18 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False,
            "the question comes from — one of the === names given. Mix recall and "
            "understanding. Never ask about formatting, page numbers, file names, or "
            "syllabus mechanics.")
-    user = (f"COURSE: {title}\n\nMATERIAL EXCERPTS (grouped by document):\n{material}\n\n"
-            f"Produce the cards JSON.")
+    conv_block = ""
+    if discussed or confused:
+        conv_block = ("\n\nSTUDENT SIGNAL from their recent coaching "
+                      "conversations, use it to steer question choice: "
+                      f"recently discussed: {', '.join(discussed) or 'none'}; "
+                      f"showed confusion about: {', '.join(confused) or 'none'}. "
+                      "When the excerpts genuinely cover one of these "
+                      "concepts, prefer questions that test it (especially "
+                      "the confusion ones). Never invent questions beyond "
+                      "the excerpts to force a match.")
+    user = (f"COURSE: {title}\n\nMATERIAL EXCERPTS (grouped by document):\n{material}"
+            f"{conv_block}\n\nProduce the cards JSON.")
     out = await chat_json([{"role": "system", "content": sys},
                            {"role": "user", "content": user}],
                           max_tokens=2400, temperature=0.4, schema=CARDS_SCHEMA)
@@ -200,12 +252,19 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False,
         correct_text = choices[ans]
         # deterministic per-question shuffle so the key isn't always sitting at A
         random.Random(qid).shuffle(choices)
-        cards.append({
+        card = {
             "qid": qid, "q": q, "choices": choices,
             "answer": choices.index(correct_text),
             "why": (c.get("why") or "").strip(),
             "source": (c.get("source") or "").strip() or (doc_names[0] if doc_names else ""),
-        })
+        }
+        # provenance: card targets a conversation-derived concept
+        blob = (q + " " + card["why"]).lower()
+        hit = next((cn for cn in (confused + discussed)
+                    if len(cn) >= 4 and cn.lower() in blob), None)
+        if hit:
+            card["conv"] = hit
+        cards.append(card)
     if len(cards) < 4:
         logger.warning("[quizlets] deck for %s came back thin (%d cards) — not caching",
                        offering_id, len(cards))
@@ -224,7 +283,9 @@ async def get_deck(email: str, offering_id: str, refresh: bool = False,
 def deal(deck: dict) -> list[dict]:
     """Client-safe tiles: the key (answer/why) stays server-side until graded."""
     return [{"qid": c["qid"], "q": c["q"], "choices": c["choices"],
-             "source": c.get("source", "")} for c in deck.get("cards", [])]
+             "source": c.get("source", ""),
+             **({"conv": c["conv"]} if c.get("conv") else {})}
+            for c in deck.get("cards", [])]
 
 
 def grade(email: str, offering_id: str, qid: str, choice: int,
