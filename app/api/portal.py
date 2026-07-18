@@ -189,6 +189,15 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
     except Exception:
         pass
 
+    # classmate-referral attribution (fail-soft; cookie set by /r/<code>)
+    try:
+        ref_code = request.cookies.get("apx_ref")
+        if ref_code:
+            from app.api.landing import record_referral_conversion
+            background_tasks.add_task(record_referral_conversion, ref_code, student_email)
+    except Exception:
+        pass
+
     return {
         "success": True,
         "student_email": student_email,

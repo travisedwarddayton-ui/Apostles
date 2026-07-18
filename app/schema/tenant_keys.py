@@ -58,6 +58,8 @@ REGISTRY: dict[str, str] = {
     "today_brief_cache": "student_email",
     "today_plan_cache": "student_email",
     "week_plan_cache": "student_email",
+    "referrals": "student_email",
+    "referral_conversions": "student_email",
 }
 
 
