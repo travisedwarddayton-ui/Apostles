@@ -279,7 +279,10 @@ def _task_done(task) -> None:
 
 async def _handle(update: dict):
     kind = "callback" if "callback_query" in update else "message"
-    logger.info("[tg] handling %s update %s", kind, update.get("update_id"))
+    peek = ((update.get("message") or {}).get("text")
+            or (update.get("callback_query") or {}).get("data") or "")[:60]
+    logger.info("[tg] handling %s update %s: %r", kind,
+                update.get("update_id"), peek)
     try:
         if "callback_query" in update:
             await _handle_callback(update["callback_query"])
@@ -289,14 +292,55 @@ async def _handle(update: dict):
         logger.warning("[tg] update handling failed: %s", e)
 
 
+BOT_USERNAME = "ApostlesLearning_bot"
+
+
+async def _handle_group_message(msg: dict):
+    """The linked discussion group: public conversation under channel posts.
+    PERSONAL DATA NEVER APPEARS HERE — concierge/public mode only; anything
+    personal redirects to the DM."""
+    chat_id = (msg.get("chat") or {}).get("id")
+    mid = msg.get("message_id")
+    text = (msg.get("text") or "").strip()
+
+    # a channel post just landed in the discussion group — seed the thread
+    if msg.get("is_automatic_forward"):
+        await _tg("sendMessage", chat_id=chat_id, reply_to_message_id=mid,
+                  text="💬 Thoughts? Ask me anything about this passage.")
+        return
+
+    if not text:
+        return
+    mentioned = f"@{BOT_USERNAME}".lower() in text.lower()
+    reply_to_bot = ((msg.get("reply_to_message") or {}).get("from") or {}) \
+        .get("username") == BOT_USERNAME
+    if not (mentioned or reply_to_bot):
+        return                        # stay quiet unless addressed
+    if text.startswith("/link"):
+        await _tg("sendMessage", chat_id=chat_id, reply_to_message_id=mid,
+                  text=f"Linking is private — DM me: t.me/{BOT_USERNAME}")
+        return
+    clean = text.replace(f"@{BOT_USERNAME}", "").strip() or "Hi"
+    await _typing(chat_id)
+    reply = await _concierge(chat_id, clean)
+    await _tg("sendMessage", chat_id=chat_id, reply_to_message_id=mid,
+              text=reply[:3900])
+
+
 async def _handle_message(msg: dict):
     chat = msg.get("chat") or {}
+    if chat.get("type") in ("group", "supergroup"):
+        await _handle_group_message(msg)
+        return
     if chat.get("type") != "private":
-        return                       # channel/group posts are never chatted at
+        return                       # bare channel posts are never chatted at
     chat_id = chat["id"]
     user_id = (msg.get("from") or {}).get("id")
     text = (msg.get("text") or "").strip()
     if not text:
+        await _tg("sendMessage", chat_id=chat_id,
+                  text="I can only read text messages for now 🙂 Type your "
+                       "question, or /start for the menu.")
         return
     email = await _linked_email(user_id)
 
