@@ -30,6 +30,7 @@ from app.api.portfolio import router as portfolio_router
 from app.api.anthropic_shim import router as anthropic_shim_router
 from app.api.syllabus import router as syllabus_router
 from app.api.landing import router as landing_router
+from app.api.channel import router as channel_router
 # v5 semantic-layer surfaces — first-class concepts, today brief, thread dock
 from app.api.concepts import router as concepts_router
 from app.api.today import router as today_router
@@ -314,6 +315,8 @@ app.include_router(library_router, prefix="/api", tags=["library"])
 app.include_router(quizlets_router, prefix="/api", tags=["quizlets"])
 # public acquisition surfaces — /for/<school>, sitemap, robots, referrals
 app.include_router(landing_router, tags=["landing"])
+# channel-layer brain: OpenAI-compatible endpoint the Hermes gateway calls
+app.include_router(channel_router, prefix="/channel-llm", tags=["channel"])
 
 
 @app.get("/health")
