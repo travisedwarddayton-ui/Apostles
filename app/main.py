@@ -317,6 +317,9 @@ app.include_router(quizlets_router, prefix="/api", tags=["quizlets"])
 app.include_router(landing_router, tags=["landing"])
 # channel-layer brain: OpenAI-compatible endpoint the Hermes gateway calls
 app.include_router(channel_router, prefix="/channel-llm", tags=["channel"])
+# Telegram chat-native product surface (webhook owns the update stream)
+from app.api.telegram_webhook import router as telegram_router
+app.include_router(telegram_router, prefix="/api", tags=["telegram"])
 
 
 @app.get("/health")

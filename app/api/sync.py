@@ -422,7 +422,15 @@ async def populi_file_chat(file_id: str, request: Request):
     if not isinstance(history, list):
         history = []
     from app.populi.doc_chat_graph import run_doc_chat
-    return await run_doc_chat(email, file_id, question, deep=deep, history=history[-8:])
+    result = await run_doc_chat(email, file_id, question, deep=deep, history=history[-8:])
+    # learn-student loop: structured signal capture (fail-soft)
+    try:
+        from app.learning.events import record_interaction
+        await record_interaction(email, "doc_chat", question,
+                                 (result or {}).get("answer") or "")
+    except Exception:
+        pass
+    return result
 
 
 @router.get("/lms/file/{file_id}/insights")
