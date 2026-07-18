@@ -258,12 +258,28 @@ async def telegram_webhook(request: Request):
             "x-telegram-bot-api-secret-token") != secret:
         raise HTTPException(403, "bad secret")
     update = await request.json()
-    # Never let processing time make Telegram retry: handle async.
-    asyncio.get_running_loop().create_task(_handle(update))
+    # Never let processing time make Telegram retry: handle async. Tasks
+    # MUST be strongly referenced or the event loop may GC them mid-flight
+    # (this silently ate the first real message).
+    task = asyncio.get_running_loop().create_task(_handle(update))
+    _TASKS.add(task)
+    task.add_done_callback(_task_done)
     return {"ok": True}
 
 
+_TASKS: set = set()
+
+
+def _task_done(task) -> None:
+    _TASKS.discard(task)
+    exc = task.exception() if not task.cancelled() else None
+    if exc:
+        logger.error("[tg] update task failed: %r", exc)
+
+
 async def _handle(update: dict):
+    kind = "callback" if "callback_query" in update else "message"
+    logger.info("[tg] handling %s update %s", kind, update.get("update_id"))
     try:
         if "callback_query" in update:
             await _handle_callback(update["callback_query"])
