@@ -106,6 +106,17 @@ async def mint_link_code(student_email: str) -> str:
     return code
 
 
+@router.post("/telegram/link-code")
+async def telegram_link_code(request: Request):
+    """Web-app button: mint a code and hand back the one-tap deep link."""
+    email = request.session.get("student_email")
+    if not email:
+        raise HTTPException(401, "Sign in first.")
+    code = await mint_link_code(email)
+    return {"code": code,
+            "deep_link": f"https://t.me/{BOT_USERNAME}?start=link_{code}"}
+
+
 # ── product flows ──────────────────────────────────────────────────────
 
 def _menu(linked: bool) -> dict:
@@ -345,6 +356,18 @@ async def _handle_message(msg: dict):
     email = await _linked_email(user_id)
 
     if text.startswith("/start"):
+        # deep-link payload from the web app's Connect Telegram button:
+        # t.me/<bot>?start=link_<CODE> arrives as "/start link_<CODE>"
+        payload = text.split(maxsplit=1)[1].strip() if " " in text else ""
+        if payload.startswith("link_") and not email:
+            linked = await _try_link(user_id, payload[5:])
+            if linked:
+                await _tg("sendMessage", chat_id=chat_id,
+                          text="Linked ✅ This is your private study space "
+                               "now — your courses, readings, quizzes, and "
+                               "coach, just for you.",
+                          reply_markup=_menu(True))
+                return
         if email:
             await _tg("sendMessage", chat_id=chat_id,
                       text="Welcome back 👋 What shall we work on?",
@@ -384,6 +407,15 @@ async def _handle_message(msg: dict):
 
     await _typing(chat_id)
     if email:
+        # frame the question with the chat's active course context, if any
+        try:
+            sess = await get_db()["channel_sessions"].find_one(
+                {"platform": "telegram", "platform_user_id": str(user_id)})
+            title = (sess or {}).get("active_course_title")
+            if title:
+                text = f"[Regarding my course {title}] {text}"
+        except Exception:
+            pass
         reply = await _coach(email, text)
         await _tg("sendMessage", chat_id=chat_id, text=reply,
                   reply_markup={"inline_keyboard":
@@ -425,6 +457,17 @@ async def _handle_callback(cq: dict):
                   reply_markup={"inline_keyboard": rows})
     elif data.startswith("course:"):
         cid = data.split(":", 1)[1]
+        # entering a course = this chat's active context ("room" feel):
+        # subsequent questions are framed against this course
+        try:
+            title = dict(_courses(email)).get(cid, "")
+            await get_db()["channel_sessions"].update_one(
+                {"platform": "telegram", "platform_user_id": str(user_id)},
+                {"$set": {"active_course": cid, "active_course_title": title,
+                          "updated": datetime.now(timezone.utc).isoformat()}},
+                upsert=True)
+        except Exception:
+            pass
         readings = _readings(email, cid)
         if not readings:
             await _tg("sendMessage", chat_id=chat_id,
