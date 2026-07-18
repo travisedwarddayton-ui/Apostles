@@ -29,8 +29,14 @@ logger = logging.getLogger(__name__)
 
 _redis: aioredis.Redis | None = None
 
-_ATTEMPTS = "portal_login:attempts:{ip}"
-_BLOCK = "portal_login:block:{ip}"
+_ATTEMPTS = "portal_login:attempts:{key}"
+_BLOCK = "portal_login:block:{key}"
+
+# A campus NAT puts a whole school behind one IP, and launch looks exactly
+# like "many students try at once, a few typo their passwords". So the tight
+# limit counts per (ip, account) — credential stuffing on one account — and a
+# looser pure-IP ceiling backstops many-account probing from one host.
+_IP_BACKSTOP_MULTIPLIER = 5
 
 
 def _client() -> aioredis.Redis:
@@ -51,52 +57,61 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-async def enforce_portal_login_limit(request: Request) -> str:
-    """Raise 429 if this IP is currently blocked or has just exceeded the attempt
-    limit; otherwise count this attempt and return the resolved client IP (pass
-    it to clear_portal_login_limit on a successful credential check).
+async def enforce_portal_login_limit(request: Request, username: str = "") -> str:
+    """Raise 429 if this client is currently blocked or has just exceeded the
+    attempt limit; otherwise count this attempt and return an opaque limiter
+    token (pass it to clear_portal_login_limit on a successful credential
+    check).
 
     Fails OPEN on any Redis error."""
     ip = client_ip(request)
-    bkey = _BLOCK.format(ip=ip)
-    akey = _ATTEMPTS.format(ip=ip)
+    user = (username or "").strip().lower()
+    pair = f"{ip}|{user}"
     r = _client()
     try:
-        block_ttl = await r.ttl(bkey)
-        if block_ttl and block_ttl > 0:
-            raise HTTPException(
-                429,
-                "Too many sign-in attempts. Please try again later.",
-                headers={"Retry-After": str(block_ttl)},
-            )
+        for key in (pair, ip):
+            ttl = await r.ttl(_BLOCK.format(key=key))
+            if ttl and ttl > 0:
+                raise HTTPException(
+                    429,
+                    "Too many sign-in attempts. Please try again later.",
+                    headers={"Retry-After": str(ttl)},
+                )
 
-        attempts = await r.incr(akey)
-        if attempts == 1:
-            await r.expire(akey, settings.portal_login_window_seconds)
-
-        if attempts > settings.portal_login_max_attempts:
-            await r.set(bkey, "1", ex=settings.portal_login_block_seconds)
-            await r.delete(akey)
-            logger.warning(
-                "[rate_limit] portal login blocked ip=%s for %ss (>%s attempts)",
-                ip, settings.portal_login_block_seconds,
-                settings.portal_login_max_attempts,
-            )
-            raise HTTPException(
-                429,
-                "Too many sign-in attempts. Please try again later.",
-                headers={"Retry-After": str(settings.portal_login_block_seconds)},
-            )
+        limits = ((pair, settings.portal_login_max_attempts),
+                  (ip, settings.portal_login_max_attempts * _IP_BACKSTOP_MULTIPLIER))
+        for key, limit in limits:
+            akey = _ATTEMPTS.format(key=key)
+            attempts = await r.incr(akey)
+            if attempts == 1:
+                await r.expire(akey, settings.portal_login_window_seconds)
+            if attempts > limit:
+                await r.set(_BLOCK.format(key=key), "1",
+                            ex=settings.portal_login_block_seconds)
+                await r.delete(akey)
+                logger.warning(
+                    "[rate_limit] portal login blocked key=%s for %ss (>%s attempts)",
+                    key, settings.portal_login_block_seconds, limit,
+                )
+                raise HTTPException(
+                    429,
+                    "Too many sign-in attempts. Please try again later.",
+                    headers={"Retry-After": str(settings.portal_login_block_seconds)},
+                )
     except HTTPException:
         raise
     except Exception as e:  # Redis down / network — never take the login flow down
         logger.warning("[rate_limit] fail-open (redis error): %s", e)
-    return ip
+    return pair
 
 
-async def clear_portal_login_limit(ip: str) -> None:
-    """Reset the attempt counter after a successful credential check."""
+async def clear_portal_login_limit(token: str) -> None:
+    """Reset the attempt counters after a successful credential check.
+    ``token`` is the value enforce_portal_login_limit returned ("ip|user")."""
     try:
-        await _client().delete(_ATTEMPTS.format(ip=ip))
+        r = _client()
+        await r.delete(_ATTEMPTS.format(key=token))
+        ip = token.split("|", 1)[0]
+        await r.delete(_ATTEMPTS.format(key=ip))
     except Exception:
         pass

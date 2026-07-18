@@ -64,9 +64,10 @@ class PortalSmsCodeRequest(BaseModel):
 @router.post("/portal/login")
 async def portal_login(request: Request, body: PortalLoginRequest, background_tasks: BackgroundTasks):
     """Log into a university portal via headless browser, capture cookies."""
-    # Brute-force / probe guard: block an IP that exceeds the attempt limit.
+    # Brute-force / probe guard: tight per-(IP, account) limit with a loose
+    # per-IP backstop, so a campus NAT never locks a whole school out.
     # Counts this attempt; cleared below once credentials are accepted.
-    _rl_ip = await enforce_portal_login_limit(request)
+    _rl_ip = await enforce_portal_login_limit(request, body.username)
     # Resolve the school code → full portal host server-side, then work off the
     # resolved values (all downstream references read body.*).
     body.university_domain, body.portal_url = _resolve_portal(body)
