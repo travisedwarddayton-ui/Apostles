@@ -118,10 +118,60 @@ async def models(request: Request):
                       "owned_by": "apostles"}]}
 
 
+async def _throttle() -> None:
+    """Global throughput guard: a public bot must not be an unmetered pipe
+    into the one GPU. Per-sender limits arrive with linked-mode identity;
+    until then cap total channel requests per minute (fail-open on Redis
+    errors — the limiter must never take the channel down)."""
+    try:
+        import redis.asyncio as aioredis
+        import time as _t
+        r = aioredis.from_url(settings.redis_url, decode_responses=True)
+        key = f"channel_llm:rpm:{int(_t.time() // 60)}"
+        n = await r.incr(key)
+        if n == 1:
+            await r.expire(key, 120)
+        if n > int(getattr(settings, "channel_rpm_limit", 0) or 30):
+            raise HTTPException(429, "The concierge is busy right now. "
+                                     "Please try again in a minute.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("[channel] throttle fail-open: %s", e)
+
+
+async def _mint_lead(convo: list[dict], last_user: str,
+                     schools: list[dict], reply: str) -> None:
+    """Every prospect conversation is pipeline: upsert a lead keyed by the
+    conversation's first user message (stable per Hermes thread until
+    platform sender identity arrives with linked mode). Fail-soft."""
+    try:
+        import hashlib
+        first_user = next((m.get("content") or "" for m in convo
+                           if m.get("role") == "user"), last_user)
+        key = hashlib.sha1((first_user or "")[:400].encode()).hexdigest()[:16]
+        from app.mongo_driver import get_mongo_client
+        now = datetime.now(timezone.utc).isoformat()
+        await get_mongo_client()["apostles_crm"]["channel_leads"].update_one(
+            {"_id": key},
+            {"$setOnInsert": {"first_seen": now, "source": "channel"},
+             "$set": {"last_seen": now},
+             "$inc": {"messages": 1},
+             "$addToSet": {
+                 "schools": {"$each": [s["name"] for s in schools]},
+                 "questions": (last_user or "")[:300],
+                 "links_handed": {"$each": [s["url"] for s in schools]},
+             }},
+            upsert=True)
+    except Exception as e:
+        logger.warning("[channel] lead mint failed: %s", e)
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request: Request):
     if not _authed(request):
         raise HTTPException(401, "unauthorized")
+    await _throttle()
     body = await request.json()
     messages = body.get("messages") or []
     stream = bool(body.get("stream"))
@@ -194,6 +244,7 @@ async def chat_completions(request: Request):
         })
     except Exception:
         pass
+    await _mint_lead(convo, last_user, schools, reply)
 
     rid = f"chatcmpl-{uuid.uuid4().hex[:24]}"
     created = int(time.time())
