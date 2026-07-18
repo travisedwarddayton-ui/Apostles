@@ -103,6 +103,16 @@ async def sitemap():
     return Response(body, media_type="application/xml")
 
 
+# IndexNow domain-ownership key (not a secret — proving ownership IS serving
+# it on the domain). Search engines fetch this before honoring submissions.
+INDEXNOW_KEY = "b7e4a1c9f2d84e6a9c31d5f7a8b2c4e6"
+
+
+@router.get(f"/{INDEXNOW_KEY}.txt")
+async def indexnow_key():
+    return PlainTextResponse(INDEXNOW_KEY + "\n")
+
+
 @router.get("/robots.txt")
 async def robots():
     return PlainTextResponse(
