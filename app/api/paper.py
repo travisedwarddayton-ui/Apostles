@@ -541,6 +541,13 @@ async def ask_coach(aid: str, request: Request):
     answer, cite_report = apply_citation_gate(answer, passages)
     concepts = [c for c in concepts if c in answer]
 
+    # learn-student loop: structured signal capture (fail-soft)
+    try:
+        from app.learning.events import record_interaction
+        await record_interaction(email, "paper_ask", q, answer)
+    except Exception:
+        pass
+
     return {"answer": answer, "concepts": concepts,
             "grounding": {**coverage, "citations": cite_report}}
 
