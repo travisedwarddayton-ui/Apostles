@@ -26,7 +26,26 @@ logger = logging.getLogger(__name__)
 NOTIFY_TO = os.environ.get("NOTIFY_TO", "travis.dayton@realtimedata.ai")
 
 
+def _send_telegram_sync(subject: str, body: str) -> bool:
+    """Operator alert via the Apostles bot — instant, no SMTP needed."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat = os.environ.get("NOTIFY_TELEGRAM_CHAT", "8271400715")
+    if not token:
+        return False
+    try:
+        import httpx
+        httpx.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                   json={"chat_id": chat, "text": f"{subject}\n{body}"[:4000]},
+                   timeout=15)
+        return True
+    except Exception as e:
+        logger.warning("[notify] telegram send failed: %s", e)
+        return False
+
+
 def _send_sync(subject: str, body: str) -> None:
+    if _send_telegram_sync(subject, body):
+        return
     host = os.environ.get("NOTIFY_SMTP_HOST", "")
     user = os.environ.get("NOTIFY_SMTP_USER", "")
     pwd = os.environ.get("NOTIFY_SMTP_PASS", "")
@@ -59,3 +78,18 @@ async def notify_login(student_email: str, domain: str, *, via: str = "portal") 
         await asyncio.to_thread(_send_sync, subject, body)
     except Exception as e:
         logger.warning("[notify] login notification failed (login unaffected): %s", e)
+
+
+async def notify_login_failure(username: str, domain: str, detail: str) -> None:
+    """Background task on a FAILED portal login — a broken first trial must
+    be loud. Never raises; never includes the password."""
+    try:
+        when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        subject = "⚠️ Apostles login FAILED"
+        body = (f"  who:    {username}@{domain}\n"
+                f"  detail: {detail[:200]}\n"
+                f"  when:   {when}\n"
+                f"If this is a new school, check the login graph handles it.")
+        await asyncio.to_thread(_send_sync, subject, body)
+    except Exception as e:
+        logger.warning("[notify] failure notification failed: %s", e)

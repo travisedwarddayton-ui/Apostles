@@ -108,6 +108,13 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
                            resp.status_code, resp.json().get("error"))
         except Exception:
             logger.warning("[portal_login] upstream %s (unparseable body)", resp.status_code)
+        try:
+            from app.notify import notify_login_failure
+            background_tasks.add_task(notify_login_failure, body.username,
+                                      body.university_domain,
+                                      f"upstream {resp.status_code}")
+        except Exception:
+            pass
         raise HTTPException(resp.status_code, "Could not sign in. Check your credentials and try again.")
 
     login_result = resp.json()
@@ -127,6 +134,13 @@ async def portal_login(request: Request, body: PortalLoginRequest, background_ta
     if not login_result.get("success"):
         if login_result.get("error"):
             logger.warning("[portal_login] failure: %s", login_result["error"])
+        try:
+            from app.notify import notify_login_failure
+            background_tasks.add_task(notify_login_failure, body.username,
+                                      body.university_domain,
+                                      str(login_result.get("error") or "credentials rejected"))
+        except Exception:
+            pass
         raise HTTPException(401, "Could not sign in. Check your credentials and try again.")
 
     # Successful credential check — reset this IP's attempt counter.
