@@ -14,6 +14,10 @@ services:
     depends_on:
       mongodb:
         condition: service_started
+    volumes:
+      # Apostles tenant of the shared Deathstar-Lakehouse (read path — G4).
+      # HARD RULE: one lakehouse, tenant dir only; never a per-app store.
+      - /mnt/projects/Deathstar-Lakehouse/lance/Apostles:/lakehouse
     environment:
       QWEN_URL: http://host.docker.internal:8000/v1
       QWEN_MODEL: qwen3-30b
@@ -21,6 +25,10 @@ services:
       DIO_EMBED_MODEL: voyage-3-large
       DIO_EMBED_DIM: '2048'
       DIO_RERANK_MODEL: rerank-2.5
+      # Lakehouse read-path cutover flag (docs/LAKEHOUSE_MIGRATION.md G4).
+      # Flip to '1' only after G2/G3 embeds verified; rollback = flip back.
+      LAKEHOUSE_RETRIEVAL: ${LAKEHOUSE_RETRIEVAL:-0}
+      LAKEHOUSE_DIR: /lakehouse
       # X-Student-Email impersonation gate (agents → web); unset = header path off
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
   worker:
@@ -29,9 +37,13 @@ services:
     depends_on:
       mongodb:
         condition: service_started
+    volumes:
+      - /mnt/projects/Deathstar-Lakehouse/lance/Apostles:/lakehouse
     environment:
       QWEN_URL: http://host.docker.internal:8000/v1
       QWEN_MODEL: qwen3-30b
+      LAKEHOUSE_RETRIEVAL: ${LAKEHOUSE_RETRIEVAL:-0}
+      LAKEHOUSE_DIR: /lakehouse
   agents:
     ports: !override
       - "3110:3100"

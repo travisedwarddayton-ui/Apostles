@@ -293,6 +293,26 @@ def _fulltext_search(query: str, k: int, graph_name: str | None,
     return out
 
 
+def _lakehouse_canon(query: str, k: int, graph_name: str | None,
+                     category: str | None) -> list[dict] | None:
+    """G4: canon reads from the lakehouse when flagged on and the confession's
+    table exists. Returns None (-> legacy FalkorDB path) when the flag is off,
+    a category filter is requested (legacy handles those until the category
+    predicate lands), or the table isn't provisioned. Sync + lexical-only; the
+    async semantic variant is wired in semantic_search."""
+    from app.config import settings
+    if not getattr(settings, "lakehouse_retrieval", False) or category:
+        return None
+    try:
+        from app.lakehouse.retrieval import canon_available, canon_search_sync
+        if not canon_available(graph_name):
+            return None
+        return canon_search_sync(query, k, graph_name)
+    except Exception as e:
+        logger.warning("[patristic] lakehouse canon failed, falkor fallback: %s", e)
+        return None
+
+
 def keyword_search(query: str, k: int = 6, graph_name: str | None = None,
                    category: str | None = None) -> list[dict]:
     """Keyword retrieval over the corpus. Returns passages tagged with the
@@ -301,6 +321,9 @@ def keyword_search(query: str, k: int = 6, graph_name: str | None = None,
 
     ``graph_name`` selects which same-shape corpus to search (default: Eastern
     patristic_data; e.g. ``western_data`` for the Summa)."""
+    rows = _lakehouse_canon(query, k, graph_name, category)
+    if rows is not None:
+        return rows
     ft = _fulltext_search(query, k, graph_name, category)
     if ft is not None:
         return ft
@@ -347,6 +370,14 @@ async def semantic_search(query: str, k: int = 6, graph_name: str | None = None,
 
     ``graph_name`` selects which same-shape corpus to search (default: Eastern
     patristic_data; e.g. ``western_data`` for the Summa)."""
+    from app.config import settings as _settings
+    if getattr(_settings, "lakehouse_retrieval", False) and not category:
+        try:
+            from app.lakehouse.retrieval import canon_available, canon_search
+            if canon_available(graph_name):
+                return await canon_search(query, k, graph_name)
+        except Exception as e:
+            logger.warning("[patristic] lakehouse semantic failed, falkor fallback: %s", e)
     from app.populi.embed_materials import embed_texts, embedder_ready
     if not await embedder_ready():
         return keyword_search(query, k, graph_name, category=category)

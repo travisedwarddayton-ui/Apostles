@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     falkor_port: int = 6379
     falkor_password: str = ''
     falkor_db_prefix: str = 'student_'
+
+    # Lakehouse read path (docs/LAKEHOUSE_MIGRATION.md G4): when True, chunk
+    # retrieval (student/corpus/canon) reads LanceDB tables in the shared
+    # Deathstar-Lakehouse instead of FalkorDB. Flag flip is the cutover AND the
+    # rollback. Falkor remains the structure-graph store either way (Phase 2).
+    lakehouse_retrieval: bool = False
+    lakehouse_dir: str = '/lakehouse'
     # Shared, deduplicated reading-material corpora — one graph per institution
     # (corpus_<institution_id>). See docs/engineering/institution_level_data_model.md.
     falkor_corpus_prefix: str = 'corpus_'

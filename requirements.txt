@@ -76,3 +76,8 @@ pygtrie==2.5.0
 # YouTube reading-material transcripts (app/populi/video_transcript.py)
 yt-dlp==2026.6.9
 faster-whisper==1.2.1
+
+# Lakehouse (Deathstar-Lakehouse tenant: lance/Apostles) — docs/LAKEHOUSE_MIGRATION.md
+lancedb==0.34.0
+pylance==8.0.0
+duckdb==1.5.4

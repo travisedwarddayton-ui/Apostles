@@ -249,6 +249,29 @@ async def retrieve(
     Scope precedence when several are passed: assignment > resource >
     concept > course > all. Returns ([], 'none') rather than raising —
     every caller has a no-context branch already."""
+    from app.config import settings
+    if getattr(settings, "lakehouse_retrieval", False):
+        # G4 lakehouse read path (docs/LAKEHOUSE_MIGRATION.md). The student key
+        # is the per-student graph's name suffix — same sanitisation as the
+        # Lance student_chunks stamp. Any failure or empty result falls back to
+        # the FalkorDB path below during the transition window.
+        try:
+            from app.lakehouse.retrieval import student_retrieve
+            key = getattr(graph, "name", "") or ""
+            key = key.removeprefix("student_")
+            if key:
+                rows, mode = await student_retrieve(
+                    key, query_text=query_text, k=k,
+                    course_lms_id=course_lms_id,
+                    assignment_lms_id=assignment_lms_id,
+                    resource_id=resource_id,
+                    concept_name_key=concept_name_key,
+                    student_email=student_email)
+                if rows:
+                    return rows, mode
+        except Exception as e:
+            logger.warning("lakehouse retrieve failed, falkor fallback: %s", e)
+
     scope, params = _pick_scope(course_lms_id, assignment_lms_id,
                                 resource_id, concept_name_key, student_email)
 
