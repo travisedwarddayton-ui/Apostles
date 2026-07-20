@@ -19,10 +19,22 @@ def get_db():
 
 
 def open_table(name: str):
-    """Cached table handle; raises if the table does not exist (fail closed —
-    a missing canon table means the confession is not provisioned)."""
+    """Cached table handle, refreshed to the latest committed version on every
+    access. Raises if the table does not exist (fail closed — a missing canon
+    table means the confession is not provisioned).
+
+    The refresh is REQUIRED for correctness: Lance readers see the snapshot the
+    handle was opened at (MVCC), so a long-lived process (the web container)
+    would never see the worker's live G5 writes without it. ``checkout_latest``
+    is a cheap manifest read; a stale/invalid handle is reopened."""
     with _lock:
-        if name not in _tables:
+        tbl = _tables.get(name)
+        if tbl is None:
+            _tables[name] = get_db().open_table(name)
+            return _tables[name]
+        try:
+            tbl.checkout_latest()
+        except Exception:
             _tables[name] = get_db().open_table(name)
         return _tables[name]
 

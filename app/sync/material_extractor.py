@@ -489,6 +489,22 @@ def _write_concepts(*, course_lms_id: str, material_id: str,
             WITH g, count(DISTINCT c2) AS cc
             SET g.course_count = cc
             """, {"email": student_email, "course_lms_id": course_lms_id, "material_id": material_id, "name": name, "description": c.get("description") or "", "now": datetime.now(timezone.utc).isoformat()})
+    # G5 dual-write: mirror this material's MENTIONS into the Lance
+    # student_mentions table so the concept-scoped read path (the assignment↔
+    # concept bridge in retrieval.py) resolves from Lance too. Replace-by-resource,
+    # non-fatal during the transition.
+    try:
+        from app.config import settings as _lh_settings
+        if getattr(_lh_settings, "lakehouse_retrieval", False):
+            from app.lakehouse.writer import replace_resource_mentions
+            from app.neo4j_driver import _sanitise_id
+            _ments = [{"concept_name_key": (c.get("name") or "").strip().lower(),
+                       "concept_student_email": student_email,
+                       "source_type": material_kind or "LMSResource"}
+                      for c in concepts if (c.get("name") or "").strip()]
+            replace_resource_mentions(_sanitise_id(student_email), material_id, _ments)
+    except Exception as e:
+        logger.warning("[concepts] lakehouse mentions dual-write failed (%s): %s", material_id, e)
 
 
 def _mark_failed(material_id: str, reason: str, *, student_email: str,

@@ -597,6 +597,27 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
             """,
             {"email": email, "fid": fid, "chunks": payload, "dim": EMBED_DIM, "model": EMBED_MODEL},
         )
+        # G5 dual-write: mirror the chunks into the Lance student_chunks table so
+        # the lakehouse read path sees freshly-synced material (the read/write
+        # split otherwise strands new syncs — see docs/LAKEHOUSE_MIGRATION.md G5).
+        # Gated on the read cutover; FalkorDB above stays the rollback source
+        # until the soak gate. Non-fatal: a lakehouse hiccup never fails a sync.
+        from app.config import settings as _lh_settings
+        if getattr(_lh_settings, "lakehouse_retrieval", False):
+            try:
+                from app.lakehouse.writer import replace_resource_chunks
+                from app.neo4j_driver import _sanitise_id
+                _student_key = _sanitise_id(email)
+                _inst_id = (inst or "").replace(":", "_").replace(".", "_")
+                _lance_rows = [{"chunk_id": p["cid"], "chunk_idx": p["idx"],
+                                "text": p["text"], "vec": p["vec"],
+                                "source_type": "LMSResource", "source_lms_id": str(fid),
+                                "source_title": name or "",
+                                "course_lms_id": str(course_id or "")}
+                               for p in payload]
+                replace_resource_chunks(_student_key, _inst_id, str(fid), _lance_rows)
+            except Exception as e:  # dual-write is best-effort during transition
+                logger.warning("[populi embed] lakehouse dual-write failed (%s): %s", fid, e)
         graph.query(
             anchor +
             "SET r.embed_status='done', r.chunk_count=$n, r.embed_dim=$dim, "
@@ -625,6 +646,16 @@ async def embed_materials(email: str, offering_id: Optional[str] = None,
             embedded += 1
         logger.info("[populi embed] %s → %d chunks @ %dd (%s)",
                     name, len(chunks), EMBED_DIM, embed_source)
+    # G5: once per sync, re-own the Lance tables we just wrote to the host uid so
+    # host tooling (DuckDB UI, backups) can read them (Lance writes 0600; the
+    # container is root). Cheap, non-fatal, and a no-op if not root.
+    from app.config import settings as _fin_settings
+    if getattr(_fin_settings, "lakehouse_retrieval", False) and (embedded + copied) > 0:
+        try:
+            from app.lakehouse.writer import finalize_ownership
+            finalize_ownership()
+        except Exception as e:
+            logger.warning("[populi embed] lakehouse finalize_ownership failed: %s", e)
     if not ready and (embedded + copied + skipped) == 0 and failed > 0:
         return {"status": "embedder_down", "embedded": 0, "copied": 0,
                 "detail": f"local embedder not resident ({EMBED_MODELS_URL}) "

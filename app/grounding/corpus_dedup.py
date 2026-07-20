@@ -126,6 +126,20 @@ def publish_material(institution_id: str, content_hash: str, *,
         {"h": content_hash, "title": title or "", "kind": kind or "file",
          "inst": institution_id, "now": now, "n": len(chunks),
          "dim": dim, "model": model, "chunks": chunks})
+    # G5 dual-write: mirror the institution corpus into the Lance corpus_chunks
+    # table (shared, deduped by content_hash). Non-fatal during the transition.
+    try:
+        from app.config import settings as _lh_settings
+        if getattr(_lh_settings, "lakehouse_retrieval", False):
+            from app.lakehouse.writer import write_corpus_chunks
+            _inst_id = (institution_id or "").replace(":", "_").replace(".", "_")
+            _rows = [{"chunk_id": f"{content_hash}:{ch['idx']}",
+                      "material_title": title or "", "text": ch.get("text", ""),
+                      "quality": "", "vec": ch.get("vec")}
+                     for ch in chunks]
+            write_corpus_chunks(_inst_id, content_hash, _rows)
+    except Exception as e:
+        logger.warning("[corpus] lakehouse corpus dual-write failed (%s): %s", content_hash, e)
     return True
 
 
