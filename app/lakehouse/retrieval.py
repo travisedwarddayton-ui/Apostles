@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 import httpx
 import numpy as np
 
-from app.lakehouse.config import CANON_DIM, CANON_TABLES, EMBED_MODEL, EMBED_URL, QUERY_INSTRUCT
+from app.lakehouse.config import (CANON_AUTHORITY_CATS, CANON_DIM, CANON_TABLES,
+                                  EMBED_MODEL, EMBED_URL, QUERY_INSTRUCT)
 from app.lakehouse.store import open_table, table_exists
 
 logger = logging.getLogger(__name__)
@@ -120,9 +121,68 @@ def _lex_scan(table_name: str, query: str, pred: str, k: int) -> list:
 
 
 # ── canon (patristics/schema.py shape) ──────────────────────────────────────
-def canon_available(graph_name: str | None = None) -> bool:
-    key = GRAPH_TO_CONFESSION.get(graph_name or "patristic_data")
-    return key is not None and table_exists(CANON_TABLES[key])
+def _canon_tables(graph_name: str | None = None,
+                  graph_names: list | None = None) -> list[str]:
+    """The canon tables a source names, in order, deduped, existing ones only.
+
+    A source may span more than one table: the confessional lens is a
+    ``tradition`` value, and the same tradition's voices can live in several
+    physical corpora (Catholic = the Fathers in ``canon_patristic`` PLUS the
+    Summa in ``canon_western``). Entitlement stays physical — a table absent
+    from this list is never opened."""
+    names = ([graph_name] if graph_name else []) + list(graph_names or [])
+    if not names:
+        names = ["patristic_data"]
+    out: list[str] = []
+    for n in names:
+        key = GRAPH_TO_CONFESSION.get(n)
+        if key is None:
+            continue
+        t = CANON_TABLES[key]
+        if t not in out and table_exists(t):
+            out.append(t)
+    return out
+
+
+def _canon_pred(category: str | None = None, traditions: list | None = None) -> str:
+    """The row predicate behind a Coach checkbox.
+
+    Two independent dials, both stamped on every canon row:
+      * ``traditions`` — WHOSE voice (the confessional lens). Absent → any.
+      * ``category``  — WHICH shelf. Absent → the AUTHORITY shelves only, so a
+        tradition lens can never answer in the voice of modern scholarship or of
+        the sources the Fathers argued against. This mirrors ``_cat_where`` in
+        patristics/schema.py; the two paths must agree or the same checkbox means
+        different things depending on which store is serving."""
+    parts = []
+    if traditions:
+        parts.append(f"tradition IN {_in(traditions)}")
+    if category:
+        parts.append(f"category = {_sq(category)}")
+    else:
+        parts.append(f"(category IS NULL OR category IN {_in(CANON_AUTHORITY_CATS)})")
+    return " AND ".join(parts)
+
+
+def canon_available(graph_name: str | None = None,
+                    graph_names: list | None = None) -> bool:
+    return bool(_canon_tables(graph_name, graph_names))
+
+
+def canon_count(graph_name: str | None = None, graph_names: list | None = None,
+                category: str | None = None, traditions: list | None = None) -> int:
+    """Rows actually behind a source's predicate. This is the readiness probe for
+    the lakehouse path: a checkbox is offered only when there is something for it
+    to retrieve, so a box can never be tickable and empty. Fail-closed — a probe
+    that raises counts as zero."""
+    pred = _canon_pred(category, traditions)
+    total = 0
+    for name in _canon_tables(graph_name, graph_names):
+        try:
+            total += int(open_table(name).count_rows(pred))
+        except Exception as e:
+            logger.warning("lakehouse canon_count(%s) failed: %s", name, e)
+    return total
 
 
 def _canon_rows(hits: list) -> list[dict]:
@@ -137,25 +197,37 @@ def _canon_rows(hits: list) -> list[dict]:
     return out
 
 
-def canon_search_sync(query: str, k: int = 6, graph_name: str | None = None) -> list[dict]:
+def canon_search_sync(query: str, k: int = 6, graph_name: str | None = None,
+                      category: str | None = None, traditions: list | None = None,
+                      graph_names: list | None = None) -> list[dict]:
     """Lexical-only canon search for sync callers (keyword_search)."""
-    if not canon_available(graph_name):
-        return []
-    key = GRAPH_TO_CONFESSION[graph_name or "patristic_data"]
-    hits, _ = _search(CANON_TABLES[key], query, None, "", k)
-    return _canon_rows(hits)[:k]
-
-async def canon_search(query: str, k: int = 6, graph_name: str | None = None,
-                       confessions: list | None = None) -> list[dict]:
-    keys = confessions or [GRAPH_TO_CONFESSION.get(graph_name or "patristic_data")]
-    tables = [CANON_TABLES[c] for c in keys if c in CANON_TABLES]
-    tables = [t for t in tables if table_exists(t)]
+    tables = _canon_tables(graph_name, graph_names)
     if not tables:
         return []
+    pred = _canon_pred(category, traditions)
+    out = []
+    for name in tables:
+        hits, _ = _search(name, query, None, pred, k)
+        out.extend(_canon_rows(hits))
+    out.sort(key=lambda r: r["score"], reverse=True)
+    return out[:k]
+
+async def canon_search(query: str, k: int = 6, graph_name: str | None = None,
+                       confessions: list | None = None,
+                       category: str | None = None, traditions: list | None = None,
+                       graph_names: list | None = None) -> list[dict]:
+    if confessions:
+        tables = [CANON_TABLES[c] for c in confessions if c in CANON_TABLES]
+        tables = [t for t in tables if table_exists(t)]
+    else:
+        tables = _canon_tables(graph_name, graph_names)
+    if not tables:
+        return []
+    pred = _canon_pred(category, traditions)
     vec = await _query_vec(query)
     out = []
     for name in tables:
-        hits, _mode = _search(name, query, vec, "", k)
+        hits, _mode = _search(name, query, vec, pred, k)
         out.extend(_canon_rows(hits))
     out.sort(key=lambda r: r["score"], reverse=True)
     return out[:k]

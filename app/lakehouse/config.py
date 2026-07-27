@@ -25,3 +25,11 @@ CANON_TABLES = {
     "reformed": "canon_reformed",
     "lutheran": "canon_lutheran",
 }
+
+# Shelf categories a confessional lens may speak WITH (the tradition's own voice).
+# Everything else (judaica / islamica / gnostica / philosophy_classics /
+# modern_scholarship) is context: it may inform an answer as labeled background,
+# never as a tradition's authority. Single source of truth for both retrieval
+# paths — app/patristics/schema.py imports it so the FalkorDB fallback and the
+# lakehouse predicate cannot drift apart.
+CANON_AUTHORITY_CATS = ["patristic", "liturgical", "scripture_adjacent"]

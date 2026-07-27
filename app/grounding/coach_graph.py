@@ -115,7 +115,8 @@ async def _resolve_active(email: str) -> tuple[list[dict], list[dict]]:
             trad_ids.append(s.tradition)
     traditions = [{"id": t, "label": tradition_label(t)} for t in order_traditions(trad_ids)]
     sources = [{"key": s.key, "label": s.label, "kind": s.kind,
-                "graph_name": s.graph_name, "tradition": s.tradition,
+                "graph_name": s.graph_name, "graph_names": list(s.graph_names),
+                "tradition": s.tradition, "traditions": list(s.traditions),
                 "role": s.role, "category": s.category} for s in active]
     return sources, traditions
 
@@ -330,23 +331,35 @@ async def retrieve(state: CoachState) -> dict:
             try:
                 passages = await semantic_search(question, k=CORPUS_K,
                                                  graph_name=s["graph_name"],
-                                                 category=s.get("category"))
+                                                 graph_names=s.get("graph_names"),
+                                                 category=s.get("category"),
+                                                 traditions=s.get("traditions"))
             except Exception as e:  # additive + fail-open — a corpus outage never blocks
                 logger.warning("[coach] corpus %s retrieval failed: %s", s["key"], e)
                 passages = []
             if not passages:
                 continue
-            tlabel = tradition_label(s.get("tradition"))
+            # An authority source without a tradition is a SHELF (Scripture,
+            # liturgy): label it by its own name — calling it "Your course
+            # materials" (the tradition_label(None) default) would mis-attribute
+            # every passage it contributes.
+            tlabel = (tradition_label(s["tradition"]) if s.get("tradition")
+                      else (s.get("label") or s["key"]))
             if s.get("role") == "context":
                 header = (f"[CONTEXT SHELF: {s.get('label') or s['key']}] historical/background "
                           f"material the student deliberately opened — it may INFORM the answer "
                           f"as clearly labeled context, but it carries NO doctrinal authority and "
                           f"is NOT a tradition's voice; never present it as one. Cite with the "
                           f"exact label shown; never invent a source:")
-            else:
-                header = (f"[TRADITION: {s.get('tradition') or s['key']} — {tlabel}] "
+            elif s.get("tradition"):
+                header = (f"[TRADITION: {s['tradition']} — {tlabel}] "
                           f"shared reference passages (cite any you use with the exact label "
                           f"shown; NEVER invent a source, work, or quotation):")
+            else:
+                header = (f"[SOURCE SHELF: {tlabel}] primary texts the student opened. "
+                          f"They carry authority as themselves, but they are NOT any one "
+                          f"tradition's voice — never attribute them to a tradition. Cite "
+                          f"with the exact label shown; never invent a source or quotation:")
             lines = [header]
             for p in passages:
                 label = _cite_label_from_passage(p)

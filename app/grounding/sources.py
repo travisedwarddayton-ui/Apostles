@@ -28,14 +28,32 @@ class Source:
     kind: str                # "coursework" | "corpus"
     description: str = ""     # one line under the checkbox
     graph_name: str | None = None   # corpus graph; None for coursework
+    graph_names: tuple = ()   # ADDITIONAL corpora unioned with graph_name. A lens is
+                              # a tradition, not a database: the same tradition's
+                              # voices can sit in several corpora (Catholic = the
+                              # Latin Fathers in patristic_data PLUS the Summa in
+                              # western_data).
     tradition: str | None = None     # eastern_orthodox | roman_catholic | reformed | ...
+    traditions: tuple = ()    # RETRIEVAL filter on the corpus rows. Distinct from
+                              # ``tradition`` (which is this lens's identity, used for
+                              # labels + comparison sections): one shared corpus holds
+                              # every tradition's authors, so a lens must narrow to its
+                              # own voices or it answers in everyone's name.
     default_on: bool = True   # checked by default (institution can override)
     locked: bool = False      # student cannot untick (e.g. their own coursework)
     ready: bool = True        # corpus ingested & searchable; False → visible but
                               # unselectable ("in preparation") and NEVER active
-    role: str = "authority"   # authority (confessional lens) | context (shelf —
-                              # may inform, never norm; excluded from comparison)
-    category: str | None = None   # Father.category filter inside graph_name
+    role: str = "authority"   # authority (confessional lens or an authority shelf) |
+                              # context (may inform, never norm; excluded from comparison)
+    category: str | None = None   # shelf (Father.category) filter inside the corpora
+
+    def corpora(self) -> list:
+        """Every corpus this source searches, in order, deduped."""
+        out = [self.graph_name] if self.graph_name else []
+        for g in self.graph_names:
+            if g not in out:
+                out.append(g)
+        return out
 
 
 # The catalog. Order = display order. Keys are a persistence contract.
@@ -59,29 +77,90 @@ _REGISTRY: dict[str, Source] = {
             key="patristic_eastern",
             label="Orthodox",
             kind="corpus",
-            description="Eastern Church Fathers — Philokalia, St John Chrysostom, the Greek Fathers.",
+            description="Eastern Church Fathers — Chrysostom, Basil, Gregory of Nyssa, the Philokalia.",
             graph_name="patristic_data",
             tradition="eastern_orthodox",
+            traditions=("eastern_orthodox",),
+            default_on=False,
+        ),
+        Source(
+            key="oriental_orthodox",
+            label="Oriental Orthodox",
+            kind="corpus",
+            description="The Syriac and non-Chalcedonian East — Aphrahat, Narsai, Michael the Syrian.",
+            graph_name="patristic_data",
+            tradition="oriental_orthodox",
+            traditions=("oriental_orthodox", "syriac"),
             default_on=False,
         ),
         Source(
             key="western_scholastic",
             label="Catholic",
             kind="corpus",
-            description="Western Scholastics — Thomas Aquinas, Summa Theologica.",
-            graph_name="western_data",
+            description="The Latin Fathers and Scholastics — Augustine, Ambrose, Jerome, Aquinas.",
+            # The lens is the TRADITION, not one database: Augustine and the Latin
+            # Fathers live in the shared patristic corpus, the Summa in its own.
+            # Before 2026-07-27 this box named western_data alone, so ticking
+            # "Catholic" returned the Summa and nothing else.
+            graph_name="patristic_data",
+            graph_names=("western_data",),
             tradition="roman_catholic",
+            traditions=("roman_catholic",),
             default_on=False,
         ),
         Source(
             key="protestant_reformed",
-            label="Protestant",
+            label="Reformed",
             kind="corpus",
-            description="Reformers & Evangelical divines — corpus in preparation.",
-            graph_name="reformed_data",
+            description="The Reformed tradition — Calvin, Bucer, Rutherford, the Puritan divines.",
+            graph_name="patristic_data",
+            graph_names=("reformed_data",),   # own corpus when one is provisioned
             tradition="reformed",
+            traditions=("reformed",),
             default_on=False,
-            ready=False,
+        ),
+        Source(
+            key="lutheran",
+            label="Lutheran",
+            kind="corpus",
+            description="Luther and the Lutheran confessional writers.",
+            graph_name="patristic_data",
+            graph_names=("lutheran_data",),
+            tradition="lutheran",
+            traditions=("lutheran",),
+            default_on=False,
+        ),
+        Source(
+            key="radical_reformation",
+            label="Radical Reformation",
+            kind="corpus",
+            description="Anabaptist and Quaker voices — Menno Simons, George Whitehead. A small shelf.",
+            graph_name="patristic_data",
+            tradition="radical_reformation",
+            traditions=("mennonite", "quaker"),
+            default_on=False,
+        ),
+        # ── Authority shelves — not a tradition's lens but its own kind of
+        # source. They already ride inside every lens (the authority-category
+        # default); as their own box they get dedicated retrieval, for the
+        # student whose question IS the liturgy or the deuterocanon.
+        Source(
+            key="shelf_scripture",
+            label="Scripture & Deuterocanon",
+            kind="corpus",
+            description="The biblical, deuterocanonical and apocryphal texts themselves.",
+            graph_name="patristic_data",
+            category="scripture_adjacent",
+            default_on=False,
+        ),
+        Source(
+            key="shelf_liturgical",
+            label="Liturgy & Hymnography",
+            kind="corpus",
+            description="Service books and hymns — how the Church prays what it believes.",
+            graph_name="patristic_data",
+            category="liturgical",
+            default_on=False,
         ),
         # ── Context shelves — logical sub-clusters of the shared graph
         # (Father.category filter). They may INFORM an answer as clearly
@@ -99,9 +178,12 @@ _REGISTRY: dict[str, Source] = {
         ),
         Source(
             key="shelf_philosophy",
-            label="Classical philosophy",
+            label="Classical antiquity",
+            # Labelled from what the corpus ACTUALLY holds (Boethius, Tacitus,
+            # Caesar), not the Plato/Aristotle/Stoics the old copy promised and
+            # the shelf could not deliver.
             kind="corpus",
-            description="Plato, Aristotle, the Stoics — the world the Fathers answered.",
+            description="Boethius, Tacitus, the Roman historians — the world the Fathers answered.",
             graph_name="patristic_data",
             category="philosophy_classics",
             role="context",
@@ -145,14 +227,16 @@ _REGISTRY: dict[str, Source] = {
 # Data, not branches: a new corpus tradition is a row here, never an `if`.
 # Order follows the Orthodox-first taxonomy ([[project-apostles-patristic-taxonomy]]).
 TRADITION_ORDER = [
-    "eastern_orthodox", "oriental_orthodox", "roman_catholic", "reformed", "lutheran",
+    "eastern_orthodox", "oriental_orthodox", "roman_catholic", "lutheran",
+    "reformed", "radical_reformation",
 ]
 TRADITION_LABELS = {
     "eastern_orthodox": "Eastern · Orthodox",
     "oriental_orthodox": "Oriental Orthodox",
-    "roman_catholic": "Western · Scholastic",
-    "reformed": "Reformed",
+    "roman_catholic": "Western · Catholic",
     "lutheran": "Lutheran",
+    "reformed": "Reformed",
+    "radical_reformation": "Radical Reformation",
 }
 
 
@@ -208,36 +292,62 @@ def keys_for_confessions(confessions: list[str] | None,
 
 
 _GRAPH_PROBE_TTL = 60.0
-_graph_probe_cache: dict[str, tuple[float, bool]] = {}
+_graph_probe_cache: dict[tuple, tuple[float, bool]] = {}
 
 
-def source_is_ready(s: Source) -> bool:
-    """A corpus source is ready only if its backing graph actually exists in
-    FalkorDB right now — the registry flag alone went stale the moment
-    patristic_data was offloaded from RAM (2026-07-13). Fail-closed: probe
-    errors count as absent, so a source can never ground an answer against a
-    graph that isn't there. Probes are TTL-cached; restoring a corpus shows up
-    within a minute with no restart."""
-    if not s.ready:
-        return False
-    if s.graph_name is None:
-        return True
-    import time
-    hit = _graph_probe_cache.get(s.graph_name)
-    if hit and time.monotonic() - hit[0] < _GRAPH_PROBE_TTL:
-        return hit[1]
+def _probe_ready(s: Source) -> bool:
+    """Is there anything behind this checkbox, in the store that actually serves
+    retrieval? Ask the SAME store the Coach will query, under the SAME predicate:
+    a box is offered only when ticking it can return passages.
+
+    Getting this wrong is not cosmetic. Until 2026-07-27 the probe only ever
+    counted nodes in FalkorDB, so after the canon moved to the lakehouse every
+    corpus box read "in preparation" — including the Orthodox lens at an
+    Orthodox school, whose 237k chunks were retrievable the whole time."""
+    from app.config import settings
+    if getattr(settings, "lakehouse_retrieval", False):
+        try:
+            from app.lakehouse.retrieval import canon_available, canon_count
+            if canon_available(s.graph_name, list(s.graph_names)):
+                return canon_count(s.graph_name, list(s.graph_names),
+                                   category=s.category,
+                                   traditions=list(s.traditions)) > 0
+        except Exception:
+            return False        # fail closed
     try:
         from app.neo4j_driver import falkor_client
         # Content probe, not key EXISTS: the boot-time index ensure recreates
         # an offloaded corpus as an empty shell, which must still read as
         # not-ready. count(n) is matrix-derived (sub-ms at any graph size).
-        res = falkor_client.select_graph(s.graph_name).query(
-            "MATCH (n) RETURN count(n)")
-        exists = bool(res.result_set and res.result_set[0][0])
+        for g in s.corpora():
+            res = falkor_client.select_graph(g).query("MATCH (n) RETURN count(n)")
+            if res.result_set and res.result_set[0][0]:
+                return True
     except Exception:
-        exists = False
-    _graph_probe_cache[s.graph_name] = (time.monotonic(), exists)
-    return exists
+        return False
+    return False
+
+
+def source_is_ready(s: Source) -> bool:
+    """A corpus source is ready only if there is live, retrievable material behind
+    it right now — the registry flag alone went stale the moment patristic_data
+    was offloaded from FalkorDB (2026-07-13) and again when the canon landed in
+    the lakehouse (2026-07-19). Fail-closed: probe errors count as absent, so a
+    source can never ground an answer against a corpus that isn't there. Probes
+    are TTL-cached per (corpora, shelf, lens); provisioning a corpus shows up
+    within a minute with no restart."""
+    if not s.ready:
+        return False
+    if not s.corpora():
+        return True             # coursework — always the student's own graph
+    import time
+    ck = (tuple(s.corpora()), s.category, tuple(s.traditions))
+    hit = _graph_probe_cache.get(ck)
+    if hit and time.monotonic() - hit[0] < _GRAPH_PROBE_TTL:
+        return hit[1]
+    ok = _probe_ready(s)
+    _graph_probe_cache[ck] = (time.monotonic(), ok)
+    return ok
 
 
 def resolve_active(

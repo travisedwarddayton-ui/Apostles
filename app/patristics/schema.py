@@ -204,18 +204,31 @@ async def ingest_chunks(
 # shelf filter fragments (see app.patristics.shelves): a lens searches the
 # authority shelves (plus not-yet-classified authors, so nothing silently
 # vanishes mid-classification); a context shelf searches ONLY its category.
-_AUTH_CATS = ["patristic", "liturgical", "scripture_adjacent"]
+from app.lakehouse.config import CANON_AUTHORITY_CATS as _AUTH_CATS
 
 
-def _cat_where(category: str | None) -> tuple[str, str, dict]:
+def _cat_where(category: str | None,
+               traditions: list | None = None) -> tuple[str, str, dict]:
     """(early_fragment, late_fragment, params). A shelf filters EARLY (its
     small author set shrinks the whole scan); the authority filter runs LATE
     — only on rows that already scored — because an IS-NULL/IN disjunction
-    evaluated across 637k chunks times the query out."""
+    evaluated across 637k chunks times the query out.
+
+    ``traditions`` narrows to one confessional lens's voices inside a shared
+    corpus (the Fathers of every tradition sit in one graph). It filters EARLY
+    for the same reason a shelf does: it is an indexed equality over a small
+    slice of the authors."""
+    early, late, params = "", "", {}
+    if traditions:
+        early += "AND f.tradition IN $ftrad "
+        params["ftrad"] = list(traditions)
     if category:
-        return "AND f.category = $fcat ", "", {"fcat": category}
-    return ("", "AND (f.category IS NULL OR f.category IN $fauth) ",
-            {"fauth": _AUTH_CATS})
+        early += "AND f.category = $fcat "
+        params["fcat"] = category
+    else:
+        late = "AND (f.category IS NULL OR f.category IN $fauth) "
+        params["fauth"] = _AUTH_CATS
+    return early, late, params
 
 
 def _rerank_coverage(terms: list[str], cands: list[dict], k: int) -> list[dict]:
@@ -245,7 +258,8 @@ def _rerank_coverage(terms: list[str], cands: list[dict], k: int) -> list[dict]:
 
 
 def _fulltext_search(query: str, k: int, graph_name: str | None,
-                     category: str | None) -> list[dict] | None:
+                     category: str | None,
+                     traditions: list | None = None) -> list[dict] | None:
     """RediSearch full-text path — milliseconds instead of a 637k-chunk scan.
     Returns None when the FT index is absent/still building (caller falls
     back to the scan) — never an empty result masquerading as an answer."""
@@ -260,7 +274,7 @@ def _fulltext_search(query: str, k: int, graph_name: str | None,
     content_uni, _content_bi = _content_terms(query)
     uniq_terms = content_uni or list(dict.fromkeys(t.lower() for t in terms))
     ftq = "|".join(uniq_terms)
-    _early, _late, _cp = _cat_where(category)
+    _early, _late, _cp = _cat_where(category, traditions)
     # Fetch a WIDE candidate pool: RediSearch ranks an OR query by raw term
     # frequency, so a chunk saturated with a ubiquitous query word ("sacrament")
     # outranks the on-point chunk that also matches the rare discriminating word
@@ -294,44 +308,52 @@ def _fulltext_search(query: str, k: int, graph_name: str | None,
 
 
 def _lakehouse_canon(query: str, k: int, graph_name: str | None,
-                     category: str | None) -> list[dict] | None:
+                     category: str | None, traditions: list | None = None,
+                     graph_names: list | None = None) -> list[dict] | None:
     """G4: canon reads from the lakehouse when flagged on and the confession's
-    table exists. Returns None (-> legacy FalkorDB path) when the flag is off,
-    a category filter is requested (legacy handles those until the category
-    predicate lands), or the table isn't provisioned. Sync + lexical-only; the
-    async semantic variant is wired in semantic_search."""
+    table exists. Returns None (-> legacy FalkorDB path) when the flag is off or
+    the table isn't provisioned. Sync + lexical-only; the async semantic variant
+    is wired in semantic_search.
+
+    Shelf (``category``) and lens (``traditions``) filters ride along as row
+    predicates. They used to bail out to the FalkorDB path instead, which sent
+    every context shelf to a corpus that had been offloaded to the lakehouse —
+    the shelves returned nothing at all (fixed 2026-07-27)."""
     from app.config import settings
-    if not getattr(settings, "lakehouse_retrieval", False) or category:
+    if not getattr(settings, "lakehouse_retrieval", False):
         return None
     try:
         from app.lakehouse.retrieval import canon_available, canon_search_sync
-        if not canon_available(graph_name):
+        if not canon_available(graph_name, graph_names):
             return None
-        return canon_search_sync(query, k, graph_name)
+        return canon_search_sync(query, k, graph_name, category=category,
+                                 traditions=traditions, graph_names=graph_names)
     except Exception as e:
         logger.warning("[patristic] lakehouse canon failed, falkor fallback: %s", e)
         return None
 
 
 def keyword_search(query: str, k: int = 6, graph_name: str | None = None,
-                   category: str | None = None) -> list[dict]:
+                   category: str | None = None, traditions: list | None = None,
+                   graph_names: list | None = None) -> list[dict]:
     """Keyword retrieval over the corpus. Returns passages tagged with the
     Father/Work so a paper cites the source, not 'course material'. Semantic
     KNN drops in later once chunks are embedded (same contract).
 
-    ``graph_name`` selects which same-shape corpus to search (default: Eastern
-    patristic_data; e.g. ``western_data`` for the Summa)."""
-    rows = _lakehouse_canon(query, k, graph_name, category)
+    ``graph_name``/``graph_names`` select which same-shape corpora to search
+    (default: patristic_data; e.g. ``western_data`` for the Summa).
+    ``traditions`` narrows to one lens's voices inside a shared corpus."""
+    rows = _lakehouse_canon(query, k, graph_name, category, traditions, graph_names)
     if rows is not None:
         return rows
-    ft = _fulltext_search(query, k, graph_name, category)
+    ft = _fulltext_search(query, k, graph_name, category, traditions)
     if ft is not None:
         return ft
     from app.homework.paper_grounding import _terms
     uni, bi = _terms(query)
     if not uni:
         return []
-    _early, _late, _cp = _cat_where(category)
+    _early, _late, _cp = _cat_where(category, traditions)
     try:
         res = graph(graph_name).query(
             """
@@ -361,27 +383,32 @@ def keyword_search(query: str, k: int = 6, graph_name: str | None = None,
 
 
 async def semantic_search(query: str, k: int = 6, graph_name: str | None = None,
-                          category: str | None = None) -> list[dict]:
+                          category: str | None = None, traditions: list | None = None,
+                          graph_names: list | None = None) -> list[dict]:
     """4096-d KNN over the corpus when the embedder is resident; otherwise
     keyword. Same return shape as ``keyword_search`` so callers are agnostic.
     Live retrieval usually lands on keyword (the chat model owns the card); the
     semantic path lights up whenever the 8B embedder is resident (batch, or a
     second GPU).
 
-    ``graph_name`` selects which same-shape corpus to search (default: Eastern
-    patristic_data; e.g. ``western_data`` for the Summa)."""
+    ``graph_name``/``graph_names`` select which same-shape corpora to search
+    (default: patristic_data; e.g. ``western_data`` for the Summa).
+    ``traditions``/``category`` are the two Coach-checkbox dials — whose voice,
+    and which shelf."""
     from app.config import settings as _settings
-    if getattr(_settings, "lakehouse_retrieval", False) and not category:
+    if getattr(_settings, "lakehouse_retrieval", False):
         try:
             from app.lakehouse.retrieval import canon_available, canon_search
-            if canon_available(graph_name):
-                return await canon_search(query, k, graph_name)
+            if canon_available(graph_name, graph_names):
+                return await canon_search(query, k, graph_name, category=category,
+                                          traditions=traditions, graph_names=graph_names)
         except Exception as e:
             logger.warning("[patristic] lakehouse semantic failed, falkor fallback: %s", e)
     from app.populi.embed_materials import embed_texts, embedder_ready
     if not await embedder_ready():
-        return keyword_search(query, k, graph_name, category=category)
-    _early, _late, _cp = _cat_where(category)
+        return keyword_search(query, k, graph_name, category=category,
+                              traditions=traditions, graph_names=graph_names)
+    _early, _late, _cp = _cat_where(category, traditions)
     try:
         qv = (await embed_texts([query], is_query=True))[0]
         res = graph(graph_name).query(
@@ -396,7 +423,8 @@ async def semantic_search(query: str, k: int = 6, graph_name: str | None = None,
             """, {"qv": qv, "fetch": max(40, k * 6), "k": k, **_cp})
     except Exception as e:
         logger.warning("[patristic] semantic search failed, keyword fallback: %s", e)
-        return keyword_search(query, k, graph_name, category=category)
+        return keyword_search(query, k, graph_name, category=category,
+                              traditions=traditions, graph_names=graph_names)
     out = []
     for t, fa, wk, rf, s in res.result_set:
         mat = f"{fa}, {wk}" if (fa and wk) else (fa or wk or "Patristics")
