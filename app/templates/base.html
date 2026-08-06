@@ -23,7 +23,7 @@
         {% if student %}
         <div class="nav-right">
             <span class="student-name">{{ student.name }}</span>
-            <a href="/logout" class="btn-logout">Sign out</a>
+            {% if not demo_mode %}<a href="/logout" class="btn-logout">Sign out</a>{% endif %}
         </div>
         {% endif %}
     </nav>

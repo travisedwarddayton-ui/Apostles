@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
+from app.demo import DemoModeMiddleware
 from app.auth.router import router as auth_router
 from app.sync.router import router as sync_router
 from app.graph.router import router as graph_router
@@ -275,9 +276,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Registered BEFORE SessionMiddleware so it ends up INSIDE it (Starlette runs
+# the last-added middleware outermost) and can read/write request.session.
+# No-ops entirely unless DEMO_MODE is on.
+app.add_middleware(DemoModeMiddleware)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key)
 app.mount("/static", StaticFiles(directory="app/templates/static"), name="static")
 templates = Jinja2Templates(directory="app/templates")
+# Templates need to know when they are rendering the public demo — e.g. the
+# top nav hides "Sign out", which has nothing to sign out of there.
+templates.env.globals["demo_mode"] = settings.demo_mode
 
 app.include_router(auth_router, prefix="/auth", tags=["auth"])
 app.include_router(sync_router, prefix="/sync", tags=["sync"])
@@ -330,6 +338,11 @@ async def health():
 @app.get("/logout")
 async def logout(request: Request):
     request.session.clear()
+    # In demo mode there is nothing to sign out of: the next request would be
+    # re-bound to the demo student anyway, so send the visitor back into the
+    # app rather than through a sign-out flicker.
+    if settings.demo_mode:
+        return RedirectResponse("/dashboard")
     return RedirectResponse("/")
 
 

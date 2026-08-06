@@ -85,6 +85,16 @@ class Settings(BaseSettings):
     # entirely — fail-closed.
     internal_api_token: str = ""
 
+    # Public demo mode (app/demo.py). When ON the sign-in step is skipped and
+    # every visitor is bound to demo_student_email — a student whose data is
+    # already ingested. The student anchor is kept deliberately: it is what
+    # makes the confession gate above resolve to one institution's entitled
+    # canon instead of falling through to the fail-OPEN "all sources" branch.
+    # Demo mode is also read-only for anything that reaches an external system
+    # (Populi crawls, mail, OAuth) — see BLOCKED_PREFIXES.
+    demo_mode: bool = False
+    demo_student_email: str = ""
+
     class Config:
         env_file = ".env"
 

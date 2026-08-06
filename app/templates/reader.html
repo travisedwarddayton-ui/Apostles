@@ -67,7 +67,7 @@
   <header class="nav">
     <a class="brand" href="/dashboard"><span class="name">Apostles</span></a>
     <div class="crumb"><a href="/library">Library</a><span class="sep">/</span><strong id="crumb-title">Reading…</strong></div>
-    <a class="signout" href="/logout">Sign out</a>
+    {% if not demo_mode %}<a class="signout" href="/logout">Sign out</a>{% endif %}
   </header>
 
   <div class="wrap">

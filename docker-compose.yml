@@ -64,6 +64,15 @@ services:
       MONGO_URI: mongodb://mongodb:27017
       MONGO_DB: dio
       MONGO_STUDENTS_COLLECTION: students
+      # ─── Public demo (app/demo.py) ─────────────────────────────────────
+      # No sign-in step: every visitor is bound to the student below, whose
+      # courses/materials/chunks are already ingested. The student anchor is
+      # kept on purpose — it is what makes the confession gate resolve to one
+      # institution's entitled canon instead of the fail-OPEN "all sources"
+      # branch. Read-only: Populi crawls, mail and OAuth answer 403.
+      # DEMO_MODE=0 restores the real sign-in flow.
+      DEMO_MODE: '1'
+      DEMO_STUDENT_EMAIL: tdayton25@gme.populiweb.com
       # ─── Local-only LLM (no Anthropic credits) ─────────────────────────
       # Shim translates Anthropic /v1/messages → OpenAI-compatible → local
       # vllm-coder serving qwen3-coder-30b on the host's :8000.

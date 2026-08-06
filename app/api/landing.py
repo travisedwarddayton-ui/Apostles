@@ -20,11 +20,13 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from app.config import settings
 from app.mongo_driver import get_db
 
 router = APIRouter()
 logger = logging.getLogger("uvicorn")
 templates = Jinja2Templates(directory="app/templates")
+templates.env.globals["demo_mode"] = settings.demo_mode
 
 BASE_URL = "https://apostles.realtimedata.ai"
 _CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,32}$")

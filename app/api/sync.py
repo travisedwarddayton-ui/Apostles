@@ -417,7 +417,12 @@ async def populi_file_chat(file_id: str, request: Request):
     question = (body.get("message") or body.get("question") or "").strip()
     if not question:
         raise HTTPException(400, "message required")
-    deep = bool(body.get("deep"))
+    # Deep search swaps the single 4090 over to the embedder (~90 s) and back.
+    # On the public demo any visitor could trigger that and evict the resident
+    # model out from under everything else on the box, so it stays off there;
+    # retrieval falls back to the keyword tier, which is the fast path anyway.
+    from app.config import settings as _settings
+    deep = bool(body.get("deep")) and not _settings.demo_mode
     history = body.get("history") or []
     if not isinstance(history, list):
         history = []
